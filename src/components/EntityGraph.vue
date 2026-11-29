@@ -286,6 +286,10 @@ let autoFit = true
  */
 function seed(source: GraphNode[]): SimNode[] {
   const radiusStep = 26
+  // 播种中心 = 当前画布中心：全屏宿主远大于旧的 640×420 弹窗猜测值，
+  // 以原点播种会让仿真全程偏向画布左上（fitView 前的每一帧都偏）。
+  const cx = size.value.w / 2
+  const cy = size.value.h / 2
   return source.map((n, i) => {
     const r = radiusStep * Math.sqrt(i + 1)
     const a = i * GOLDEN_ANGLE
@@ -296,8 +300,8 @@ function seed(source: GraphNode[]): SimNode[] {
       article_count: n.article_count,
       typeClass: entityTypeClass(n.entity_type),
       sentiment: n.sentiment ?? 'neutral',
-      x: Math.cos(a) * r,
-      y: Math.sin(a) * r,
+      x: cx + Math.cos(a) * r,
+      y: cy + Math.sin(a) * r,
       vx: 0,
       vy: 0,
       pinned: false
@@ -370,14 +374,17 @@ function tick(): number {
 
   // 3. 向心 + 阻尼 + 限幅 + 位移
   let energy = 0
-  for (const n of ns) {
-    if (n.pinned) {
-      n.vx = 0
-      n.vy = 0
-      continue
-    }
-    n.vx -= n.x * CENTER_PULL
-    n.vy -= n.y * CENTER_PULL
+    // 向心目标与播种中心一致（画布中心），保证多个连通分量聚拢在视野内
+    const cx = size.value.w / 2
+    const cy = size.value.h / 2
+    for (const n of ns) {
+      if (n.pinned) {
+        n.vx = 0
+        n.vy = 0
+        continue
+      }
+      n.vx -= (n.x - cx) * CENTER_PULL
+      n.vy -= (n.y - cy) * CENTER_PULL
     n.vx *= DAMPING
     n.vy *= DAMPING
     const len = Math.hypot(n.vx, n.vy)

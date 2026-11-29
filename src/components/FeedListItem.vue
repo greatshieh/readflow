@@ -10,12 +10,21 @@
        故补 Shift+F10 / 菜单键开菜单、Enter / Space 选中，与鼠标语义一一对应。 -->
   <div
     class="feed-item"
-    :class="{ active, unread: feed.unread_count > 0 }"
+    :class="{ active, unread: feed.unread_count > 0, selectable }"
     tabindex="0"
-    @click="emit('select')"
-    @contextmenu.prevent="emit('contextmenu', $event)"
+    @click="onRowClick"
+    @contextmenu.prevent="onContextMenu"
     @keydown="onKeydown"
   >
+    <!-- 批量模式下的勾选框：插在头像前。行点击与勾选框点击都归到同一个
+         `toggle` 出口，勾选框内部已 stopPropagation，故不会双触发 -->
+    <SelectionBox
+      v-if="selectable"
+      class="feed-item-sel"
+      :checked="selected"
+      :label="`选择 ${feed.name}`"
+      @change="emit('toggle')"
+    />
     <div class="feed-item-avatar">
       {{ feed.name.charAt(0) }}
       <!-- 图标叠加层：源有图标时覆盖首字母（仿 Folo 侧边栏 logo）；
@@ -85,13 +94,23 @@
  */
 
 import AppTooltip from '@/components/AppTooltip.vue'
+import SelectionBox from '@/components/SelectionBox.vue'
 import type { Feed } from '@/types'
 
-defineProps<{
+const props = defineProps<{
   /** 要渲染的订阅源 */
   feed: Feed
   /** 是否为当前选中源（驱动主色指示条与文字高亮） */
   active: boolean
+  /**
+   * 是否处于批量选择模式
+   *
+   * 模式下整行的语义从"打开这个源"变成"勾选这个源"：点击/回车/空格都是勾选，
+   * 右键菜单禁用（结构性操作在模式内没有意义，只会打断连续勾选）。
+   */
+  selectable?: boolean
+  /** 是否已被勾选（仅批量模式使用） */
+  selected?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -99,7 +118,36 @@ const emit = defineEmits<{
   (e: 'select'): void
   /** 右键 / 键盘 Shift+F10·菜单键：父组件在事件坐标处弹出配置菜单 */
   (e: 'contextmenu', event: MouseEvent | KeyboardEvent): void
+  /** 批量模式下勾选 / 取消勾选该行 */
+  (e: 'toggle'): void
 }>()
+
+/**
+ * 行点击
+ *
+ * 批量模式下不打开订阅源：用户正在挑要删/要移动的几行，跳转会让选择列表
+ * 连同中栏一起被换掉，勾好的内容看起来"消失了"。
+ *
+ * @returns 无返回值；按模式抛 `toggle` 或 `select`
+ */
+function onRowClick() {
+  if (props.selectable) emit('toggle')
+  else emit('select')
+}
+
+/**
+ * 行右键
+ *
+ * 批量模式内直接吞掉（模板已 prevent 原生菜单）：模式内出现"编辑订阅/取消订阅"
+ * 会让人以为右键作用于整体选择，而它实际只作用于这一行。
+ *
+ * @param e - 右键 / 键盘菜单事件
+ * @returns 无返回值
+ */
+function onContextMenu(e: MouseEvent | KeyboardEvent) {
+  if (props.selectable) return
+  emit('contextmenu', e)
+}
 
 /**
  * 行级键盘处理
@@ -121,14 +169,17 @@ const emit = defineEmits<{
 function onKeydown(e: KeyboardEvent) {
   if (e.target !== e.currentTarget) return
   if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    // 批量模式内没有右键菜单可开（见 onContextMenu），但仍吞掉原生菜单，
+    // 否则键盘用户会在选择模式里弹出一个作用于单行的系统菜单
     e.preventDefault()
+    if (props.selectable) return
     emit('contextmenu', e)
     return
   }
   if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
     // 阻止 Space 的默认滚动：本行的 Space 语义是"选中"，不应连同滚动页面
     e.preventDefault()
-    emit('select')
+    onRowClick()
   }
 }
 
@@ -233,6 +284,12 @@ function hideBrokenIcon(e: Event) {
   height: 14px;
   color: var(--danger-text);
   flex-shrink: 0;
+}
+
+/* 批量模式：勾选框占掉一列，行内间距收紧一档（16→8），
+   把宽度尽量留给被截断的源名——窄栏里这一列是硬挤出来的 */
+.feed-item.selectable {
+  gap: var(--sp-2);
 }
 
 /* 键盘聚焦环：订阅行现在可聚焦（配置入口改走右键菜单后，键盘必须有一条路能抵达）。

@@ -679,6 +679,21 @@ body {
   display: none;
 }
 
+/* 工作台视图（今日 / 研究 / 行情）：订阅栏对这些模式没有意义
+   （待办 / 实体 / 行情都不依赖当前选中的订阅源），隐藏后工作台铺满 NavRail 右侧。
+   与 main-graph 分开定义而不是合并选择器：两者语义不同——graph 是"临时全屏看一眼"，
+   workbench 是"一个正经的模式"，将来若给工作台加自己的布局约束不会互相牵连。 */
+.app.main-workbench .feed-panel {
+  display: none;
+}
+
+/* 推荐流同样隐藏订阅栏：推荐是"以关注实体为中心"的全局流，
+   与订阅源的选择上下文无关，订阅栏在这里只是噪音（对齐今日/研究/行情的
+   工作台处理）。卡片流在 RecommendView 内部居中限宽。 */
+.app.main-recommend .feed-panel {
+  display: none;
+}
+
 /* 研究事件类型徽标（finance 预设领域）全局类
    时间线 / 仪表盘 / 关系图节点统一通过 `type-${event_type}` 引用这些类。
    business 七类在其组件 scoped 内定义，finance 四类此前缺失、落到默认样式（去投资化）。

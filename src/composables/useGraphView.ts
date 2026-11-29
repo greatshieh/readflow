@@ -41,6 +41,11 @@ export function useGraphView(options: {
   /** 平移 + 缩放（作用在 `<g>` 的 transform 上，不逐节点改坐标） */
   const view = ref({ tx: 320, ty: 210, k: 1 })
 
+  /** 用户是否已手动操作过视图（拖拽 / 滚轮 / 缩放按钮）。
+   *  置位后 ResizeObserver 只更新尺寸不再重 fit——否则窗口拖动一次，
+   *  用户摆好的视角就被悄悄拉回"适应视图"。 */
+  let userMoved = false
+
   /** 容器尺寸观察器（画布随弹窗宽度自适应） */
   let observer: ResizeObserver | null = null
 
@@ -91,6 +96,7 @@ export function useGraphView(options: {
    * @param factor - 缩放倍数
    */
   function zoomBy(factor: number): void {
+    userMoved = true
     const v = view.value
     const k = Math.min(3, Math.max(0.25, v.k * factor))
     const rect = wrapRef.value?.getBoundingClientRect()
@@ -108,6 +114,7 @@ export function useGraphView(options: {
    * @param e - 滚轮事件
    */
   function onWheel(e: WheelEvent): void {
+    userMoved = true
     const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1
     zoomBy(factor)
   }
@@ -118,6 +125,7 @@ export function useGraphView(options: {
    * @param e - 指针事件
    */
   function onCanvasDown(e: PointerEvent): void {
+    userMoved = true
     const startX = e.clientX
     const startY = e.clientY
     const { tx, ty } = view.value
@@ -138,10 +146,18 @@ export function useGraphView(options: {
       size.value = { w: el.clientWidth || size.value.w, h: el.clientHeight || size.value.h }
       observer = new ResizeObserver(() => {
         if (!wrapRef.value) return
+        const prev = size.value
         size.value = {
-          w: wrapRef.value.clientWidth || size.value.w,
-          h: wrapRef.value.clientHeight || size.value.h
+          w: wrapRef.value.clientWidth || prev.w,
+          h: wrapRef.value.clientHeight || prev.h
         }
+        // 首次测量（或容器尺寸变化）时若用户还没动过视图，重新适配一次。
+        // 修"图偏在左上角"：仿真的收敛 + fitView 可能发生在挂载瞬间，此刻
+        // 全屏宿主的画布尺寸还没定（clientWidth 仍可能是 0 → 回退到 640×420
+        // 默认猜测值），fitView 按错误尺寸把图中心映射到了真实画布的左上。
+        // 观察器回调拿到的是真实布局尺寸，在这里补一次 fit 即纠正；
+        // 用户已手动操作则只更新尺寸，不动视角。
+        if (!userMoved) fitView()
       })
       observer.observe(el)
     }

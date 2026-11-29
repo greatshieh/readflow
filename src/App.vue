@@ -7,26 +7,32 @@
     :class="{
       'focus-mode': uiStore.focusMode,
       'main-graph': uiStore.mainView === 'graph',
-      'main-recommend': uiStore.mainView === 'recommend'
+      'main-recommend': uiStore.mainView === 'recommend',
+      'main-workbench': isWorkbenchView
     }"
   >
     <!-- 顶部窗口栏：fixed 定位横跨全宽（含最小化/最大化/关闭、主题切换、设置入口） -->
     <TitleBar />
-    <!-- 三栏主体：订阅栏 | 文章列表栏 | 正文栏，真正并列，各自顶部有独立操作条（对齐 Folo） -->
+    <!-- 主体：NavRail（模式导航）| 订阅栏 | 文章列表栏 | 正文栏。
+         NavRail 是桌面化改版的一等公民导航：今日 / 研究 / 图谱 / 推荐 / 行情 / 复盘
+         都从这里进，不再藏在「···更多」菜单与弹窗后面。 -->
     <div class="app-body" :style="{ '--feed-w': uiStore.feedColWidth + 'px', '--article-w': uiStore.articleColWidth + 'px' }">
-      <!-- 左：订阅栏（FeedPanel，含"全部文章"入口与添加/刷新） -->
+      <!-- 最左：模式导航栏（常驻，任何视图下都可见） -->
+      <NavRail />
+      <!-- 左：订阅栏（FeedPanel，含"全部文章"入口与添加/刷新）；工作台与关系图视图下隐藏 -->
       <FeedPanel />
       <!-- 订阅栏 ↔ 右侧内容区 之间的可拖拽分隔条（对齐 Folo 的 PanelSplitter）；
            关系图视图下订阅栏右侧不再分列，分隔条随之隐藏 -->
       <div v-if="uiStore.mainView === 'articles'" class="col-resizer" :class="{ active: resizing === 'feed' }" @mousedown="startResize('feed', $event)" title="拖拽调整订阅栏宽度"></div>
-      <!-- 主屏内容四选一：文章阅读（中栏列表 + 右栏正文）、实体关系图（全屏）、智能推荐流（右区卡片流）、
-           复盘页（右区整页）。互斥由 uiStore.mainView 驱动；关系图入口为「···更多」菜单与 D 键，
-           推荐流入口为「···更多」菜单与 T 键，复盘入口为「···更多」菜单与 W 键。
-           实体仪表盘为弹窗（点实体后弹出），不在此处渲染。
-           推荐流与复盘页都保留订阅栏（区别于关系图的全屏），故不在对应 class 下隐藏订阅栏 -->
+      <!-- 主屏内容：文章阅读（中栏列表 + 右栏正文）之外的全部视图互斥渲染，
+           由 uiStore.mainView 驱动，入口见 NavRail（与既有的快捷键 / 菜单入口并行）。
+           实体仪表盘为弹窗（点实体后弹出），不在此处渲染。 -->
       <GraphView v-if="uiStore.mainView === 'graph'" />
       <RecommendView v-else-if="uiStore.mainView === 'recommend'" />
       <ReviewView v-else-if="uiStore.mainView === 'review'" />
+      <TodayView v-else-if="uiStore.mainView === 'today'" />
+      <ResearchView v-else-if="uiStore.mainView === 'research'" />
+      <MarketView v-else-if="uiStore.mainView === 'market'" />
       <template v-else>
         <!-- 中：文章列表栏（ArticleColumn，顶部固定操作条：当前源 / 搜索 / 仅未读 / 书签 / 刷新当前源 / 全部已读） -->
         <ArticleColumn />
@@ -74,7 +80,7 @@
  * - 文章列表与正文数据分别由 ArticleColumn / ContentColumn 各自按需加载，根组件不再预取文章。
  */
 
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useFeedsStore } from '@/stores/feeds'
 import { useArticlesStore } from '@/stores/articles'
@@ -89,11 +95,15 @@ import { anyDialogOpen } from '@/utils/dialogStack'
 import { SHORTCUT_KEYS } from '@/utils/shortcuts'
 import FeedPanel from './components/FeedPanel.vue'
 import TitleBar from './components/TitleBar.vue'
+import NavRail from './components/NavRail.vue'
 import ArticleColumn from './components/ArticleColumn.vue'
 import ContentColumn from './components/ContentColumn.vue'
 import GraphView from './components/GraphView.vue'
 import RecommendView from './components/RecommendView.vue'
 import ReviewView from './components/review/ReviewView.vue'
+import TodayView from './components/TodayView.vue'
+import ResearchView from './components/ResearchView.vue'
+import MarketView from './components/MarketView.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import EntityDashboardModal from './components/EntityDashboardModal.vue'
@@ -108,6 +118,21 @@ const feedsStore = useFeedsStore()
 const settingsStore = useSettingsStore()
 /** UI 状态 store 实例：专注阅读模式开关，用于联动隐藏订阅栏与文章列表栏 */
 const uiStore = useUiStore()
+
+/**
+ * 当前是否处于"工作台"视图（今日 / 研究 / 行情）
+ *
+ * 工作台铺满 NavRail 右侧整幅，订阅栏对它们没有意义（待办 / 实体 / 行情
+ * 都不依赖当前选中的订阅源），故加 `main-workbench` 类隐藏订阅栏。
+ * 复盘与推荐流保留订阅栏（维持既有行为），关系图沿用专有的 main-graph 类。
+ */
+const isWorkbenchView = computed(
+  () =>
+    uiStore.mainView === 'today' ||
+    uiStore.mainView === 'research' ||
+    uiStore.mainView === 'market',
+)
+
 /** 今日待办 store 实例：主屏「今天要处理」的数据源与展开状态 */
 const workbenchStore = useWorkbenchStore()
 
@@ -194,6 +219,25 @@ const showOnboarding = ref(false)
  */
 function handleOpenSettings() {
   showSettings.value = true
+}
+
+/**
+ * 打开研究工作台的回调（绑定到 window 的 `open-research` 事件）
+ *
+ * 派发方：今日待办（TodayBar）、命令面板、首启引导、来源回跳（originTrail）、
+ * 报告待开（reportPeriod）、论点跳转（thesisJump）。
+ * 桌面化改版后研究工作台是主屏一等视图（NavRail「研究」），本回调把全部
+ * 事件入口统一落到全屏视图，不再弹出模态弹窗——同一工作台只保留一种形态。
+ *
+ * # 返回凭据为什么仍然成立
+ * originTrail 的返回凭据由 ResearchWorkbench 在变为可见时消费；
+ * 全屏视图经 v-if 挂载，挂载即触发 active watch（immediate），
+ * 与旧弹窗打开时的消费时机等价。
+ *
+ * @returns 无返回值；副作用为把主屏切到 research 视图
+ */
+function handleOpenResearch() {
+  uiStore.setMainView('research')
 }
 
 /**
@@ -670,6 +714,7 @@ function onResizeEnd() {
 
 onMounted(async () => {
   window.addEventListener('open-settings', handleOpenSettings)
+  window.addEventListener('open-research', handleOpenResearch)
   window.addEventListener('open-shortcuts', handleOpenShortcuts)
   window.addEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.addEventListener('keydown', handleKeydown)
@@ -690,6 +735,7 @@ onMounted(async () => {
 onUnmounted(() => {
   stopWorkbenchRefresh()
   window.removeEventListener('open-settings', handleOpenSettings)
+  window.removeEventListener('open-research', handleOpenResearch)
   window.removeEventListener('open-shortcuts', handleOpenShortcuts)
   window.removeEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.removeEventListener('keydown', handleKeydown)

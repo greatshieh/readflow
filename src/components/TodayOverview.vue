@@ -1,7 +1,11 @@
 <template>
   <!-- 今日概览：列表栏顶部的一行读数。
        折起来只有这一行；展开多一条今日阅读进度。数字全为 0 时整条不渲染。 -->
-  <section v-if="hasAnything" class="today-overview" :class="{ collapsed: isCollapsed }">
+  <section
+    v-if="hasAnything || props.zeroState"
+    class="today-overview"
+    :class="{ collapsed: isCollapsed, 'all-zero': !hasAnything }"
+  >
     <!-- 整行可点：为了收起去抠右侧小箭头是多余的一步 -->
     <div
       class="to-head"
@@ -79,6 +83,27 @@ import { computed, ref } from 'vue'
 import { useArticlesStore } from '@/stores/articles'
 import { useFeedsStore } from '@/stores/feeds'
 import { useWorkbenchStore } from '@/stores/workbench'
+import type { Article, TodayStats } from '@/types'
+
+/**
+ * 可选的数据源覆盖与零值显示开关
+ *
+ * - `stats`：后端 `today_stats` 命令的统计结果（SQL 本地日切窗，口径归位数据层）。
+ *   今日页宿主传入；传入后 todayNew / unreadToday / unreadTotal 直接取该值，
+ *   不再做任何前端文章过滤。文章列表栏的旧宿主不传，回退旧的本地计算，行为不变。
+ * - `source`：库级文章快照（旧路径，`stats` 未传时才生效）。
+ * - `zeroState`：三个数字全为 0 时仍然渲染（全零降灰）。今日页是"仪表盘"，
+ *   空白比 0 更让人怀疑功能坏了；文章列表栏的旧宿主保持默认 false
+ *   （列表顶部零值不占空间是那里的正确取舍）。
+ */
+const props = defineProps<{
+  /** 后端统计结果（今日页宿主传入）；不传则回退前端本地计算 */
+  stats?: TodayStats
+  /** 库级文章快照（旧路径）；不传则回退 displayArticles */
+  source?: Article[]
+  /** 全零时是否仍渲染 */
+  zeroState?: boolean
+}>()
 
 /** 收起状态的 sessionStorage 键：与待办的 `wb_todaybar_collapsed` 刻意分开 */
 const COLLAPSED_KEY = 'wb_overview_collapsed'
@@ -96,23 +121,29 @@ function toggle() {
   sessionStorage.setItem(COLLAPSED_KEY, isCollapsed.value ? '0' : '1')
 }
 
-/** 全库待读数：与侧栏"全部文章"旁的数字同源 */
-const unreadTotal = computed(() =>
-  feedsStore.feeds.reduce((sum, f) => sum + (f.unread_count || 0), 0)
-)
+/** 全库待读数：后端统计优先；旧路径与侧栏"全部文章"旁的数字同源 */
+const unreadTotal = computed(() => {
+  if (props.stats) return props.stats.unreadTotal
+  return feedsStore.feeds.reduce((sum, f) => sum + (f.unread_count || 0), 0)
+})
+
+/** 统计所用的文章源：宿主传入的库级快照优先，否则回退文章视图的当前列表 */
+const todaySource = computed<Article[]>(() => props.source ?? articlesStore.displayArticles)
 
 /**
  * 今日新文数
  *
- * 按**本地日**切窗：文章时间戳是 UTC 字符串，直接比字符串前缀会因时区
- * 在凌晨 0–8 点错判一天，所以换算成 Date 后比较年月日。
+ * `stats` 命中时直接取后端结果（SQL 本地日切窗）；旧路径按**本地日**切窗：
+ * 文章时间戳是 UTC 字符串，直接比字符串前缀会因时区在凌晨 0–8 点错判一天，
+ * 所以换算成 Date 后比较年月日。
  */
 const todayNew = computed(() => {
+  if (props.stats) return props.stats.todayNew
   const now = new Date()
   const y = now.getFullYear()
   const m = now.getMonth()
   const d = now.getDate()
-  return articlesStore.displayArticles.filter((a) => {
+  return todaySource.value.filter((a) => {
     if (!a.published_at) return false
     const t = new Date(a.published_at)
     if (Number.isNaN(t.getTime())) return false
@@ -120,13 +151,14 @@ const todayNew = computed(() => {
   }).length
 })
 
-/** 今日新文里还没读的条数 */
+/** 今日新文里还没读的条数（`stats` 命中时取后端值） */
 const unreadToday = computed(() => {
+  if (props.stats) return props.stats.unreadToday
   const now = new Date()
   const y = now.getFullYear()
   const m = now.getMonth()
   const d = now.getDate()
-  return articlesStore.displayArticles.filter((a) => {
+  return todaySource.value.filter((a) => {
     if (a.is_read || !a.published_at) return false
     const t = new Date(a.published_at)
     return (
@@ -167,7 +199,7 @@ const stats = computed(() => [
   },
 ])
 
-/** 三个数字全为 0 时不占用首屏空间 */
+/** 三个数字全为 0 时：旧宿主（文章列表栏）不渲染，今日页宿主（zeroState）渲染全零降灰行 */
 const hasAnything = computed(
   () => unreadTotal.value > 0 || todayNew.value > 0 || pendingTotal.value > 0
 )
@@ -179,6 +211,11 @@ const hasAnything = computed(
 .today-overview {
   flex-shrink: 0;
   border-bottom: 1px solid var(--shell-hair);
+}
+
+/* 全零态（今日页宿主专用）：整行降灰——0 不是待办，不该与有内容的行同权重 */
+.today-overview.all-zero {
+  opacity: 0.55;
 }
 
 .to-head {

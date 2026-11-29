@@ -670,6 +670,76 @@ export const useFeedsStore = defineStore('feeds', () => {
   }
 
   /**
+   * 批量取消订阅（订阅栏多选模式）
+   *
+   * # 为什么不像单条那样给撤销窗口
+   * 单条删除是瞬间操作，撤销窗口负责"手滑反悔"；批量删除前面有确认框，
+   * 两重保护叠在一起会让每次操作都被打断两次。而且批量撤销要把 N 条源
+   * 按各自原位置插回、恢复选中态与计时器，任何一处漏掉都会留下
+   * "看起来回来了、其实没回来"的假象——确认比撤销更诚实。
+   *
+   * # 与待删队列的关系
+   * 勾选只在当前列表里进行，而待删项已从列表移除，正常不会重叠；仍然清理同 ID
+   * 条目，是因为那个定时器到期会再删一次（幂等），失败路径却会把旧对象插回列表。
+   *
+   * @param ids - 订阅源 ID 列表
+   * @returns 后端实际删除的条数
+   * @throws 后端失败时原样抛出（整体回滚，界面保持原样，由调用方提示）
+   */
+  async function batchUnsubscribeFeeds(ids: number[]): Promise<number> {
+    if (ids.length === 0) return 0
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const removed = await invoke<number>('feeds_batch_delete', { ids })
+      const targets = new Set(ids)
+      for (const id of ids) {
+        const pending = pendingDeletes.get(id)
+        if (!pending) continue
+        clearTimeout(pending.timer)
+        pendingDeletes.delete(id)
+      }
+      // 节流表里的时间戳一并清掉：ID 不会复用，但留着属于泄漏
+      for (const id of ids) lastAutoRefreshAt.delete(id)
+      // 选中的源被删掉时解除选中：否则列表会去筛一个不存在的 feed_id
+      if (selectedFeed.value && targets.has(selectedFeed.value.id)) {
+        selectedFeed.value = null
+      }
+      await loadFeeds()
+      return removed
+    } catch (e) {
+      console.error('批量删除订阅源失败:', e)
+      throw e
+    }
+  }
+
+  /**
+   * 批量把订阅源移动到指定文件夹（订阅栏多选模式）
+   *
+   * @param ids - 订阅源 ID 列表
+   * @param folderId - 目标文件夹 ID（0 表示移出、归入"未分类"）
+   * @returns 后端实际更新的条数
+   * @throws 后端失败时原样抛出
+   */
+  async function batchMoveFeeds(ids: number[], folderId: number): Promise<number> {
+    if (ids.length === 0) return 0
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const updated = await invoke<number>('feeds_batch_set_folder', { ids, folderId })
+      await loadFeeds()
+      // loadFeeds 整体替换数组，selectedFeed 仍指向旧对象：把引用换到新行，
+      // 否则选中态里的 folderId 会停在移动前的值
+      if (selectedFeed.value) {
+        const fresh = feeds.value.find((f) => f.id === selectedFeed.value!.id)
+        if (fresh) selectedFeed.value = fresh
+      }
+      return updated
+    } catch (e) {
+      console.error('批量移动订阅源失败:', e)
+      throw e
+    }
+  }
+
+  /**
    * 按来源自动分组（一键整理存量订阅源）
    *
    * 由后端扫描全部订阅源，把 URL 指向同一来源（普通站点取域名、RSSHub 源取路由
@@ -753,6 +823,8 @@ export const useFeedsStore = defineStore('feeds', () => {
     updateFolder,
     deleteFolder,
     moveFeedToFolder,
+    batchMoveFeeds,
+    batchUnsubscribeFeeds,
     autoGroupBySource,
     getFeedAiConfig,
     saveFeedAiConfig,

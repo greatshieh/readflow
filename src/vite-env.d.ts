@@ -23,6 +23,11 @@
 
 /// <reference types="vite/client" />
 
+// unplugin-icons 的虚拟模块类型（`~icons/lucide/xxx`）。
+// 图标在构建期由本地的 @iconify-json/lucide JSON 编译成 Vue 组件并打进产物，
+// 运行时不发起任何网络请求——这是选它而不是 @iconify/vue 运行时加载的原因。
+/// <reference types="unplugin-icons/types/vue" />
+
 // 为所有 .vue 单文件组件提供兜底类型：默认导出一个 Vue 组件构造器。
 // 这里用宽泛的 DefineComponent<{}, {}, any> 以兼容任意 props/emits 定义。
 declare module '*.vue' {

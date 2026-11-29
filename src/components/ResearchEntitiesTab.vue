@@ -7,20 +7,28 @@
     <!-- 实体列表：按归属展开成树（公司行 → 旗下产品/子公司/人物缩进一级）。
          顺序仍是后端给的 id 升序，树只是把它重排成"谁属于谁"，
          不引入第二套排序规则（否则同一份数据在别处看起来是另一个顺序）。 -->
-    <div class="entity-list" v-if="entitiesStore.entities.length > 0">
+    <div class="entity-list" v-if="entitiesStore.entities.length > 0" :class="{ 'is-selecting': selectMode }">
       <div
         v-for="row in orderedEntities"
         :key="row.entity.id"
         class="entity-item"
-        :class="{ 'is-disabled': !row.entity.enabled, 'is-child': row.depth > 0, 'is-focus': focusRowId === row.entity.id }"
+        :class="{ 'is-disabled': !row.entity.enabled, 'is-child': row.depth > 0, 'is-focus': focusRowId === row.entity.id, 'is-selected': selectedIds.has(row.entity.id) }"
         :data-entity-id="row.entity.id"
         :style="row.depth > 0 ? { paddingLeft: `calc(var(--sp-3) + ${row.depth * 14}px)` } : undefined"
       >
+        <!-- 批量模式下的勾选框：插在信息区之前，行内操作按钮同时隐藏
+             （见下方 v-if），整行的语义从"看仪表盘"变成"勾选" -->
+        <SelectionBox
+          v-if="selectMode"
+          :checked="selectedIds.has(row.entity.id)"
+          :label="`选择 ${row.entity.name}`"
+          @change="toggleSelect(row.entity.id)"
+        />
         <div
           class="entity-info clickable"
           role="button"
-          title="查看实体仪表盘"
-          @click="openDashboard(row.entity)"
+          :title="selectMode ? '点击勾选 / 取消' : '查看实体仪表盘'"
+          @click="onRowClick(row.entity)"
         >
           <span class="entity-name">{{ row.entity.name }}</span>
           <!-- 类型与状态同占一行：`.entity-info` 是纵向两行（名字 / 元信息），
@@ -40,7 +48,9 @@
             <span v-if="!row.entity.enabled" class="entity-off">已禁用</span>
           </span>
         </div>
-        <div class="entity-actions">
+        <!-- 单行操作在批量模式内整体隐藏：此时批量条上有同一组动作的"作用于所选"版本，
+             两套并排会让人分不清点哪个按钮作用于一行、哪个作用于全部 -->
+        <div class="entity-actions" v-if="!selectMode">
           <!-- 启用/禁用开关：一个圆点，开=实心主色，关=空心灰。
                不用 ✓ / ○ 字形——它们是字体里的字符，字号、基线、粗细都不可控，
                而且和旁边三个 SVG 图标不是同一套语言。
@@ -125,17 +135,46 @@
     </div>
 
     <!-- 批量操作：评分结果与失败原因都落在按钮左侧的行内提示上 ——
-         例行操作不该弹窗打断，失败也不该只写进控制台 -->
-    <div class="batch-actions">
-      <span v-if="scoreMsg" class="score-msg" :class="{ err: scoreError }">{{ scoreMsg }}</span>
-      <div class="batch-buttons">
-        <button class="btn btn-soft" @click="handleFindDuplicates" :disabled="dedupeLoading">
-          {{ dedupeLoading ? '查重中...' : 'AI 查重' }}
+         例行操作不该弹窗打断，失败也不该只写进控制台。
+         批量模式内整条换成选择条（同一位置，模式切换时不跳）。 -->
+    <div class="batch-actions" :class="{ 'is-selecting': selectMode }">
+      <template v-if="selectMode">
+        <SelectionBox
+          :checked="allSelected"
+          :indeterminate="someSelected"
+          label="全选所有实体"
+          @change="toggleSelectAll"
+        />
+        <span class="sel-count">{{ selectedIds.size }} 已选</span>
+        <span class="sel-spacer"></span>
+        <button class="btn btn-soft btn-sm" :disabled="selectedIds.size === 0" @click="applyEnabled(true)">
+          启用
         </button>
-        <button class="btn btn-soft" @click="handleScore" :disabled="entitiesStore.loading">
-          {{ entitiesStore.loading ? '评分中...' : '重新评分' }}
+        <button class="btn btn-soft btn-sm" :disabled="selectedIds.size === 0" @click="applyEnabled(false)">
+          禁用
         </button>
-      </div>
+        <button
+          class="btn btn-soft btn-sm btn-quiet-danger"
+          :disabled="selectedIds.size === 0"
+          @click="batchDelete"
+        >
+          删除
+        </button>
+        <button class="btn btn-quiet btn-sm" @click="exitSelectMode">完成</button>
+      </template>
+      <template v-else>
+        <span v-if="scoreMsg" class="score-msg" :class="{ err: scoreError }">{{ scoreMsg }}</span>
+        <div class="batch-buttons">
+          <button class="btn btn-soft" @click="handleFindDuplicates" :disabled="dedupeLoading">
+            {{ dedupeLoading ? '查重中...' : 'AI 查重' }}
+          </button>
+          <button class="btn btn-soft" @click="handleScore" :disabled="entitiesStore.loading">
+            {{ entitiesStore.loading ? '评分中...' : '重新评分' }}
+          </button>
+          <!-- 批量编辑入口：低频且带删除能力，放在最后一位，与两个日常动作拉开距离 -->
+          <button class="btn btn-soft" @click="enterSelectMode">批量编辑</button>
+        </div>
+      </template>
     </div>
 
     <!-- AI 查重结果：只出候选，合并要逐组点。
@@ -238,6 +277,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
 import EntityAlertRuleModal from './EntityAlertRuleModal.vue'
 import EntityIdentityModal from './EntityIdentityModal.vue'
+import SelectionBox from './SelectionBox.vue'
 import { useEntitiesStore } from '@/stores/entities'
 import { showConfirm } from '@/stores/modal'
 import { ENTITY_TYPE_LABELS, entityTypeLabel } from '@/utils/entityLabels'
@@ -374,6 +414,7 @@ watch(
 
 onBeforeUnmount(() => {
   if (focusTimer) clearTimeout(focusTimer)
+  document.removeEventListener('keydown', onDocKeydown)
 })
 
 /** 新实体的名称输入 */
@@ -403,6 +444,153 @@ const identityTarget = ref<number | null>(null)
 const duplicates = ref<MergeCandidate[]>([])
 /** 查重请求进行中 */
 const dedupeLoading = ref(false)
+
+// ─── 批量编辑（启停 / 删除）──────────────────────────────────────────────
+
+/**
+ * 是否处于批量编辑模式
+ *
+ * 模式内行语义改变：点击行是勾选、单行操作按钮隐藏、底部换成选择条。
+ * 与订阅栏的批量模式同一套交互（同样的勾选框、同样的"完成 / Esc"退出），
+ * 让用户在两个位置学到一次即可复用。
+ */
+const selectMode = ref(false)
+
+/** 已勾选的实体 ID（Set 整体替换才触发响应式） */
+const selectedIds = ref<Set<number>>(new Set())
+
+/** 是否全部实体已选中（空列表时为 false） */
+const allSelected = computed(
+  () => orderedEntities.value.length > 0 && orderedEntities.value.every((r) => selectedIds.value.has(r.entity.id)),
+)
+
+/** 是否有勾选（全选框的 indeterminate 态） */
+const someSelected = computed(() => selectedIds.value.size > 0)
+
+/**
+ * 进入批量模式
+ *
+ * 清空上次选择：下次进入是新的任务，沿用旧勾选会让人在不知道选了什么的情况下按删除。
+ */
+function enterSelectMode() {
+  selectMode.value = true
+  selectedIds.value = new Set()
+}
+
+/** 退出批量模式（清空选择与行内提示） */
+function exitSelectMode() {
+  selectMode.value = false
+  selectedIds.value = new Set()
+}
+
+/**
+ * 勾选 / 取消勾选一个实体
+ *
+ * @param id - 实体 ID
+ */
+function toggleSelect(id: number) {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+
+/** 全选 / 清空（与三态全选框的通行语义一致） */
+function toggleSelectAll() {
+  if (allSelected.value) {
+    selectedIds.value = new Set()
+    return
+  }
+  selectedIds.value = new Set(orderedEntities.value.map((r) => r.entity.id))
+}
+
+/**
+ * 行点击
+ *
+ * 批量模式下勾选，否则打开仪表盘——两件事都不该同时发生：正在挑要删的行时
+ * 跳进仪表盘会把选择上下文整个换掉。
+ *
+ * @param entity - 被点击的实体
+ */
+function onRowClick(entity: Entity) {
+  if (selectMode.value) toggleSelect(entity.id)
+  else openDashboard(entity)
+}
+
+/**
+ * 批量设置启用状态
+ *
+ * 用"设为某状态"而不是逐条 toggle（后端同样是 set_enabled）：混选时逐条取反
+ * 会一半开一半关。启停改变评分口径，因此完成后必须重新评分。
+ *
+ * @param enabled - 目标状态
+ */
+async function applyEnabled(enabled: boolean) {
+  const ids = [...selectedIds.value]
+  if (ids.length === 0) return
+  try {
+    await entitiesStore.batchSetEnabled(ids, enabled)
+    await runScore()
+    // runScore 会写自己的评分提示，这里覆盖成更有信息量的那句
+    scoreError.value = false
+    scoreMsg.value = enabled ? `已启用 ${ids.length} 个实体` : `已禁用 ${ids.length} 个实体`
+    exitSelectMode()
+  } catch (e) {
+    scoreError.value = true
+    scoreMsg.value = `批量${enabled ? '启用' : '禁用'}失败：${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+/**
+ * 批量删除所选实体
+ *
+ * 与单条删除一样不可逆，且批量取不到每一条的影响面（N 次查询才能给出精确数字），
+ * 所以文案退回"说明连带范围"的写法，但不省略——用户仍应知道会丢什么。
+ */
+async function batchDelete() {
+  const ids = [...selectedIds.value]
+  if (ids.length === 0) return
+  const ok = await showConfirm({
+    title: '删除实体',
+    message: [
+      `确定删除选中的 ${ids.length} 个实体吗？`,
+      '它们名下的研究事件、论点、覆盖记录、市场标的与财务数据会一并删除。',
+      '这些名字以后不会再被自动添加，且此操作不可撤销。',
+    ].join('\n'),
+  })
+  if (!ok) return
+  try {
+    await entitiesStore.batchDeleteEntities(ids)
+    // 查重候选里可能有刚被删掉的实体，继续展示会点到空
+    duplicates.value = []
+    await entitiesStore.loadBlocked()
+    await runScore()
+    scoreError.value = false
+    scoreMsg.value = `已删除 ${ids.length} 个实体`
+    exitSelectMode()
+  } catch (e) {
+    scoreError.value = true
+    scoreMsg.value = `批量删除失败：${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+/**
+ * 批量模式下 Esc 退出
+ *
+ * 只在全局确认 / 提示框没开时生效：用户按 Esc 的意图多半是"取消删除"，
+ * 若同时退出模式，取消动作会连带清掉刚勾好的选择。
+ *
+ * 不用 `anyDialogOpen` 判断：本页签自己常驻在 ResearchModal 里，那个计数恒为真，
+ * Esc 就永远退不出模式了。这里只让全局弹窗（删除确认）优先。
+ *
+ * @param e - 键盘事件
+ */
+function onDocKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !selectMode.value) return
+  if (document.querySelector('.base-modal.global')) return
+  e.preventDefault()
+  exitSelectMode()
+}
 
 /** 实体类型下拉选项：直接从全局映射派生，新增类型只改 utils/entityLabels.ts 一处 */
 const entityTypeOptions: SelectOption[] = Object.entries(ENTITY_TYPE_LABELS).map(
@@ -650,6 +838,8 @@ function openRuleModal(entity: typeof entitiesStore.entities[0]) {
 // 挂载时取一次即可；取失败在 store 内已降级（不抛），页签不会因此报错。
 onMounted(() => {
   void entitiesStore.loadBlocked()
+  // Esc 退出批量模式（文档级：模式内点击可能落在页签外，焦点不在行上）
+  document.addEventListener('keydown', onDocKeydown)
 })
 </script>
 
@@ -676,6 +866,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--sp-025);
+  /* 占满中间剩余宽度：右侧操作区固定宽，名字过长时由 .entity-name 的 ellipsis 收 */
+  flex: 1;
   min-width: 0;
 }
 .entity-info.clickable {
@@ -733,6 +925,17 @@ onMounted(() => {
   align-items: center;
   gap: var(--sp-05);
   flex-shrink: 0;
+}
+
+/* 批量模式：勾选框占一列，行内间距收紧一档；被勾选的行给主色淡底。
+   与 is-focus（"跳转过来看这一行"的 2px 主色描边）刻意区分：一个是选择，
+   一个是定位，同色同形会让人以为跳转高亮等于"已勾选"。 */
+.entity-list.is-selecting .entity-item {
+  gap: var(--sp-2);
+}
+.entity-item.is-selected,
+.entity-item.is-selected:hover {
+  background: var(--primary-tint);
 }
 /* 行内三个图标钮（启停 / 删除 / 告警）的尺寸与外观全部来自全局
    `.btn .btn-icon`（32×32）与 `.btn-quiet`，本文件不再持有任何按钮配色——
@@ -798,6 +1001,23 @@ onMounted(() => {
   display: flex;
   gap: var(--sp-1);
   flex-shrink: 0;
+}
+
+/* 选择条：与日常批量区共用同一行位置与内边距，模式切换时页签不跳。
+   窄弹窗（ResearchModal）下按钮较多，允许换行——宁可多占一行，也不要横向溢出 */
+.batch-actions.is-selecting {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.sel-count {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 把右侧四个动作推到行尾；换行后仍能占满一行 */
+.sel-spacer {
+  flex: 1;
 }
 
 /* ═══ AI 查重结果 ═══

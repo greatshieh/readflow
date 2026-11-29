@@ -523,18 +523,33 @@ function pulse(): void {
   requestAnimationFrame(() => (pulsing.value = true))
 }
 
-/** 布局变化（折叠 / 展开 / 缩放）后重算两个胶囊的位置 */
-function reposition(): void {
+/**
+ * 布局变化（折叠 / 展开 / 缩放）后重算两个胶囊的位置
+ *
+ * @param keepScroll - true 表示只重算几何、**绝不滚动列表**。折叠/展开分组时必须
+ *   传 true：选中文章若在可视区外（用户滚到别的实体去点开它），`sync()` 内部的
+ *   ensureVisible 会把列表滚到那篇文章——用户点开的分组当场被滚走。
+ *   "展开"的语义是原地向下展开，列表位置不该由胶囊维护逻辑擅自改变。
+ */
+function reposition(keepScroll = false): void {
   // 布局变了但选中项没变（折叠 / 展开 / 窗口缩放），两个胶囊都瞬时跟上——
   // 若带过渡，折叠时会看到胶囊从旧位置慢慢飞过来，读起来像卡顿而非跟随。
   if (currentHover) hover(currentHover)
-  if (currentActive) sync(currentActive)
+  if (!currentActive) return
+  if (keepScroll) {
+    // 直接落位，绕过 sync 的 ensureVisible（那是"跳转到某篇"才需要的动作）
+    placeActive(currentActive)
+    return
+  }
+  sync(currentActive)
 }
 
 onMounted(() => {
   const box = props.container()
   if (box) {
-    observer = new ResizeObserver(reposition)
+    // 显式无参调用：ResizeObserver 会把 entries 作为首个实参传进来，
+    // 若直接挂 `reposition`，entries 会被当成 keepScroll=true，静默改变缩放时的行为
+    observer = new ResizeObserver(() => reposition())
     observer.observe(box)
   }
   hovering.value = rootEl.value?.querySelector<HTMLElement>('.capsule.hover') ?? null

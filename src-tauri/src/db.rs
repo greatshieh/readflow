@@ -1061,6 +1061,68 @@ impl Entity {
         Ok(())
     }
 
+    /// 批量删除实体（单事务，名字逐条进屏蔽表）
+    ///
+    /// 语义与 [`Self::delete`] 完全一致：删行 + 记屏蔽 + 下级归属置空，只是把
+    /// 逐条 `delete` 收进同一个事务。逐条复用而非单条 SQL，是因为屏蔽表要求
+    /// "先取名字再删"——行没了就查不到该记什么，这个顺序不能压成一条语句。
+    ///
+    /// 不存在的 ID 直接跳过（与单条删除的幂等语义一致），不报错。
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `ids` - 实体 ID 列表（空列表直接返回 0）
+    ///
+    /// # 返回值
+    /// 实际删除的条数
+    ///
+    /// # 错误
+    /// 任一环节失败时整体回滚并返回错误信息
+    pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let mut removed = 0i64;
+        for id in ids {
+            let row = sqlx::query_as::<_, (String, String)>(
+                "SELECT name, entity_type FROM entities WHERE id = ? LIMIT 1",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some((name, entity_type)) = row else {
+                continue;
+            };
+            // 键必须走 normalize_entity_key：与建索引、与单条 delete 同口径。
+            // 这里重复一段 INSERT 而不复调 block_name，是因为后者吃的是连接池，
+            // 会在事务外单独提交，破坏"删除与屏蔽同时成立"的原子性。
+            let key = normalize_entity_key(&name);
+            if !key.is_empty() {
+                sqlx::query("INSERT OR IGNORE INTO entity_blocklist (name, entity_type) VALUES (?, ?)")
+                    .bind(&key)
+                    .bind(&entity_type)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            sqlx::query("UPDATE entities SET parent_id = NULL WHERE parent_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            removed += sqlx::query("DELETE FROM entities WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .rows_affected() as i64;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(removed)
+    }
+
     /// 把一个实体名写入屏蔽表（幂等）
     ///
     /// 键用 [`normalize_entity_key`]，与归一化建索引的口径是同一个函数——
@@ -1217,6 +1279,44 @@ impl Entity {
             .await
             .map_err(|e| e.to_string())?;
         Ok(next == 1)
+    }
+
+    /// 批量设置实体启用状态（单事务）
+    ///
+    /// 用"设为某状态"而不是逐条 toggle：批量场景下 toggle 会按各自当前值取反，
+    /// 混选时结果一半开一半关，与用户点的"启用"毫无关系。
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `ids` - 实体 ID 列表（空列表直接返回 0）
+    /// * `enabled` - 目标状态
+    ///
+    /// # 返回值
+    /// 实际更新的条数
+    ///
+    /// # 错误
+    /// 任一写入失败时整体回滚并返回错误信息
+    pub async fn batch_set_enabled(
+        pool: &SqlitePool,
+        ids: &[i64],
+        enabled: bool,
+    ) -> Result<i64, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let mut updated = 0i64;
+        for id in ids {
+            updated += sqlx::query("UPDATE entities SET enabled = ? WHERE id = ?")
+                .bind(enabled as i64)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .rows_affected() as i64;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(updated)
     }
 
     /// 读取实体的告警规则 JSON（实体表 `alert_rules` 列）
@@ -3891,6 +3991,80 @@ impl Feed {
         Ok(())
     }
 
+    /// 批量删除订阅源（单事务）
+    ///
+    /// 逐条删除而不是拼 `IN (...)`：`IN` 的占位符数量随选中数变化，SQLite 对
+    /// 绑定参数个数有上限，而这里每次都是同一条预编译语句。ids 量级是几十条，
+    /// 循环的往返代价可忽略。
+    ///
+    /// # 为什么必须整体事务
+    /// 批量删除要么全成、要么全不成。中途失败却已删掉几个的话，列表里会留下
+    /// "用户以为删了、其实还在"的源，而这种不一致不会报错。
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `ids` - 订阅源 ID 列表（空列表直接返回 0）
+    ///
+    /// # 返回值
+    /// 实际删除的条数（不存在的 ID 不计入）
+    ///
+    /// # 错误
+    /// 任一删除失败时整体回滚并返回错误信息
+    pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let mut removed = 0i64;
+        for id in ids {
+            removed += sqlx::query("DELETE FROM feeds WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .rows_affected() as i64;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(removed)
+    }
+
+    /// 批量把订阅源移动到指定文件夹（单事务）
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `ids` - 订阅源 ID 列表（空列表直接返回 0）
+    /// * `folder_id` - 目标文件夹 ID（0 表示移出、归入"未分类"）
+    ///
+    /// # 返回值
+    /// 实际更新的条数
+    ///
+    /// # 错误
+    /// 任一写入失败时整体回滚并返回错误信息
+    pub async fn batch_set_folder(
+        pool: &SqlitePool,
+        ids: &[i64],
+        folder_id: i64,
+    ) -> Result<i64, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let mut updated = 0i64;
+        for id in ids {
+            updated += sqlx::query(
+                "UPDATE feeds SET folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            )
+            .bind(folder_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .rows_affected() as i64;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
     /// 更新订阅源的链接 / 名称 / 归属文件夹
     ///
     /// `url` 传 `None` 表示保持原链接不变（`COALESCE(?, url)` 自赋值）。改链接是"这个订阅
@@ -6054,6 +6228,62 @@ pub async fn batch_score_entities(
     Ok(changed)
 }
 
+/// 今日阅读统计（今日页摘要条的数据源）
+///
+/// 三个数字全部在 SQL 完成，口径归位到数据层——此前由前端拉文章快照后用 JS
+/// 按本地时区切窗计算，一是快照截断会漏数，二是业务口径散落在展示层。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayStats {
+    /// 全库待读数（feeds.unread_count 之和，与侧栏角标同源）
+    pub unread_total: i64,
+    /// 今日新文数：发布时间落在**本地日历日**的文章总数
+    pub today_new: i64,
+    /// 今日新文中仍未读的条数（today_new − unread_today 即"今日已读"，前端一行减法）
+    pub unread_today: i64,
+}
+
+/// 计算今日阅读统计
+///
+/// 本地日切窗用 SQLite 的 `'localtime'` 修饰符：按操作系统时区换算，与前端
+/// 此前 `new Date()` 的本地日行为一致。`published_at` 存的是 RFC3339 UTC 串
+/// （`+00:00` 后缀），SQLite 能正确解析并换算；NULL 行显式排除。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+///
+/// # 返回值
+/// [`TodayStats`]；空库时三个数字都是 0
+///
+/// # 错误
+/// 任一查询失败时返回错误信息
+pub async fn today_stats(pool: &SqlitePool) -> Result<TodayStats, String> {
+    let unread_total: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(unread_count), 0) FROM feeds")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+    const TODAY_WINDOW: &str =
+        "published_at IS NOT NULL AND date(published_at, 'localtime') = date('now', 'localtime')";
+    let today_new: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM articles WHERE {TODAY_WINDOW}"))
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let unread_today: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM articles WHERE is_read = 0 AND {TODAY_WINDOW}"
+    ))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(TodayStats {
+        unread_total,
+        today_new,
+        unread_today,
+    })
+}
+
 /// 获取指定时间范围内按实体维度的高分文章（用于每日摘要生成）
 ///
 /// 返回最近 `days` 天内、entity_score ≥ threshold 的文章，按分数降序排列。
@@ -7523,6 +7753,41 @@ mod tests {
         .last_insert_rowid()
     }
 
+    /// `today_stats` 口径：本地日切窗 + 待读求和
+    ///
+    /// 插入用 `datetime('now')`（与查询里的 `date('now', 'localtime')` 是同一
+    /// 时刻的同一套换算），因此"现在插入"必然落在本地今天——断言对测试机时区
+    /// 不敏感。两天前的文章用 `-2 days` 修饰符制造，必然落在本地昨天或更早。
+    #[tokio::test]
+    async fn today_stats_counts_local_today_and_unread() {
+        let pool = setup_digest().await;
+        // 待读数来自 feeds.unread_count 求和（与侧栏角标同源）
+        sqlx::query("UPDATE feeds SET unread_count = 7 WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("更新待读数失败");
+        // 今天：已读 1 + 未读 1
+        insert_scored_article(&pool, "今天已读", "", 0).await;
+        sqlx::query("UPDATE articles SET is_read = 1 WHERE title = '今天已读'")
+            .execute(&pool)
+            .await
+            .expect("标记已读失败");
+        insert_scored_article(&pool, "今天未读", "", 0).await;
+        // 两天前：未读 1，不进任何"今日"口径
+        sqlx::query(
+            "INSERT INTO articles (feed_id, guid, link, title, summary, published_at) \
+             VALUES (1, 'old-guid', 'https://example.com/old', '两天前', '', datetime('now', '-2 days'))",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入旧文章失败");
+
+        let s = today_stats(&pool).await.expect("统计不应失败");
+        assert_eq!(s.unread_total, 7, "待读数 = feeds.unread_count 之和");
+        assert_eq!(s.today_new, 2, "两天前的文章不计入今日新文");
+        assert_eq!(s.unread_today, 1, "已读的文章不计入今日未读");
+    }
+
     /// 多源交叉验证：按实体取回不同来源的报道行，JOIN 带出订阅源名与情感；
     /// 时间窗外的老事件被过滤；无情感记录时回退 neutral
     #[tokio::test]
@@ -7722,5 +7987,67 @@ mod tests {
         assert_eq!(impact.events, 3);
         assert_eq!(impact.theses, 0, "没挂论点时应为 0");
         assert_eq!(impact.coverage, 0, "没挂覆盖时应为 0");
+    }
+
+    /// 订阅源批量删除 / 改文件夹：只动传入的 ID，空列表是空操作
+    #[tokio::test]
+    async fn feed_batch_ops_touch_only_selected_ids() {
+        let pool = setup().await;
+        let a = insert(&pool, "A", "https://a.com/feed").await;
+        let b = insert(&pool, "B", "https://b.com/feed").await;
+        let c = insert(&pool, "C", "https://c.com/feed").await;
+
+        let moved = Feed::batch_set_folder(&pool, &[a, b], 7)
+            .await
+            .expect("批量移动失败");
+        assert_eq!(moved, 2);
+        assert_eq!(read(&pool, a).await.2, 7);
+        assert_eq!(read(&pool, b).await.2, 7);
+        assert_eq!(read(&pool, c).await.2, 0, "未选中的源不应被移动");
+
+        let removed = Feed::batch_delete(&pool, &[a, b])
+            .await
+            .expect("批量删除失败");
+        assert_eq!(removed, 2);
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM feeds")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(left, 1, "只应剩下未选中的源");
+
+        // 空选择是合法的边界：真实入口在"一个都没勾"时不该写库，也不该报错
+        assert_eq!(Feed::batch_delete(&pool, &[]).await.unwrap(), 0);
+        assert_eq!(Feed::batch_set_folder(&pool, &[], 1).await.unwrap(), 0);
+    }
+
+    /// 实体批量操作：启停设的是目标状态，删除逐条进屏蔽表
+    #[tokio::test]
+    async fn entity_batch_ops_block_names_and_set_target_state() {
+        let pool = setup_digest().await;
+        let a = insert_entity(&pool, "  星河AI  ", 1).await;
+        let b = insert_entity(&pool, "腾讯", 0).await;
+
+        // 混选（一个开、一个关）设为 false：结果必须都是关。
+        // 若实现成逐条 toggle，这里会变成"一关一开"，与用户点的"禁用"无关。
+        let updated = Entity::batch_set_enabled(&pool, &[a, b], false)
+            .await
+            .expect("批量禁用失败");
+        assert_eq!(updated, 2);
+        let on: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entities WHERE enabled = 1")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(on, 0, "批量禁用后不应还有启用的实体");
+
+        let removed = Entity::batch_delete(&pool, &[a, b])
+            .await
+            .expect("批量删除失败");
+        assert_eq!(removed, 2);
+        let keys = Entity::blocked_keys(&pool).await.expect("读屏蔽键失败");
+        assert_eq!(keys.len(), 2, "两个名字都应进屏蔽表");
+        assert!(
+            keys.contains(&"星河ai".to_string()),
+            "屏蔽键须与单条删除同口径（trim + 小写）"
+        );
     }
 }

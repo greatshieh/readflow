@@ -18,6 +18,7 @@
          SelectCapsule 是选中态的唯一视觉载体：条目自身只留极弱 hover 底色。
          它必须与条目同处 .feed-list 这个定位基准内，故作为列表容器的子节点渲染在条目之前。 -->
     <div class="feed-list" ref="feedListRef"
+      :class="{ 'is-selecting': selectMode }"
       @mouseover="onListMouseOver"
       @mouseout="onListMouseOut"
     >
@@ -68,9 +69,12 @@
               v-for="feed in group.feeds"
               :key="feed.id"
               :feed="feed"
-              :active="feedsStore.selectedFeed?.id === feed.id"
+              :active="!selectMode && feedsStore.selectedFeed?.id === feed.id"
+              :selectable="selectMode"
+              :selected="selectedIds.has(feed.id)"
               :data-feed-id="feed.id"
               @select="selectFeed(feed)"
+              @toggle="toggleSelect(feed.id)"
               @contextmenu="onFeedContextMenu(feed, $event)"
             />
             </div>
@@ -98,7 +102,7 @@
               :key="tag.id"
               class="tag-row"
               :class="{ active: articlesStore.tagFilterId === tag.id }"
-              @click="selectTag(tag.id)"
+              @click="onTagClick(tag.id)"
             >
               <span class="tag-row-dot" :style="{ background: tagColorVar(tag.color) }"></span>
               <span class="tag-row-name" :title="tag.name">{{ tag.name }}</span>
@@ -111,8 +115,64 @@
     <!-- 底部工具条（单行图标，替代原先 4 个整行按钮省出的 ~130px 纵向空间）：
          左侧「＋添加订阅」（打开 FeedAddModal：地址 + 可选标题 + 分组，忙碌态由弹窗 saving 自持）、
          「···更多」（新建文件夹 / 过滤规则 / 研究工作台 / 智能摘要 / 实体关系图，均为低频操作）；
-         右侧「⟳刷新全部」，刷新进行中图标旋转并显示后端逐源广播的 n/m 进度。 -->
+         右侧「⟳刷新全部」，刷新进行中图标旋转并显示后端逐源广播的 n/m 进度。
+         批量模式下整条替换为操作条（同一高度，切换时面板不跳）。 -->
     <div class="feed-toolbar">
+      <template v-if="selectMode">
+        <!-- 全选：三态（全选 / 部分 / 未选）由 SelectionBox 的 indeterminate 表达；
+             范围是"当前可见"（受搜索过滤与折叠影响），避免选中看不见的行 -->
+        <SelectionBox
+          :checked="allVisibleSelected"
+          :indeterminate="someVisibleSelected"
+          label="全选当前可见的订阅源"
+          @change="toggleSelectAll"
+        />
+        <span class="sel-count">{{ selectedIds.size }} 已选</span>
+        <span class="tool-spacer"></span>
+        <!-- 移动到文件夹：浮层复用「更多」菜单的玻璃面板样式，目标列表按文件夹动态生成 -->
+        <div class="more-menu-wrap" ref="moveMenuRef">
+          <button
+            class="tool-btn"
+            :class="{ active: showMoveMenu }"
+            :disabled="selectedIds.size === 0"
+            title="移动到文件夹"
+            @click="toggleMoveMenu"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </button>
+          <Teleport to="body">
+            <div v-if="showMoveMenu" class="more-dropdown" ref="moveDropdownRef" :style="moveMenuStyle">
+              <button class="dropdown-item" @click="applyBatchMove(0)">未分类</button>
+              <button
+                v-for="folder in feedsStore.folders"
+                :key="folder.id"
+                class="dropdown-item"
+                @click="applyBatchMove(folder.id)"
+              >
+                {{ folder.name }}
+              </button>
+            </div>
+          </Teleport>
+        </div>
+        <button
+          class="tool-btn is-danger"
+          :disabled="selectedIds.size === 0"
+          title="删除所选订阅源"
+          @click="batchDeleteSelected"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18"></path>
+            <path d="M8 6V4h8v2"></path>
+            <path d="M19 6l-1 14H6L5 6"></path>
+            <line x1="10" y1="11" x2="10" y2="17"></line>
+            <line x1="14" y1="11" x2="14" y2="17"></line>
+          </svg>
+        </button>
+        <button class="tool-btn tool-text" title="完成（Esc）" @click="exitSelectMode">完成</button>
+      </template>
+      <template v-else>
       <button class="tool-btn" @click="showAdd = true" title="添加订阅">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -135,7 +195,10 @@
         <!-- 「···」更多菜单：Teleport 到 body。
 面板的 overflow:hidden 会裁掉向上溢出的浮层，而面板自身的
 backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
-把菜单关在栏内，故必须移出该坐标系。 -->
+把菜单关在栏内，故必须移出该坐标系。
+桌面化改版后本菜单只留"订阅源相关 + 低频阅读工具"：
+模式切换（阅读 / 研究 / 图谱 / 推荐 / 行情 / 复盘）已上移到左侧 NavRail，
+这里不再重复承载——同一个动作留两个入口必然漂移。 -->
         <Teleport to="body">
       <div v-if="showMoreMenu" class="more-dropdown" ref="dropdownRef" :style="dropdownStyle">
         <!-- 新建文件夹：低频结构整理操作，从整行按钮降级收进本菜单 -->
@@ -151,13 +214,6 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
           </svg>
           过滤规则
         </button>
-        <button class="dropdown-item" @click="showResearch = true; showMoreMenu = false">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 3v18h18"></path>
-            <path d="M18.7 8l-5.1 5.2-2.8-2.8L7 14.3"></path>
-          </svg>
-          研究工作台
-        </button>
         <!-- 智能摘要：按关注实体分组看高分文章，属"挑着读"的低频入口 -->
         <button class="dropdown-item" @click="showDigest = true; showMoreMenu = false">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -165,36 +221,6 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
             <path d="M19 14l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"></path>
           </svg>
           智能摘要
-        </button>
-        <!-- 实体关系图：切到主屏全宽展示（与文章阅读互斥的另一种主屏内容）。
-             与快捷键 D 是同一动作的两个入口；全屏视图下订阅栏一并隐藏。 -->
-        <button class="dropdown-item" @click="showGraphView">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="5" cy="6" r="3"></circle>
-            <circle cx="19" cy="6" r="3"></circle>
-            <circle cx="12" cy="18" r="3"></circle>
-            <line x1="7.5" y1="8" x2="10.5" y2="15.5"></line>
-            <line x1="16.5" y1="8" x2="13.5" y2="15.5"></line>
-            <line x1="8" y1="6" x2="16" y2="6"></line>
-          </svg>
-          实体关系图
-        </button>
-        <!-- 智能推荐流：切到主屏右区卡片流（保留订阅栏），与文章阅读互斥的又一种主屏内容。
-             与快捷键 T 是同一动作的两个入口。 -->
-        <button class="dropdown-item" @click="showRecommendView">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 12h4l3 8 4-16 3 8h4"></path>
-          </svg>
-          智能推荐
-        </button>
-        <!-- 复盘页：切到主屏整页（保留订阅栏），与快捷键 W 是同一动作的两个入口。
-             与图/推荐不同的是它有会话状态：离开页面不等于结束会话（PRD-05 §4.1）。 -->
-        <button class="dropdown-item" @click="showReviewView">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 12a9 9 0 1 0 3-6.7"></path>
-            <path d="M3 4v5h5"></path>
-          </svg>
-          复盘
         </button>
         <!-- 阅读洞察：打开聚合看板（全库指标 + 阅读趋势），纯前端可视化 -->
         <button class="dropdown-item" @click="showInsights = true; showMoreMenu = false">
@@ -205,6 +231,15 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
             <line x1="20" y1="20" x2="20" y2="8"></line>
           </svg>
           阅读洞察
+        </button>
+        <!-- 批量管理：多选删除 / 批量换文件夹。低频但危险，放在菜单最后，
+             与上面的日常入口拉开距离，避免误点进选择模式 -->
+        <button class="dropdown-item" @click="enterSelectMode">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+          批量管理订阅源
         </button>
       </div>
         </Teleport>
@@ -217,6 +252,7 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
         </svg>
         <span v-if="progressText" class="refresh-progress">{{ progressText.trim() }}</span>
       </button>
+      </template>
     </div>
 
     <!-- 订阅源管理弹窗：改名、重新归类、更换文件夹、修改链接、删除。
@@ -246,8 +282,6 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
       @close="showDigest = false"
       @select-article="openArticleFromDigest"
     />
-    <!-- 研究工作台弹窗：由底部「研究工作台」按钮打开 -->
-    <ResearchModal :open="showResearch" @close="showResearch = false" />
     <!-- 阅读洞察看板：由「更多 → 阅读洞察」打开 -->
     <InsightsModal :open="showInsights" @close="showInsights = false" />
   </aside>
@@ -292,7 +326,6 @@ import { useModalStore } from '@/stores/modal'
 import { useUiStore } from '@/stores/ui'
 import RulesModal from './RulesModal.vue'
 import DigestModal from './DigestModal.vue'
-import ResearchModal from './ResearchModal.vue'
 import InsightsModal from './InsightsModal.vue'
 import FeedListItem from './FeedListItem.vue'
 import FeedAddModal from './FeedAddModal.vue'
@@ -300,6 +333,7 @@ import FeedManageModal from './FeedManageModal.vue'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import SelectCapsule from './SelectCapsule.vue'
+import SelectionBox from './SelectionBox.vue'
 import AppLogo from './AppLogo.vue'
 import type { Article, Feed, Folder } from '@/types'
 
@@ -342,12 +376,6 @@ const showRules = ref(false)
  */
 const showDigest = ref(false)
 
-/**
- * 研究工作台弹窗是否打开
- *
- * 由「更多」菜单中的「研究工作台」项置 true，弹窗关闭时复位为 false。
- */
-const showResearch = ref(false)
 /**
  * 阅读洞察看板弹窗开关
  *
@@ -415,6 +443,182 @@ const feedListRef = ref<HTMLElement | null>(null)
 /** 选中胶囊组件实例：负责把胶囊滑到当前选中的订阅源 */
 const feedCapsule = ref<InstanceType<typeof SelectCapsule> | null>(null)
 
+// ─── 批量管理（多选删除 / 批量换文件夹）────────────────────────────────────
+
+/**
+ * 是否处于批量选择模式
+ *
+ * 模式期间行语义整体改变：点击是勾选、右键菜单禁用、底部工具条换成操作条。
+ * 这是"一个模式、一处开关"，避免每行各带一个勾选框让日常阅读界面变吵。
+ */
+const selectMode = ref(false)
+
+/**
+ * 已勾选的订阅源 ID
+ *
+ * 用 Set 而非数组：勾选/取消是高频的成员判断与增删，且整体替换才能触发响应式
+ * （Set 的原地 mutate 不会被 Vue 追踪）。
+ */
+const selectedIds = ref<Set<number>>(new Set())
+
+/** 移动目标浮层是否展开 */
+const showMoveMenu = ref(false)
+/** 移动按钮容器（定位基准） */
+const moveMenuRef = ref<HTMLElement | null>(null)
+/** 移动浮层本体（Teleport 到 body，需单独 ref 做外部点击判断） */
+const moveDropdownRef = ref<HTMLElement | null>(null)
+/** 移动浮层的定位样式（与「更多」菜单同一套算法） */
+const moveMenuStyle = ref<Record<string, string>>({})
+
+/** 进入批量模式：清空上次选择，收起「更多」菜单与 hover 胶囊 */
+function enterSelectMode() {
+  showMoreMenu.value = false
+  selectMode.value = true
+  selectedIds.value = new Set()
+  feedCapsule.value?.hover(null)
+}
+
+/**
+ * 退出批量模式
+ *
+ * 刻意不保留选择：下次进入是新的选择任务，沿用上次的勾选会让人在
+ * 不知道已选中什么的情况下按删除。
+ */
+function exitSelectMode() {
+  selectMode.value = false
+  selectedIds.value = new Set()
+  showMoveMenu.value = false
+}
+
+/**
+ * 当前可见的订阅源
+ *
+ * "全选"只覆盖这部分：搜索过滤与折叠分组都会让一部分行看不见，
+ * 把它们一起勾上等于让用户在看不见的地方做删除决定。
+ *
+ * @returns 未折叠分组内的订阅源列表
+ */
+const visibleFeeds = computed<Feed[]>(() =>
+  groupedFeeds.value
+    .filter((g) => !collapsed.value.has(g.key))
+    .flatMap((g) => g.feeds),
+)
+
+/** 可见行是否全被勾选（空列表时为 false，避免"0 选中"显示成全选） */
+const allVisibleSelected = computed(
+  () => visibleFeeds.value.length > 0 && visibleFeeds.value.every((f) => selectedIds.value.has(f.id)),
+)
+
+/** 可见行是否有勾选（全选按钮的 indeterminate 态） */
+const someVisibleSelected = computed(() =>
+  visibleFeeds.value.some((f) => selectedIds.value.has(f.id)),
+)
+
+/**
+ * 勾选 / 取消勾选单个订阅源
+ *
+ * @param id - 订阅源 ID
+ */
+function toggleSelect(id: number) {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+
+/**
+ * 全选 / 取消全选可见行
+ *
+ * 已全选时点一下是"清空"，部分选中时点一下是"补齐"——与三态全选框的通行语义一致。
+ */
+function toggleSelectAll() {
+  if (allVisibleSelected.value) {
+    selectedIds.value = new Set()
+    return
+  }
+  selectedIds.value = new Set(visibleFeeds.value.map((f) => f.id))
+}
+
+/** 展开 / 收起移动目标浮层（打开时按按钮位置定位） */
+async function toggleMoveMenu() {
+  showMoveMenu.value = !showMoveMenu.value
+  if (!showMoveMenu.value) return
+  const btn = moveMenuRef.value?.querySelector('button')
+  if (!btn) return
+  const r = btn.getBoundingClientRect()
+  // 与「更多」菜单同一条规则：贴在按钮上方、左对齐（按钮靠近面板左缘）
+  moveMenuStyle.value = { left: `${r.left}px`, top: `${r.top}px` }
+}
+
+/**
+ * 批量移动到文件夹
+ *
+ * @param folderId - 目标文件夹 ID（0 = 未分类）
+ */
+async function applyBatchMove(folderId: number) {
+  const ids = [...selectedIds.value]
+  showMoveMenu.value = false
+  if (ids.length === 0) return
+  try {
+    await feedsStore.batchMoveFeeds(ids, folderId)
+    exitSelectMode()
+  } catch (e) {
+    await modalStore.showAlert({
+      title: '移动失败',
+      message: e instanceof Error ? e.message : String(e),
+    })
+  }
+}
+
+/**
+ * 批量删除所选订阅源
+ *
+ * 与单条删除不同，这里**必须有确认框**：多选删除没有撤销窗口（见
+ * feedsStore.batchUnsubscribeFeeds 的说明），确认是唯一的拦截点。
+ * 文案要写清连带清除的范围——订阅源删除会级联删掉其全部文章与阅读记录。
+ */
+async function batchDeleteSelected() {
+  const ids = [...selectedIds.value]
+  if (ids.length === 0) return
+  const ok = await modalStore.showConfirm({
+    title: '删除订阅源',
+    message: `将删除 ${ids.length} 个订阅源，及其全部文章、书签与阅读记录。\n此操作不可撤销。`,
+  })
+  if (!ok) return
+  try {
+    await feedsStore.batchUnsubscribeFeeds(ids)
+    exitSelectMode()
+  } catch (e) {
+    await modalStore.showAlert({
+      title: '删除失败',
+      message: e instanceof Error ? e.message : String(e),
+    })
+  }
+}
+
+/**
+ * 批量模式下的 Esc 退出
+ *
+ * 挂在 document 上而非面板节点：模式内点击可能落在面板外的正文区，
+ * 焦点不在行上，只有文档级监听才能保证 Esc 始终可用。
+ *
+ * 弹窗打开时让行：用户按 Esc 的意图多半是关确认框，若同时退出模式，
+ * 「取消删除」会连带把勾选也清掉。
+ *
+ * @param e - 键盘事件
+ */
+function onDocKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (!selectMode.value) return
+  if (document.querySelector('.overlay.show')) return
+  e.preventDefault()
+  if (showMoveMenu.value) {
+    showMoveMenu.value = false
+    return
+  }
+  exitSelectMode()
+}
+
 /**
  * 在折叠按钮处播放水滴分裂
  *
@@ -481,6 +685,9 @@ function onListMouseOver(e: MouseEvent) {
   const list = feedListRef.value
   const capsule = feedCapsule.value
   if (!list || !capsule) return
+  // 批量模式不跟手：整行此刻的语义是"勾选"，再叠一层 hover 胶囊会让
+  // 用户以为点击是"打开"（日常行为），与勾选框形成两套互相干扰的反馈
+  if (selectMode.value) return
   const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('.feed-item, .tag-row')
   capsule.hover(item ?? null)
 }
@@ -661,6 +868,10 @@ async function refreshFeeds() {
 function selectFeed(feed: Feed) {
   // 标签与订阅源互斥：选源即退出标签视图，否则两个范围同时生效会让列表少掉一半内容
   articlesStore.setTagFilter(null)
+  // 桌面应用的空间语义：订阅栏是"阅读"的上下文，点任何一个源都意味着
+  // "我要去读它"——若当前停在今日 / 研究 / 行情等工作台视图，先回到文章阅读，
+  // 让中栏与正文立即可见。用户不需要先找到 NavRail 的「阅读」再点源。
+  if (uiStore.mainView !== 'articles') uiStore.setMainView('articles')
   feedsStore.selectFeed(feed)
   // 刻意不 await：刷新是后台动作，选中的界面反馈（列表切换 / 抽屉收起）不能等它
   void feedsStore.autoRefreshOnSelect(feed.id)
@@ -702,10 +913,25 @@ function selectTag(tagId: number) {
     feedsStore.clearSelectedFeed()
     articlesStore.setTagFilter(tagId)
   }
+  // 与 selectFeed 同一语义：点标签也是"我要去读这一类"，先回文章阅读（见彼处注释）
+  if (uiStore.mainView !== 'articles') uiStore.setMainView('articles')
   isOpen.value = false
   // 与选订阅源同处理：标签行也是胶囊指示的对象，点击同样要滑过去。
   // 只登记意图，胶囊同步由 watch 统一完成（见 selectFeed 处的说明）。
   clickedRecently = true
+}
+
+/**
+ * 点击标签行
+ *
+ * 批量模式下不切换标签视图：模式内的操作对象是订阅源，点标签会跳去另一套
+ * 文章范围，勾好的选择还在但列表已经换了一批内容，看起来像"选择丢了"。
+ *
+ * @param tagId - 标签 ID
+ */
+function onTagClick(tagId: number) {
+  if (selectMode.value) return
+  selectTag(tagId)
 }
 
 /**
@@ -732,50 +958,6 @@ async function createFolder() {
   if (name && name.trim()) {
     feedsStore.createFolder(name.trim())
   }
-}
-
-/**
- * 切换主屏实体关系图视图（开 / 关）
- *
- * 底部工具栏图标按钮的入口：主屏（订阅栏右侧）在文章阅读与全宽关系图之间
- * 来回切换（互斥由 uiStore.mainView 驱动），与全局 `D` 键是同一动作的两个入口，
- * 故统一委托 `uiStore.toggleGraphView()`。它**不打开弹窗**——视图切换立即生效。
- *
- * @returns 无返回值；副作用为 uiStore.mainView 翻转、收起「更多」菜单
- */
-function showGraphView() {
-  showMoreMenu.value = false
-  uiStore.toggleGraphView()
-}
-
-/**
- * 切换主屏智能推荐流视图（开 / 关）
- *
- * 「···更多」菜单的入口：主屏在文章阅读与智能推荐卡片流之间来回切换
- * （互斥由 uiStore.mainView 驱动），与全局 `T` 键是同一动作的两个入口，
- * 故统一委托 `uiStore.toggleRecommendView()`。它**不打开弹窗**——视图切换立即生效。
- *
- * @returns 无返回值；副作用为 uiStore.mainView 翻转、收起「更多」菜单
- */
-function showRecommendView() {
-  showMoreMenu.value = false
-  uiStore.toggleRecommendView()
-}
-
-/**
- * 切换主屏复盘页（开 / 关）
- *
- * 「···更多」菜单的入口：与全局 `W` 键是同一动作的两个入口，
- * 故统一委托 `uiStore.toggleReviewView()`。它**不打开弹窗**——视图切换立即生效。
- *
- * 与图/推荐有一处语义差异，别照抄它们：复盘页有会话状态，
- * 离开页面**不等于**结束会话（PRD-05 §4.1）。所以这里只切视图，不碰任何复盘数据。
- *
- * @returns 无返回值；副作用为 uiStore.mainView 翻转、收起「更多」菜单
- */
-function showReviewView() {
-  showMoreMenu.value = false
-  uiStore.toggleReviewView()
 }
 
 /**
@@ -1073,20 +1255,8 @@ async function onRevealInList(e: Event) {
  * 选择在 onMounted 注册而非模块顶层执行，可确保组件销毁前能成对移除。
  *
  * @returns 无返回值
- * @副作用 在 window 上注册 `toggle-feed-panel` / `reveal-in-list` / `open-add-feed` / `open-research` 监听
+ * @副作用 在 window 上注册 `toggle-feed-panel` / `reveal-in-list` / `open-add-feed` 监听
  */
-
-/**
- * 打开研究工作台（由 onboarding 的「去添加关注实体」经 `open-research` 事件派发）
- *
- * 与 `handleOpenAddFeed` 同构：只负责把 `showResearch` 置 true，真正的弹窗由
- * `ResearchModal`（`:open="showResearch"`）渲染。
- *
- * @returns 无返回值；副作用为把 showResearch 置为 true
- */
-function handleOpenResearch(): void {
-  showResearch.value = true
-}
 
 onMounted(() => {
   // 侧边栏分组依赖文件夹列表，挂载时拉取一次（失败仅记日志，不阻塞订阅源展示）
@@ -1096,7 +1266,6 @@ onMounted(() => {
   window.addEventListener('toggle-feed-panel', handleToggleFeedPanel)
   window.addEventListener('reveal-in-list', onRevealInList)
   window.addEventListener('open-add-feed', handleOpenAddFeed)
-  window.addEventListener('open-research', handleOpenResearch)
 
   // 列表内容是异步到达的（feeds/folders 都走 invoke），首帧没有条目可测量。
   // watch 选中态而非一次性调用：无论是挂载时的首绘、还是启动即带选中态的恢复场景，
@@ -1148,6 +1317,13 @@ async function toggleMoreMenu() {
 }
 
 function onDocClick(e: MouseEvent) {
+  // 移动浮层与「更多」菜单各自独立：点任何一个的外部都收起它自己
+  if (showMoveMenu.value) {
+    const t = e.target as Node | null
+    const inside =
+      !!t && (moveMenuRef.value?.contains(t) || moveDropdownRef.value?.contains(t))
+    if (!inside) showMoveMenu.value = false
+  }
   if (!showMoreMenu.value) return
   const target = e.target as Node | null
   if (!target) return
@@ -1160,6 +1336,8 @@ function onDocClick(e: MouseEvent) {
 
 onMounted(() => {
   document.addEventListener('click', onDocClick)
+  // Esc 退出批量模式（文档级，见 onDocKeydown 的说明）
+  document.addEventListener('keydown', onDocKeydown)
 })
 
 /**
@@ -1182,8 +1360,8 @@ onUnmounted(() => {
   window.removeEventListener('toggle-feed-panel', handleToggleFeedPanel)
   window.removeEventListener('reveal-in-list', onRevealInList)
   window.removeEventListener('open-add-feed', handleOpenAddFeed)
-  window.removeEventListener('open-research', handleOpenResearch)
   document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onDocKeydown)
 })
 </script>
 
@@ -1454,6 +1632,45 @@ onUnmounted(() => {
   color: var(--text-tertiary);
   /* 进度数字用等宽数字：n/m 跳动时宽度稳定不抖 */
   font-variant-numeric: tabular-nums;
+}
+
+/* ─── 批量操作条 ─────────────────────────────────────────── */
+/* 已选计数：等宽数字，勾选增减时宽度不抖 */
+.sel-count {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 文字按钮（「完成」）：与图标按钮同高，靠内边距自撑宽度 */
+.tool-btn.tool-text {
+  width: auto;
+  min-width: 0;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.tool-btn.tool-text:hover {
+  color: var(--text-primary);
+}
+/* 危险按钮：只在可用时取 danger 色，禁用态与其它按钮同样弱化 */
+.tool-btn.is-danger:not(:disabled):hover {
+  color: var(--danger-text);
+}
+.tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* 禁用态不该还有 hover 反馈（没有"按下会生效"这回事） */
+.tool-btn:disabled:hover {
+  background: none;
+  color: var(--text-tertiary);
+}
+/* 批量模式下标签行不参与选择：压暗并切断指针。
+   留着可点会更糟——用户会期待"标签也能批量处理"，但它确实不在本模式的范围内 */
+.feed-list.is-selecting .tag-row {
+  pointer-events: none;
+  opacity: 0.5;
 }
 
 /* ─── 「更多」下拉菜单 ─────────────────────────────────────────────────────── */

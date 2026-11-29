@@ -218,6 +218,21 @@ export interface EntityArticleGroup {
   articles: Article[]
 }
 
+/**
+ * 今日阅读统计（后端 `today_stats` 的返回）
+ *
+ * 口径在 SQL 侧完成（本地日历日切窗），前端只做展示；
+ * "今日已读"由 todayNew − unreadToday 得出，不单独下发。
+ */
+export interface TodayStats {
+  /** 全库待读数（与侧栏角标同源） */
+  unreadTotal: number
+  /** 今日新文数（发布时间落在本地日历日） */
+  todayNew: number
+  /** 今日新文中仍未读的条数 */
+  unreadToday: number
+}
+
 /** 关注实体（用户关心的公司、人物、产品等） */
 export interface Entity {
   /** 唯一标识符 */

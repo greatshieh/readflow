@@ -29,6 +29,9 @@
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
           </svg>{{ enclosureLabel }}
         </span>
+        <!-- meta 扩展插槽：宿主列表在时间戳后追加自己的徽标（如推荐流的实体评分）。
+             插槽内容由宿主的 scoped 样式负责，本组件不感知其形态 -->
+        <slot name="meta-extra" />
       </div>
       <!-- 标签 chip：最多直显 3 个，其余折叠为 +N -->
       <div class="feed-item-tags" v-if="article.tags && article.tags.length">
@@ -45,9 +48,11 @@
         >
       </div>
     </div>
-    <!-- 偏好按钮：仅当文章已有偏好标记时显示，鼠标悬停条目时展示。
+    <!-- 偏好按钮：默认仅当文章已有偏好标记时显示，鼠标悬停条目时展示；
+         `showPrefActions` 打开后未标记的条目也渲染（悬停可见）——推荐流等
+         "以筛选为准的智能列表"需要就地标记 like/skip，阅读视图不传本 prop 行为不变。
          图标与工具栏过滤器一致：心形 = 喜欢，划掉的眼睛 = 跳过（不看） -->
-    <div class="article-item-actions" v-if="article.user_preference !== null">
+    <div class="article-item-actions" v-if="showPrefActions || article.user_preference !== null">
       <button
         class="pref-btn"
         :class="{ active: article.user_preference === 'like' }"
@@ -108,6 +113,8 @@ const props = defineProps<{
   article: Article
   /** 是否为当前选中（正在阅读）的条目，决定高亮态 */
   active: boolean
+  /** 偏好按钮是否对未标记条目也可见（悬停显形）。推荐流等宿主传 true */
+  showPrefActions?: boolean
 }>()
 
 const emit = defineEmits<{

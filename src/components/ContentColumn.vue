@@ -207,8 +207,8 @@
            它是用户还没选文章的那一秒，用柔光和渐变环去填充它，
            等于在用户最不需要装饰的时刻给装饰。 -->
       <AppLogo :size="40" />
-      <p class="empty-title">选一篇开始读</p>
-      <p class="empty-hint">左侧列表里挑一篇，或直接用下面的入口</p>
+      <p class="empty-title">{{ props.emptyTitle ?? '选一篇开始读' }}</p>
+      <p class="empty-hint">{{ props.emptyHint ?? '左侧列表里挑一篇，或直接用下面的入口' }}</p>
 
       <!-- 快捷入口卡：三块，各带一个键帽。键帽用 <kbd> 语义，同时承担
            "这就是键盘上那个键"的视觉暗示——比写「按 Ctrl+K」更容易被记住。 -->
@@ -308,6 +308,19 @@ import { useOriginTrailStore } from '@/stores/originTrail'
 import { formatFullDate } from '@/utils/format'
 import { youtubeEmbedUrl } from '@/utils/videoEmbed'
 import { collectTocItems, type TocItem } from '@/utils/articleToc'
+
+/**
+ * 空态文案（可选）
+ *
+ * 本组件被文章阅读与推荐流两个宿主复用：默认文案面向文章阅读（"左侧列表里挑一篇"），
+ * 推荐流的列表在实体分组里、语境不同，宿主传自定义文案覆盖。视觉与布局不随文案变化。
+ */
+const props = defineProps<{
+  /** 空态主标题；不传用阅读视图默认文案 */
+  emptyTitle?: string
+  /** 空态副提示；不传用阅读视图默认文案 */
+  emptyHint?: string
+}>()
 import type { Article } from '@/types'
 
 

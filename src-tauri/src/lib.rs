@@ -1,12 +1,13 @@
 //! Tauri 命令入口点 - 前端与 Rust 后端之间的 IPC 边界
 //!
 //! # 职责
-//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **103 个命令**，
+//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **153 个命令**，
 //! 按业务域分为二十一组（下方清单需与 [`run`] 里的 `generate_handler!` 保持一致，增删命令时同步）：
 //! 注意 `ai_generate_summary` 同时属于 Feed AI 配置组与 AI 组，下方清单按两组各计一次，
-//! - Feed 命令（11）：[`feeds_list`] / [`feeds_add`] / [`feeds_update`] / [`feeds_delete`] /
+//! - Feed 命令（13）：[`feeds_list`] / [`feeds_add`] / [`feeds_update`] / [`feeds_delete`] /
 //!   [`feeds_refresh`] / [`feeds_refresh_one`] / [`feeds_import_opml`] / [`feeds_export_opml`] /
-//!   [`feeds_backfill_icons`] / [`feeds_set_folder`] / [`feeds_auto_group`]
+//!   [`feeds_backfill_icons`] / [`feeds_set_folder`] / [`feeds_auto_group`] /
+//!   [`feeds_batch_delete`] / [`feeds_batch_set_folder`]
 //! - Feed AI 配置命令（5）：[`feed_ai_configs_list`] / [`feed_ai_config_get`] /
 //!   [`feed_ai_config_save`] / [`feed_ai_config_delete`] / [`ai_generate_summary`]（已含配方优先逻辑）
 //! - 文件夹命令（4）：[`folders_list`] / [`folders_create`] / [`folders_update`] / [`folders_delete`]
@@ -22,10 +23,14 @@
 //!   [`ai_article_chat`] / [`ai_cancel`]（追问真取消：登记标记由 SSE 循环逐块消费）
 //! - 导出命令（2）：[`article_export_obsidian`] / [`save_text_file`]
 //! - 数据管理命令（5）：[`db_stats`] / [`stats_daily_read`] / [`db_backup`] / [`db_restore`] / [`db_cleanup`]
-//! - 实体管理命令（8）：[`entities_list`] / [`entities_create`] / [`entities_delete`] /
+//! - 实体管理命令（18）：[`entities_list`] / [`entities_create`] / [`entities_delete`] /
 //!   [`entities_impact`] / [`entities_blocked`] / [`entities_unblock`] /
-//!   [`entities_toggle`] / [`entity_graph`]
-//! - 智能评分命令（2）：[`score_articles`] / [`high_score_articles`]
+//!   [`entities_toggle`] / [`entities_batch_set_enabled`] / [`entities_batch_delete`] /
+//!   [`entities_get_alert_rules`] / [`entities_set_alert_rules`] / [`entities_merge`] /
+//!   [`entities_set_aliases`] / [`entity_rename`] / [`entities_set_parent`] /
+//!   [`entities_suggest_aliases`] / [`entities_suggest_merges`] / [`entity_graph`]
+//! - 智能评分命令（4）：[`score_articles`] / [`high_score_articles`] /
+//!   [`recommend_feed`]（推荐流组合：评分+分组）/ [`today_stats`]（今日页统计口径）
 //! - 研究事件命令（11）：[`research_extract_article`] / [`research_extract_batch`] /
 //!   [`research_events_by_article`] / [`research_events_timeline`] / [`research_event_delete`] /
 //!   [`event_sentiment_get`] / [`financial_data_list`] / [`financial_data_list_by_entity`] /
@@ -392,6 +397,8 @@ pub fn run() {
             feeds_export_opml,
             feeds_backfill_icons,
             feeds_set_folder,
+            feeds_batch_set_folder,
+            feeds_batch_delete,
             feeds_auto_group,
             // Feed AI 配置（配方系统）
             feed_ai_configs_list,
@@ -463,6 +470,8 @@ pub fn run() {
             entities_blocked,
             entities_unblock,
             entities_toggle,
+            entities_batch_set_enabled,
+            entities_batch_delete,
             entities_get_alert_rules,
             entities_set_alert_rules,
             entities_merge,
@@ -475,6 +484,8 @@ pub fn run() {
             // 智能评分命令
             score_articles,
             high_score_articles,
+            recommend_feed,
+            today_stats,
             // 研究事件提取命令
             research_extract_article,
             research_extract_batch,
@@ -543,6 +554,7 @@ pub fn run() {
             // 行情/财务数据层（金融升级 Phase 1）
             market_link_symbol,
             market_get_state,
+            market_list_linked_entities,
             market_sync,
             market_get_quote,
             market_list_quotes,
@@ -713,6 +725,41 @@ fn domain_fallback_name(url: &str) -> String {
 async fn feeds_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Feed::delete(&pool, id).await
+}
+
+/// 批量删除订阅源（订阅栏多选模式）
+///
+/// 单事务执行：要么全部删除，要么一条都不动。级联清理与 [`feeds_delete`] 一致。
+///
+/// # 参数
+/// * `ids` - 订阅源 ID 列表
+///
+/// # 返回值
+/// 实际删除的条数（不存在的 ID 不计入）
+///
+/// # 错误
+/// 任一删除失败时整体回滚并返回错误信息
+#[tauri::command]
+async fn feeds_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Feed::batch_delete(&pool, &ids).await
+}
+
+/// 批量把订阅源移动到指定文件夹（订阅栏多选模式）
+///
+/// # 参数
+/// * `ids` - 订阅源 ID 列表
+/// * `folder_id` - 目标文件夹 ID（0 表示移出、归入"未分类"）
+///
+/// # 返回值
+/// 实际更新的条数
+///
+/// # 错误
+/// 任一写入失败时整体回滚并返回错误信息
+#[tauri::command]
+async fn feeds_batch_set_folder(ids: Vec<i64>, folder_id: i64) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Feed::batch_set_folder(&pool, &ids, folder_id).await
 }
 
 /// 更新订阅源（重命名 / 移动文件夹 / 修改链接）
@@ -2911,6 +2958,46 @@ async fn entities_toggle(id: i64) -> Result<bool, String> {
     db::Entity::toggle_enabled(&pool, id).await
 }
 
+/// 批量设置实体启用状态（实体管理页签多选模式）
+///
+/// 与 [`entities_toggle`] 的区别：这里设的是**目标状态**，不是逐条取反。
+/// 混选时逐条 toggle 会让一半开一半关，与用户点的"启用"无关。
+///
+/// # 参数
+/// * `ids` - 实体 ID 列表
+/// * `enabled` - 目标状态（true = 启用）
+///
+/// # 返回值
+/// 实际更新的条数
+///
+/// # 错误
+/// 任一写入失败时整体回滚并返回错误信息
+#[tauri::command]
+async fn entities_batch_set_enabled(ids: Vec<i64>, enabled: bool) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::Entity::batch_set_enabled(&pool, &ids, enabled).await
+}
+
+/// 批量删除实体（实体管理页签多选模式）
+///
+/// 语义与 [`entities_delete`] 相同：删行 + 名字进屏蔽表 + 下级归属置空，
+/// 连带清除同样靠各表 `ON DELETE CASCADE`；区别只是整体一个事务。
+/// 调用方应先弹确认框说明代价——这是不可逆操作。
+///
+/// # 参数
+/// * `ids` - 实体 ID 列表
+///
+/// # 返回值
+/// 实际删除的条数
+///
+/// # 错误
+/// 任一环节失败时整体回滚并返回错误信息
+#[tauri::command]
+async fn entities_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::Entity::batch_delete(&pool, &ids).await
+}
+
 /// 读取实体的告警规则 JSON（供实体管理页签的「告警规则」弹窗回显）
 ///
 /// # 参数
@@ -3007,6 +3094,46 @@ async fn high_score_articles(
 ) -> Result<Vec<db::EntityArticleGroup>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::get_high_score_articles_grouped(&pool, days, threshold).await
+}
+
+/// 推荐流聚合（推荐页唯一数据源）：评分 + 高分分组一步完成
+///
+/// 组合命令，把此前由前端编排的两步（`score_articles` → `high_score_articles`）
+/// 收进后端：评分半途失败时旧版前端仍会拿旧分继续查询，两步之间没有一致性
+/// 保证；且"先算分再筛选"是业务编排，不该泄漏到展示层。合并后前端一次 IPC
+/// 即得可直接渲染的分组列表。
+///
+/// # 参数
+/// * `days` - 回溯天数
+/// * `threshold` - 最低评分阈值
+///
+/// # 返回值
+/// 按文章数倒序的实体分组；组内文章已按 `entity_score DESC, published_at DESC`
+/// 排序（SQL 保证，前端无需兜底重排）
+///
+/// # 错误
+/// 评分或分组查询失败时返回错误信息（两者任一失败都整单失败，不做部分成功）
+#[tauri::command]
+async fn recommend_feed(days: i64, threshold: i64) -> Result<Vec<db::EntityArticleGroup>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    // 全量重算启用实体的评分（分数未变的文章不写库，幂等，可重复进入）
+    db::batch_score_entities(&pool, Vec::new()).await?;
+    db::get_high_score_articles_grouped(&pool, days, threshold).await
+}
+
+/// 今日阅读统计（今日页摘要条数据源）
+///
+/// 口径与前端此前的 JS 计算一致，但切窗在 SQL 完成（`date(published_at,
+/// 'localtime') = date('now', 'localtime')`），不再依赖前端拉文章快照截断计数。
+///
+/// # 返回值
+/// [`db::TodayStats`]：unreadTotal（全库待读）/ todayNew（今日新文）/
+/// unreadToday（今日新文中未读）；"今日已读"由前端做 todayNew − unreadToday
+/// 的一行减法，不值得单独一条查询。
+#[tauri::command]
+async fn today_stats() -> Result<db::TodayStats, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::today_stats(&pool).await
 }
 
 // ─── 窗口控制命令 ─────────────────────────────────────────────────────────────
@@ -4281,6 +4408,51 @@ async fn market_get_state(entity_id: i64) -> Result<market::MarketState, String>
         tushare_configured: tushare,
         em_configured: em,
     })
+}
+
+/// 行情总览左列的数据行：一个已关联证券代码的实体
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketLinkedEntity {
+    /// 实体 ID（前端据此请求该实体的行情面板）
+    pub entity_id: i64,
+    /// 实体名（列表展示）
+    pub name: String,
+    /// 已关联的最新证券代码（与 `get_symbol_for_entity` 同口径：每实体取最近一条）
+    pub symbol: String,
+}
+
+/// 列出所有已关联证券代码的实体（行情页左列）
+///
+/// # 口径
+/// 每个实体只取**最新**一条关联代码（`MAX(id)`），与 `get_symbol_for_entity`
+/// 的"取最近一条"一致——右列 MarketPanel 显示的就是这条代码的行情，
+/// 两列数据不能各说各话。只列启用中的实体（停用实体不值得占行情页位置）。
+///
+/// # 错误
+/// 数据库连接失败或查询失败时返回错误信息
+#[tauri::command]
+async fn market_list_linked_entities() -> Result<Vec<MarketLinkedEntity>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let rows = sqlx::query_as::<_, (i64, String, String)>(
+        "SELECT ms.entity_id, e.name, ms.symbol \
+         FROM market_symbols ms \
+         JOIN entities e ON e.id = ms.entity_id \
+         WHERE e.enabled = 1 \
+           AND ms.id IN (SELECT MAX(id) FROM market_symbols GROUP BY entity_id) \
+         ORDER BY e.name COLLATE NOCASE",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(entity_id, name, symbol)| MarketLinkedEntity {
+            entity_id,
+            name,
+            symbol,
+        })
+        .collect())
 }
 
 /// 用 Tushare token 同步某实体的历史行情 / 财务 / 财报日历并落库

@@ -29,8 +29,20 @@ import { ref } from 'vue'
  * 独立导出而不是内联在 `ref<>` 里：`App.vue` 的渲染分支、`setMainView` 的形参、
  * 快捷键动作都要用同一份联合类型。内联的写法会出现"改了 ref 忘了改形参"的漏改，
  * 而 TS 只在实参处报错、不在定义处提醒。新增视图时这里是唯一真源。
+ *
+ * 桌面化改版（左侧 NavRail 导航）后新增三个工作台视图：
+ * - `today` 今日待办（复用 TodayOverview / TodayBar，全宽页面承载）
+ * - `research` 研究工作台（ResearchWorkbench 的全屏形态，弹窗形态保留给 FAB）
+ * - `market` 行情（已关联标的列表 + MarketPanel）
  */
-export type MainView = 'articles' | 'graph' | 'recommend' | 'review'
+export type MainView =
+  | 'articles'
+  | 'graph'
+  | 'recommend'
+  | 'review'
+  | 'today'
+  | 'research'
+  | 'market'
 
 export const useUiStore = defineStore('ui', () => {
   /**
@@ -47,6 +59,9 @@ export const useUiStore = defineStore('ui', () => {
    * - `graph` 实体关系图（全屏）
    * - `recommend` 智能推荐卡片流（保留订阅栏）
    * - `review` 复盘页（保留订阅栏）
+   * - `today` 今日待办（全宽页面，隐藏订阅栏）
+   * - `research` 研究工作台全屏形态（隐藏订阅栏）
+   * - `market` 行情页（隐藏订阅栏）
    * 实体仪表盘为弹窗，不在此枚举内。
    */
   const mainView = ref<MainView>('articles')

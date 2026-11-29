@@ -46,24 +46,40 @@
 
     <p v-if="researchStore.graphError" class="graph-error">{{ researchStore.graphError }}</p>
 
-    <!-- 画布：加载态分支必须先于空态，否则拉取期间会闪一下"暂无关系" -->
+    <!-- 画布状态：
+         - 已有图（含重算中的旧图）：直接渲染。重算中旧图降透明 + 右上角悬浮
+           "正在重新计算" 提示条（桌面惯例：参数调整不闪屏，旧图保持可参照，
+           完成后自动替换）；期间禁用交互，防止在过期布局上拖节点/平移。
+         - 无图且加载中：居中 spinner + 阶段文案。骨架屏在这里不可用——
+           .state-block 是 align-items:center 的纵排，空内容 .sk-line 宽度收缩
+           为 0（其它宿主都是在 scoped 里显式给宽度才可见），且全库扫描是
+           "计算"而非"列表填充"，转圈 + 文案比假列表行更贴切。
+         - 无图且未在加载：空态引导。 -->
     <div class="graph-stage">
-      <div v-if="researchStore.graphLoading" class="state-block">
-        <div class="skeleton-list">
-          <div class="sk-line" v-for="i in 6" :key="i"></div>
-        </div>
-      </div>
       <EntityGraph
-        v-else-if="hasGraph"
+        v-if="hasGraph"
         :nodes="researchStore.graph!.nodes"
         :edges="researchStore.graph!.edges"
+        class="graph-canvas"
+        :class="{ stale: researchStore.graphLoading }"
       />
+      <div v-else-if="researchStore.graphLoading" class="state-block">
+        <span class="ai-spinner graph-loading-spinner"></span>
+        <p>正在扫描{{ graphDaysLabel }}的文章，计算实体共现关系…</p>
+        <p class="state-hint">全库扫描可能需要数秒，完成后自动展示</p>
+      </div>
       <div v-else class="state-block">
         <p>暂无可展示的实体关系</p>
         <p class="state-hint">
           两个实体必须同时出现在同一篇文章的标题或摘要里才会连线。可在研究工作台的「实体管理」里
           多添加几个关注实体，或把时间窗放宽到「全部」后重试。
         </p>
+      </div>
+      <!-- 重算提示条：仅当旧图仍在展示时出现（首次加载走上面的整块 spinner 态）。
+           挂在 stage 顶部居中，不遮画布主体；"完成后自动替换"管理预期。 -->
+      <div v-if="researchStore.graphLoading && hasGraph" class="graph-reloading-chip">
+        <span class="ai-spinner graph-chip-spinner"></span>
+        正在重新计算{{ graphDaysLabel }}的关系图，完成后自动替换
       </div>
     </div>
   </div>
@@ -108,6 +124,12 @@ const isGraphDaysPresets = (v: number): boolean => GRAPH_DAYS_PRESETS.some((n) =
 
 /** 关系图是否有可渲染的内容（节点非空才算有图） */
 const hasGraph = computed<boolean>(() => (researchStore.graph?.nodes.length ?? 0) > 0)
+
+/** 加载/重算文案里的时间窗描述（0 = 全部文章），如「近 30 天」「全部文章」 */
+const graphDaysLabel = computed<string>(() => {
+  const d = researchStore.graphDays
+  return d === 0 ? '全部文章' : `近 ${d} 天`
+})
 
 /** 关系图统计文案：节点数 / 边数 / 参与扫描的文章数，截断时追加说明 */
 const graphStatText = computed<string>(() => {
@@ -197,4 +219,51 @@ watch(
 
 /* 主屏空间充裕，画布的 min-height 兜底可以比弹窗里更宽松
    （全局 .graph-stage 的 260px 在此足够，无需覆盖） */
+
+/* 重算提示条以 stage 为定位上下文（挂顶部居中，不遮画布主体） */
+.graph-stage {
+  position: relative;
+}
+
+/* 重算中的旧画布：降透明示意"这是过期数据"，同时切断交互——
+   在过期布局上拖节点/平移的落点会被完成后到来的重建悄悄吞掉 */
+.graph-canvas {
+  transition: opacity var(--m-tap) var(--m-ease-out);
+}
+.graph-canvas.stale {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* 首次加载的 spinner：全局 .ai-spinner 是 12px 的行内小圈，
+   整块加载态居中展示需要放大一号 */
+.graph-loading-spinner {
+  width: 22px;
+  height: 22px;
+  margin-bottom: var(--sp-2);
+}
+
+/* 重算提示条：半透明胶囊悬浮在画布顶部居中，玻璃质感与面板一致 */
+.graph-reloading-chip {
+  position: absolute;
+  top: var(--sp-3);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.graph-chip-spinner {
+  width: 11px;
+  height: 11px;
+}
 </style>

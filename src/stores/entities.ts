@@ -257,6 +257,61 @@ export const useEntitiesStore = defineStore('entities', () => {
   }
 
   /**
+   * 批量设置实体启用状态（实体管理页签多选模式）
+   *
+   * 与 {@link toggleEntity} 的区别：这里设的是目标状态。混选时逐条 toggle
+   * 会按各自当前值取反，结果一半开一半关，与用户点的"启用"无关。
+   *
+   * @param ids - 实体 ID 列表
+   * @param enabled - 目标状态
+   * @returns 后端实际更新的条数
+   * @throws 后端失败时原样抛出
+   */
+  async function batchSetEnabled(ids: number[], enabled: boolean): Promise<number> {
+    if (ids.length === 0) return 0
+    try {
+      const updated = await invoke<number>('entities_batch_set_enabled', { ids, enabled })
+      const targets = new Set(ids)
+      // 乐观更新：与 toggleEntity 保持同一套本地状态写法
+      for (const e of entities.value) {
+        if (targets.has(e.id)) e.enabled = enabled
+      }
+      return updated
+    } catch (e) {
+      console.error('批量设置实体状态失败:', e)
+      throw e
+    }
+  }
+
+  /**
+   * 批量删除实体（多选模式）
+   *
+   * 语义与 {@link deleteEntity} 一致（含名字进屏蔽表），只是整体一个事务。
+   * 删除不可逆，调用方必须先弹确认框说明连带清除的范围。
+   *
+   * @param ids - 实体 ID 列表
+   * @returns 后端实际删除的条数
+   * @throws 后端失败时原样抛出
+   */
+  async function batchDeleteEntities(ids: number[]): Promise<number> {
+    if (ids.length === 0) return 0
+    try {
+      const removed = await invoke<number>('entities_batch_delete', { ids })
+      const targets = new Set(ids)
+      entities.value = entities.value.filter(e => !targets.has(e.id))
+      // 后端会把被删实体的下级 parent_id 置空，本地同步这一变化，
+      // 否则展开的树里会留下指向已消失父行的归属
+      for (const e of entities.value) {
+        if (e.parent_id != null && targets.has(e.parent_id)) e.parent_id = null
+      }
+      return removed
+    } catch (e) {
+      console.error('批量删除实体失败:', e)
+      throw e
+    }
+  }
+
+  /**
    * 触发文章智能评分
    *
    * 遍历所有已启用实体，统计每篇文章标题和摘要中的命中数，
@@ -376,6 +431,8 @@ export const useEntitiesStore = defineStore('entities', () => {
     suggestMerges,
     deleteEntity,
     toggleEntity,
+    batchSetEnabled,
+    batchDeleteEntities,
     scoreArticles,
     getAlertRules,
     setAlertRules,

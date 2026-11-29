@@ -1,63 +1,199 @@
+<script lang="ts">
+/**
+ * 模块级聚合缓存
+ *
+ * 必须挂在模块作用域而不能放 `<script setup>` 顶层：setup 顶层代码随组件实例
+ * 重建，从推荐切走再回来时实例是全新的，实例级变量已归零——那正是
+ * "返回后重新聚合"体验问题的根源。模块在应用生命周期内常驻，跨视图切换存活。
+ *
+ * 缓存失效策略：回溯天数一致即视为可复用（评分结果未过期到影响阅读体验，
+ * 用户想要最新数据走「刷新」按钮，这是显式动作）。
+ *
+ * 类型用局部结构声明而非 import type：`<script>` 与 `<script setup>` 会被
+ * 合并编译，两侧 import 同名类型会报 TS2300 重复标识符；结构兼容即可直接赋值。
+ */
+interface CachedGroup {
+  entity: string
+  entity_type: string
+  articles: unknown[]
+}
+
+let recommendCache: {
+  days: number
+  groups: CachedGroup[]
+  /** 离开时被折叠的实体集合：返回时原样恢复折叠状态 */
+  collapsed: string[]
+  scrollTop: number
+} | null = null
+</script>
+
 <script setup lang="ts">
 /**
  * 智能推荐流（主屏内容模式之一）
  *
- * # 职责
- * 把"以关注实体为中心的高分文章"聚合成一屏可读的卡片流，作为继「文章阅读」「实体关系图」
- * 之后的第三种主屏视图。入口：订阅栏「···更多」菜单的「智能推荐」项、全局 `T` 键
- * （均走 `uiStore.toggleRecommendView`，与 `D` 键切换关系图对称）。
+ * # 布局（与文章阅读完全同构）
+ * 文章列表栏 + 正文栏两栏，区别只在于：没有订阅栏，列表按「关注实体」分组
+ * 折叠展示。条目直接复用阅读视图的 `ArticleListItem`（同一份行样式：未读字重、
+ * 悬停偏好按钮、缩略图），点条目 → 正文栏**原地**渲染全文（复用 `ContentColumn`）。
+ *
+ * # 选中态即全局阅读态
+ * 不维护本地 selectedId：选中 = `articlesStore.selectedArticle`（与文章阅读
+ * 共享同一份状态）。选中走 `selectArticle`（合并"写选中态 + 落库已读"的正式入口，
+ * 与 ArticleColumn 的 handleSelectArticle 同一条路径）。
+ *
+ * # 加载态 = 阅读同款骨架屏
+ * 评分是秒级慢步骤：列表栏在加载期间铺 `ArticleListSkeleton`（与阅读视图切源
+ * 时完全同一套加载语态），正文栏维持常规空态。不用遮罩——阅读从不遮挡列表，
+ * 同一应用不允许出现第二种加载表达。
  *
  * # 数据来源
- * 直接复用后端 `high_score_articles(days, threshold)` 命令（与智能摘要同源），按实体分组返回
- * `EntityArticleGroup[]`：每个分组是一个关注实体 + 命中它的高分文章。前端只做渲染与 like/skip
- * 重排，不重新计算评分。
- *
- * # like / skip 语义
- * 每张卡片的 👍/👎 走既有 `articlesStore.setPreference`（底层 `set_user_preference`），
- * skip 即时从本地列表移除（实时重排），like 仅高亮；再点一次取消回 null。跨会话的加权排序
- * 留作后续 `recommend_articles` 后端命令，本轮不做。
- *
- * # 与 displayArticles 兜底纪律的关系
- * 本视图是独立的 `mainView`，数据自 `invoke` 取，不依赖文章视图的 `displayArticles` 兜底，互不影响。
+ * 后端 `recommend_feed(days, threshold)` 组合命令（评分 + 分组查询一步完成）。
+ * SQL 保证组内 `entity_score DESC, published_at DESC`，前端不重排。
  */
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useArticlesStore } from '@/stores/articles'
-import { useEntitiesStore } from '@/stores/entities'
+import { useUiStore } from '@/stores/ui'
 import type { Article, EntityArticleGroup } from '@/types'
-import { entityTypeLabel } from '@/utils/entityLabels'
+import AppSelect from './AppSelect.vue'
+import ContentColumn from './ContentColumn.vue'
+import ArticleListItem from './ArticleListItem.vue'
+import ArticleListSkeleton from './ArticleListSkeleton.vue'
+import SelectCapsule from './SelectCapsule.vue'
 
 const articlesStore = useArticlesStore()
-const entitiesStore = useEntitiesStore()
+const uiStore = useUiStore()
 
-/** 实体分组数据（评分已在后端降序，前端再按组内分数兜底排序） */
+/** 实体分组数据（评分已在后端降序） */
 const groups = ref<EntityArticleGroup[]>([])
-/** 加载状态 */
+/** 加载状态：覆盖「评分 + 查询」整个聚合过程（评分可能秒级，空态绝不能提前出现） */
 const loading = ref(false)
 /** 错误信息（加载失败时展示） */
 const error = ref<string | null>(null)
-/** 回溯天数 / 评分阈值（与智能摘要保持一致） */
-const DAYS = 7
+/** 评分阈值（与智能摘要保持一致）；回溯天数做成可调（空态引导"调长回溯"就有了着落） */
 const THRESHOLD = 20
+const days = ref(7)
+const dayOptions = [
+  { value: 7, label: '近 7 天' },
+  { value: 30, label: '近 30 天' },
+  { value: 90, label: '近 90 天' },
+]
+
+/** 列表滚动容器：滚动位置记忆的落点（缓存命中还原滚动用），
+ *  也是选中胶囊的定位基准（position: relative，见样式） */
+const listEl = ref<HTMLElement | null>(null)
+/** 选中胶囊组件实例：与文章阅读同款的 hover / 选中双胶囊 */
+const capsuleRef = ref<InstanceType<typeof SelectCapsule> | null>(null)
+
+/**
+ * 把选中胶囊同步到当前选中文章的位置
+ *
+ * 与 ArticleColumn.syncCapsule 同一条规则：点击滑动、布局变化瞬时落位。
+ *
+ * @param sliding - true 表示用户主动点击，胶囊滑动过去；false 瞬时落位
+ */
+function syncCapsule(sliding = false): void {
+  const body = listEl.value
+  const capsule = capsuleRef.value
+  if (!body || !capsule) return
+  capsule.sync(body.querySelector<HTMLElement>('.article-item.active'), sliding)
+}
+
+/**
+ * 选中项跑出可视区时把它滚回来（最小移动，已可见不动）
+ *
+ * 场景：键盘/外部路径改写 selectedArticle 后条目可能在屏幕外——
+ * 与阅读列表的 revealActive 行为一致。
+ */
+function revealActive(): void {
+  const body = listEl.value
+  if (!body) return
+  body.querySelector<HTMLElement>('.article-item.active')?.scrollIntoView({ block: 'nearest' })
+}
+
+/**
+ * 指针移动时把 hover 胶囊跟到所在条目上（事件委托，mouseover 可冒泡）
+ */
+function onListMouseOver(e: MouseEvent): void {
+  const body = listEl.value
+  const capsule = capsuleRef.value
+  if (!body || !capsule) return
+  capsule.hover((e.target as HTMLElement | null)?.closest<HTMLElement>('.article-item') ?? null)
+}
+
+/**
+ * 指针离开列表时隐藏 hover 胶囊（relatedTarget 区分"真离开"与列表内部移动）
+ */
+function onListMouseOut(e: MouseEvent): void {
+  const body = listEl.value
+  const capsule = capsuleRef.value
+  if (!body || !capsule) return
+  const to = e.relatedTarget as Node | null
+  if (to && body.contains(to)) return
+  capsule.hover(null)
+}
+
+/** 被折叠的实体集合（默认全部折叠：列表先呈现实体清单，内容按需展开）。Set 整体替换以触发响应式 */
+const collapsedEntities = ref(new Set<string>())
+
+/**
+ * 切换某实体的折叠/展开态
+ *
+ * @param entity - 实体名（分组主键）
+ */
+function toggleGroup(entity: string): void {
+  const next = new Set(collapsedEntities.value)
+  if (next.has(entity)) {
+    next.delete(entity)
+  } else {
+    next.add(entity)
+  }
+  collapsedEntities.value = next
+  // 折叠/展开会整体移动下方条目：容器自身高度不变，ResizeObserver 不触发，
+  // 必须显式重算胶囊几何。传 keepScroll=true——只重算、不许滚动：
+  // 这里若允许 ensureVisible 介入，选中文章在可视区外时整列会被滚走，
+  // 用户点开的实体当场跑掉（"原地向下展开"被破坏）。
+  void nextTick(() => capsuleRef.value?.reposition(true))
+}
 
 /**
  * 加载按实体分组的高分文章
  *
- * @returns 无返回值；结果写入 `groups`，失败写入 `error`
+ * # 参数
+ * * `rescore` - 是否先重算评分。首载/刷新传 true（走 `recommend_feed` 组合命令，
+ *   评分与查询在后端一步完成，两步之间有一致性保证）；取消 skip 的恢复走 false
+ *   （`high_score_articles` 纯查询——分数没有变化，重算是浪费）。
+ *
+ * @returns 无返回值；结果写入 `groups` 与模块缓存，失败写入 `error`
  */
-async function loadHighScore(): Promise<void> {
+async function loadHighScore(rescore: boolean): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const raw = await invoke<EntityArticleGroup[]>('high_score_articles', {
-      days: DAYS,
+    const cmd = rescore ? 'recommend_feed' : 'high_score_articles'
+    const raw = await invoke<EntityArticleGroup[]>(cmd, {
+      days: days.value,
       threshold: THRESHOLD
     })
-    // 组内再按分数兜底降序（后端已排，这里防御性重排），保证 skip 后剩余项顺序稳定
+    // 折叠态初始化：实体**默认全部折叠**（列表先呈现"有哪些实体、各命中几篇"，
+    // 内容按需展开）。已有实体保持用户当前的折叠状态不被刷新重置，只把
+    // 新出现的实体折叠进去。
+    const seen = new Set(groups.value.map((g) => g.entity))
+    const next = new Set(collapsedEntities.value)
     for (const g of raw) {
-      g.articles = [...g.articles].sort((a, b) => (b.entity_score ?? 0) - (a.entity_score ?? 0))
+      if (!seen.has(g.entity)) next.add(g.entity)
     }
+    collapsedEntities.value = next
     groups.value = raw
+    // 列表整体替换后布局已变：胶囊瞬时落位（带过渡会被看成卡顿）
+    void nextTick(() => syncCapsule())
+    // 成功才写缓存：失败时保留旧缓存（返回旧数据比返回"必须重新加载"友好）
+    recommendCache = {
+      days: days.value,
+      groups: raw,
+      collapsed: [...collapsedEntities.value],
+      scrollTop: recommendCache?.scrollTop ?? 0
+    }
   } catch (e) {
     console.error('加载高分文章失败:', e)
     error.value = String(e)
@@ -68,25 +204,76 @@ async function loadHighScore(): Promise<void> {
 }
 
 /**
+ * 完整聚合流程：走后端 `recommend_feed` 组合命令，评分 + 分组查询一步完成
+ *
+ * @returns 无返回值
+ */
+async function aggregate(): Promise<void> {
+  await loadHighScore(true)
+}
+
+/**
+ * 在应用内打开一篇推荐文章：正文栏**原地**渲染
+ *
+ * 走 `articlesStore.selectArticle`——文章阅读同一条选中路径：写全局
+ * selectedArticle + 落库已读。ContentColumn 是 store 驱动的，selectedArticle
+ * 一变它就渲染——不需要切视图、不需要返回凭据。
+ *
+ * （此前误用 `loadArticle`：它只取详情不写选中态，导致正文栏永远空着。）
+ *
+ * @param a - 被点击的文章
+ * @returns 无返回值
+ */
+function openArticle(a: Article): void {
+  // 先登记"本次来自用户点击"再调用：selectArticle 的选中态写在 await 之后的
+  // 微任务里，下面的 watch 据此决定胶囊用滑动还是瞬时落位
+  clickedRecently = true
+  void articlesStore.selectArticle(a.id)
+}
+
+/**
+ * 选中态变化的胶囊同步入口（唯一监听点）
+ *
+ * 与 ArticleColumn 同构：不在点击回调里同步胶囊（会读到上一次的 active），
+ * 只在这里 nextTick 等 active 类落位后再测量。clickedRecently 决定动效而非同步与否。
+ */
+let clickedRecently = false
+watch(
+  () => articlesStore.selectedArticle?.id,
+  () => {
+    const sliding = clickedRecently
+    clickedRecently = false
+    void nextTick(() => {
+      syncCapsule(sliding)
+      revealActive()
+    })
+  },
+)
+
+/**
  * 应用 like / skip 偏好并即时重排
  *
- * @param article - 目标文章
- * @param pref - 目标偏好：'like' | 'skip' | null（null = 取消标记）
- * @returns 无返回值；副作用为回写后端偏好、更新本地标记、skip 时从列表移除该卡片
+ * @param articleId - 目标文章 ID
+ * @param pref - 目标偏好：'like' | 'skip'
+ * @returns 无返回值；副作用为回写后端偏好、更新本地标记、skip 时从列表移除该条目
  */
-async function applyPreference(article: Article, pref: 'like' | 'skip' | null): Promise<void> {
+async function handlePreference(articleId: number, pref: 'like' | 'skip'): Promise<void> {
+  const article = groups.value
+    .flatMap((g) => g.articles)
+    .find((a) => a.id === articleId)
+  if (!article) return
   // 已处于该偏好则视为取消（再次点击切换回 null），否则置为新偏好
   const next = article.user_preference === pref ? null : pref
   try {
-    await articlesStore.setPreference(article.id, next)
+    await articlesStore.setPreference(articleId, next)
     article.user_preference = next
-    // skip 后从本地分组移除该卡片，实现"实时重排"；取消 skip 时数据已不在本地，
+    // skip 后从本地分组移除该条目，实现"实时重排"；取消 skip 时数据已不在本地，
     // 需重新拉取才能恢复——这里直接触发整表刷新以保持简单一致。
     if (next === 'skip') {
-      removeArticle(article.id)
-    } else if (article.user_preference === null && pref === 'skip') {
-      // 取消 skip：重新加载恢复候选
-      void loadHighScore()
+      removeArticle(articleId)
+    } else if (next === null && pref === 'skip') {
+      // 取消 skip：纯查询恢复候选（分数未变，不重算评分）
+      void loadHighScore(false)
     }
   } catch (e) {
     console.error('设置偏好失败:', e)
@@ -113,294 +300,374 @@ function removeArticle(id: number): void {
 /** 整个推荐流是否为空（无分组） */
 const isEmpty = (): boolean => !loading.value && groups.value.length === 0
 
-/**
- * 格式化发布时间为短日期
- *
- * @param iso - ISO 时间字符串
- * @returns 形如 "10-09" 的短日期；解析失败回退原串
- */
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-onMounted(async () => {
-  // 进入推荐流先补评分：评分命令此前只由摘要弹窗/研究页手动触发，
-  // 推荐流若直接查 entity_score 会永远为空。这里先确保评分已跑
-  // （batch_score_entities 按当前启用实体全量重算、分数未变的文章不写库，幂等，可重复进入）。
-  try {
-    await entitiesStore.scoreArticles()
-  } catch (e) {
-    console.error('推荐流预评分失败:', e)
+onMounted(() => {
+  // 缓存命中（回溯天数一致）：直接恢复列表、折叠状态与滚动位置，不重跑评分与查询。
+  // 这是从其它视图返回时的主路径——秒开，且用户回到刚才浏览到的位置。
+  if (recommendCache && recommendCache.days === days.value) {
+    // 模块块里的 CachedGroup 是结构化的宽类型（articles 为 unknown[]），恢复时
+    // 收窄回 EntityArticleGroup[]——同一份数据，只是类型断言，无运行时转换
+    groups.value = recommendCache.groups as EntityArticleGroup[]
+    collapsedEntities.value = new Set(recommendCache.collapsed)
+    nextTick(() => {
+      if (listEl.value) listEl.value.scrollTop = recommendCache?.scrollTop ?? 0
+      // 恢复的列表里可能已有选中项（离开前读过的那篇），胶囊瞬时落位
+      syncCapsule()
+    })
+    return
   }
-  await loadHighScore()
+  void aggregate()
 })
+
+onBeforeUnmount(() => {
+  // 记住离开时的折叠状态与滚动位置，下次挂载还原
+  if (recommendCache) {
+    recommendCache.collapsed = [...collapsedEntities.value]
+    if (listEl.value) recommendCache.scrollTop = listEl.value.scrollTop
+  }
+})
+
+/** 回溯天数变化：纯查询重查（分数与天数无关，不重算评分） */
+function onDaysChange(): void {
+  if (!loading.value) void loadHighScore(false)
+}
 </script>
 
 <template>
   <section class="recommend-view">
-    <header class="rv-head">
-      <div>
-        <h2 class="rv-title">智能推荐</h2>
-        <p class="rv-sub">基于关注实体的相关文章 · 近 {{ DAYS }} 天 · 命中即纳入（评分 ≥ {{ THRESHOLD }}）</p>
-      </div>
-      <button class="rv-refresh" :disabled="loading" @click="loadHighScore">
-        {{ loading ? '加载中…' : '刷新' }}
-      </button>
-    </header>
-
-    <div v-if="loading" class="rv-state">正在为你聚合关注实体的高分文章…</div>
-
-    <div v-else-if="error" class="rv-state rv-error">加载失败：{{ error }}</div>
-
-    <div v-else-if="isEmpty()" class="rv-state">
-      近 {{ DAYS }} 天没有命中你关注实体的文章。去关注更多实体，或调长回溯天数，推荐就会出现在这里。
-    </div>
-
-    <div v-else class="rv-groups">
-      <section v-for="g in groups" :key="g.entity" class="rv-group">
-        <div class="rv-group-head">
-          <span class="rv-entity" :title="entityTypeLabel(g.entity_type)">{{ g.entity }}</span>
-          <span class="rv-type">{{ entityTypeLabel(g.entity_type) }}</span>
-          <span class="rv-count">{{ g.articles.length }} 篇</span>
+    <!-- 左列：文章列表栏（与阅读视图同一宽度变量，用户的列宽调节在这里同样生效）。
+         列表按关注实体折叠分组；条目复用阅读视图的 ArticleListItem（样式天然一致），
+         点条目在右栏原地读全文 -->
+    <aside class="rv-list-col">
+      <header class="rv-list-head">
+        <div class="rv-head-titles">
+          <h2 class="rv-title">智能推荐</h2>
+          <p class="rv-sub">关注实体 · 评分 ≥ {{ THRESHOLD }}</p>
         </div>
+        <div class="rv-head-actions">
+          <AppSelect v-model="days" :options="dayOptions" width="auto" title="回溯天数" @update:model-value="onDaysChange" />
+          <button class="rv-refresh" :disabled="loading" title="重新聚合（重算评分）" @click="aggregate">
+            <svg
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"
+              :class="{ spinning: loading }"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+          </button>
+        </div>
+      </header>
 
-        <ul class="rv-cards">
-          <li v-for="a in g.articles" :key="a.id" class="rv-card">
-            <div class="rv-card-main">
-              <a class="rv-card-title" :href="a.link" target="_blank" rel="noopener">{{ a.title }}</a>
-              <div class="rv-card-meta">
+      <!-- 加载失败：占据列表栏。用全局 .state-block（与阅读列表空态同一套状态表达） -->
+      <div v-if="error" class="rv-state state-block is-error">加载失败：{{ error }}</div>
+
+      <!-- 加载态：与阅读列表切源时同一套骨架屏（ArticleListSkeleton），
+           行几何即真实条目几何，加载完成切换时列表不跳版。
+           评分是秒级慢步骤，骨架行 + 头部旋转的刷新图标共同表达"在算"，
+           不再使用遮罩——阅读视图从不遮挡列表，这里也不该有第二种加载语态。 -->
+      <div v-else-if="loading" class="rv-loading" aria-hidden="true">
+        <ArticleListSkeleton :rows="9" />
+      </div>
+
+      <!-- 真空态：给行动，不给判词。两个按钮各自通向"让推荐出现"的直接路径 -->
+      <div v-else-if="isEmpty()" class="rv-empty state-block">
+        <span class="rv-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"></path>
+          </svg>
+        </span>
+        <p class="rv-empty-title">近 {{ days }} 天没有命中你关注实体的高分文章</p>
+        <p class="rv-empty-hint">推荐以「关注实体」为中心聚合：命中实体的文章评分达标后才会出现在这里</p>
+        <div class="rv-empty-actions">
+          <button class="btn btn-primary btn-sm" type="button" @click="uiStore.setMainView('research')">
+            去研究工作台管理实体
+          </button>
+          <button
+            v-if="days !== 90"
+            class="btn btn-secondary btn-sm"
+            type="button"
+            @click="days = 90; onDaysChange()"
+          >
+            把回溯放宽到 90 天
+          </button>
+        </div>
+      </div>
+
+      <!-- 折叠分组的文章列表：hover/选中胶囊的宿主（position: relative，
+           胶囊必须渲染在条目之前、作为直接子元素——约束见 SelectCapsule 注释） -->
+      <div
+        v-else
+        class="rv-list"
+        ref="listEl"
+        @mouseover="onListMouseOver"
+        @mouseout="onListMouseOut"
+      >
+        <SelectCapsule ref="capsuleRef" variant="accent" :container="() => listEl" />
+        <section v-for="g in groups" :key="g.entity" class="rv-group">
+          <!-- 分组头：点击折叠/展开。视觉与阅读列表的 .date-group-header 完全同款：
+               小号灰字、与卡片标题同左缩进（26px）、吸顶不透明底、底部一条发丝线。
+               仅多一个小倒三角表达折叠态（阅读的日期分组不可折叠，这里是必需的动 affordance） -->
+          <button
+            class="rv-group-head"
+            type="button"
+            :aria-expanded="!collapsedEntities.has(g.entity)"
+            @click="toggleGroup(g.entity)"
+          >
+            <svg
+              class="rv-caret"
+              :class="{ folded: collapsedEntities.has(g.entity) }"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+            <span class="rv-entity">{{ g.entity }}</span>
+            <span class="rv-count">{{ g.articles.length }}</span>
+          </button>
+
+          <template v-if="!collapsedEntities.has(g.entity)">
+            <ArticleListItem
+              v-for="a in g.articles"
+              :key="a.id"
+              :article="a"
+              :active="articlesStore.selectedArticle?.id === a.id"
+              show-pref-actions
+              @select="openArticle"
+              @preference="handlePreference"
+            >
+              <template #meta-extra>
                 <span v-if="a.entity_score" class="rv-score" :class="{ hot: a.entity_score >= 80 }">
                   {{ a.entity_score }}分
                 </span>
-                <span class="rv-date">{{ formatDate(a.published_at) }}</span>
-                <span v-for="t in a.tags" :key="t.id" class="rv-tag" :style="t.color ? { color: t.color, borderColor: t.color } : undefined">
-                  {{ t.name }}
-                </span>
-              </div>
-            </div>
-            <div class="rv-card-actions">
-              <!-- 投票用线性图标，不用 👍 / 👎 表情：
-                   表情的字形由系统字体决定，Windows / macOS / Linux 三处是三种画法，
-                   而且它是彩色的——一列卡片里出现两抹黄，比按钮本身还显眼。
-                   换成 16px / 1.5 描边的同集图标，颜色跟随文字角色。 -->
-              <button
-                class="rv-act"
-                :class="{ active: a.user_preference === 'like' }"
-                title="喜欢"
-                aria-label="喜欢"
-                @click="applyPreference(a, 'like')"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M7 10v10H4V10h3z"></path>
-                  <path d="M7 10l4.5-7a2 2 0 0 1 3.4 2.1L13.5 10H19a2 2 0 0 1 2 2.3l-1.2 6A2 2 0 0 1 17.8 20H7"></path>
-                </svg>
-              </button>
-              <button
-                class="rv-act"
-                :class="{ active: a.user_preference === 'skip' }"
-                title="跳过"
-                aria-label="跳过"
-                @click="applyPreference(a, 'skip')"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M7 14V4H4v10h3z"></path>
-                  <path d="M7 14l4.5 7a2 2 0 0 0 3.4-2.1L13.5 14H19a2 2 0 0 0 2-2.3l-1.2-6A2 2 0 0 0 17.8 4H7"></path>
-                </svg>
-              </button>
-            </div>
-          </li>
-        </ul>
-      </section>
-    </div>
+              </template>
+            </ArticleListItem>
+          </template>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 右列：正文栏。与文章阅读共用同一个 ContentColumn（全局 store 驱动，
+         selectedArticle 变化即渲染；未选中时显示自定义文案的阅读同款空态） -->
+    <ContentColumn
+      empty-title="从左侧选一篇推荐文章"
+      empty-hint="推荐按关注实体分组，展开分组后点任意条目即可在这里阅读全文"
+    />
+
   </section>
 </template>
 
 <style scoped>
 .recommend-view {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background: var(--surface, #fff);
 }
-.rv-head {
+/* 左列文章列表栏：宽度沿用阅读视图的 --article-w（用户可拖拽调节），回退值与
+   ArticleColumn 一致（360px）。面板材质同样对齐阅读：压深一档的 --surface-muted
+   导航面 + --shell-hair 发丝线，两栏（阅读↔推荐）切换时深浅不再跳变。 */
+.rv-list-col {
+  width: var(--article-w, 360px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--shell-hair, var(--border, #eee));
+  background: var(--surface-muted);
+}
+.rv-list-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px 12px;
+  gap: 8px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border, #eee);
+}
+.rv-head-titles {
+  min-width: 0;
 }
 .rv-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary, #111);
+  white-space: nowrap;
 }
 .rv-sub {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-tertiary, #888);
-}
-.rv-refresh {
-  border: 1px solid var(--border, #ddd);
-  background: var(--surface, #f6f6f6);
-  color: var(--text-primary, #111);
-  border-radius: 8px;
-  padding: 6px 14px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.rv-refresh:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.rv-state {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
-  text-align: center;
-  color: var(--text-tertiary, #888);
-  font-size: 14px;
-  line-height: 1.7;
-}
-.rv-error {
-  color: var(--danger-text);
-}
-.rv-groups {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 20px 28px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 16px;
-  align-content: start;
-}
-.rv-group {
-  background: var(--surface, #fafafa);
-  border: 1px solid var(--border, #eee);
-  border-radius: 12px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-}
-.rv-group-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 10px;
-  margin-bottom: 8px;
-  border-bottom: 1px dashed var(--border, #eee);
-}
-.rv-entity {
-  font-weight: 500;
-  font-size: 15px;
-  color: var(--text-primary, #111);
-}
-.rv-type {
+  margin: 2px 0 0;
   font-size: 11px;
-  color: var(--primary, #3b82f6);
-  border: 1px solid var(--primary, #3b82f6);
-  border-radius: 999px;
-  padding: 1px 8px;
+  color: var(--text-tertiary, #888);
+  white-space: nowrap;
 }
-.rv-count {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-tertiary, #999);
-}
-.rv-cards {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.rv-head-actions {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.rv-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  background: var(--surface, #fff);
-  border: 1px solid var(--border, #eee);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-.rv-card-main {
-  flex: 1;
-  min-width: 0;
-}
-.rv-card-title {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary, #111);
-  text-decoration: none;
-  line-height: 1.5;
-}
-.rv-card-title:hover {
-  color: var(--primary, #3b82f6);
-}
-.rv-card-meta {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-tertiary, #999);
+  flex-shrink: 0;
 }
+/* 刷新：对齐阅读工具条的 .tb-icon 轻量图标按钮（无边框、透明底、hover 出淡底），
+   loading 时图标旋转——与阅读刷新同一反馈语言 */
+.rv-refresh {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: var(--r-md, 8px);
+  background: none;
+  color: var(--text-tertiary, #888);
+  cursor: pointer;
+  transition: background var(--dur, 0.15s) var(--ease, ease), color var(--dur, 0.15s) var(--ease, ease);
+}
+.rv-refresh svg {
+  width: 15px;
+  height: 15px;
+}
+.rv-refresh svg.spinning {
+  animation: rv-spin 0.8s linear infinite;
+}
+.rv-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rv-refresh:hover:not(:disabled) {
+  background: var(--fill, #f2f2f2);
+  color: var(--text-primary, #111);
+}
+/* 错误 / 空态：布局职责（撑满剩余高度）留在 scoped，居中 / 配色 / 间距
+   全部交给全局 .state-block——与阅读列表空态、订阅栏共用同一套状态表达 */
+.rv-state,
+.rv-empty {
+  flex: 1;
+  min-height: 0;
+}
+.rv-empty-icon {
+  display: block;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 8px;
+  color: var(--text-tertiary);
+}
+.rv-empty-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.rv-empty-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.rv-empty-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+.rv-empty-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* 加载态骨架容器：ArticleListSkeleton 的行几何已与真实条目一致，
+   这里只补容器布局（撑满 + 滚动 + 滚动条配重内边距），与 .rv-list 同规则 */
+.rv-loading {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 6px;
+  padding-left: var(--sb-w, 13px);
+}
+/* 折叠分组的列表：滚动容器。
+   - position: relative 是选中胶囊的定位基准；
+   - 左侧 padding-left 用 --sb-w 做与滚动条等宽的"视觉配重"（与阅读
+     .article-body 同一条规则）：滚动条只出现在右侧，不补偿的话高亮块看起来偏左；
+   - --cap-* 决定胶囊左右留白，与阅读同取 --sp-05。 */
+.rv-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 20px var(--sb-w, 13px);
+  --cap-left: var(--sp-05, 2px);
+  --cap-right: var(--sp-05, 2px);
+}
+.rv-group {
+  margin-bottom: 2px;
+}
+/* 分组头：结构对齐阅读列表 .date-group-header（吸顶 + 不透明底 + 底部发丝线、
+   左缩进 26px 与卡片标题对齐），字号则**与卡片标题完全一致**
+   （calc(--fs-md + 1px) = 16px，见 ArticleListItem 的 .feed-item-title）：
+   实体名是这个列表的导航主键，此前 12/14px 放在 16px 标题旁始终矮一档。
+   与标题同字号后靠颜色与字重区分层级——次级色（text-secondary）+ 600（未读标题
+   是主色 text-primary），分组头读作"节标题"，条目仍一眼是内容。
+   日期分组头维持 fs-xs 小字不跟改（日期只是辅助标记）。 */
+.rv-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-4) var(--sp-1) 26px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface-muted);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  cursor: pointer;
+  font: inherit;
+  font-size: calc(var(--fs-md) + 1px);
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: left;
+  color: var(--text-secondary);
+}
+/* 悬停只补一层淡底表达"可点"，字号与颜色不动（若变色会让分组头看起来像又一级条目） */
+.rv-group-head:hover {
+  background: var(--fill-secondary, var(--fill));
+}
+.rv-caret {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  opacity: 0.8;
+  transition: transform var(--dur, 0.15s) var(--ease, ease);
+}
+.rv-caret.folded {
+  transform: rotate(-90deg);
+}
+.rv-entity {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 条目数：退回小字弱化——层级表达交给实体名的字号与字重，计数只做辅助标注 */
+.rv-count {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+/* 实体评分：经 ArticleListItem 的 meta-extra 插槽注入，样式在此
+   （插槽内容编译在宿主作用域，scoped 属性自然命中） */
 .rv-score {
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text-tertiary, #999);
 }
 .rv-score.hot {
   color: var(--tone-amber);
 }
-.rv-tag {
-  font-size: 11px;
-  border: 1px solid var(--border, #ddd);
-  border-radius: 999px;
-  padding: 0 7px;
-  color: var(--text-tertiary, #888);
-}
-.rv-card-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-/* 32×32 命中区（原 32×28，高度低于舒适区），图标 16px / 1.5 描边，
-   与全站图标同一档。默认低对比，悬停显形——这是卡片上的次要动作。 */
-.rv-act {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--text-tertiary);
-  cursor: pointer;
-  opacity: 0.7;
-  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease),
-    color var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-.rv-act svg { width: 16px; height: 16px; }
-.rv-act:hover { opacity: 1; color: var(--text-primary); }
-.rv-act:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
-  opacity: 1;
-}
-.rv-act.active {
-  opacity: 1;
-  border-color: var(--primary);
-  color: var(--primary-text);
-  background: var(--primary-tint);
+/* 刷新按钮 loading 旋转用的 keyframes（scoped keyframes 带作用域后缀，须留在本文件） */
+@keyframes rv-spin {
+  to { transform: rotate(360deg); }
 }
 </style>
