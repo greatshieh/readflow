@@ -26,11 +26,24 @@
           <span class="source-name">{{ feedName }}</span>
         </span>
         <span class="article-time">{{ formatDistance(article.published_at) }}</span>
-        <!-- 附件徽标：播客音频 / 视频源一目了然，点击进入正文即见播放器 -->
-        <span class="enc-badge" v-if="article.enclosure_url" :title="`${enclosureLabel}附件`">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="6 4 20 12 6 20 6 4"></polygon>
-          </svg>{{ enclosureLabel }}
+        <!-- 附件徽标：只保留图形，不吃文字宽度。
+             旧版是「▶ 音频」这样的图形 + 两个汉字，宽度约 40px——元信息行
+             只有四项时，"音频/视频"四个字比来源名还金贵：窄栏里它正是把
+             "华尔街见闻" 挤成 "华…" 的元凶之一。类型改由图形区分
+             （三角=音频、摄像机=视频），文字说明移入 title 与 aria-label。 -->
+        <span
+          class="enc-badge"
+          v-if="article.enclosure_url"
+          :title="`${enclosureLabel}附件`"
+          :aria-label="`${enclosureLabel}附件`"
+        >
+          <svg v-if="enclosureKind === 'video'" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="1.5" y="6" width="14" height="12" rx="2.5" fill="currentColor" />
+            <path d="M17 10.5 22.5 7v10L17 13.5z" fill="currentColor" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 4.8v14.4L20 12z" fill="currentColor" />
+          </svg>
         </span>
         <!-- meta 扩展插槽：宿主列表在时间戳后追加自己的徽标（如推荐流的实体评分）。
              插槽内容由宿主的 scoped 样式负责，本组件不感知其形态 -->
@@ -167,12 +180,17 @@ const feedIcon = computed<string>(() => {
 /** 缩略图 URL（空串表示该文无图，此时整个图片位不渲染） */
 const thumb = computed<string>(() => getThumbnail(props.article))
 
-/** 附件类型标签：有音频/视频附件时显示「音频」/「视频」徽标 */
+/** 附件类型标签：文字档，用于 title / aria-label（徽标本体只画图标） */
 const enclosureLabel = computed<string>(() => {
   const t = props.article.enclosure_type
   if (t && t.startsWith('video/')) return '视频'
   return '音频'
 })
+
+/** 附件图形档：决定徽标画三角（音频）还是摄像机（视频） */
+const enclosureKind = computed<'audio' | 'video'>(() =>
+  enclosureLabel.value === '视频' ? 'video' : 'audio'
+)
 
 /**
  * 图标加载失败时隐藏 img，露出底下的首字母兜底
@@ -294,19 +312,20 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 附件徽标：音频/视频源标识，主色描边小胶囊，与来源/时间并列但不抢视觉 */
+/* 附件徽标：16px 方块，图标独占，与时间/评分一样不可压缩。
+   16px 是刻意取的值——元信息行高 17px，徽标若撑到 18px 以上，带附件的那一行
+   会比整列高出 1~2px，列表节奏就断在这里（旧版带文字时行高 19px，正在此列）。
+   图形用填充而非描边：10px 尺寸下 1.75 的描边会糊成一团。 */
 .enc-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px var(--sp-1);
-  font-size: var(--fs-xs);
-  line-height: 1.4;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-sm);
   color: var(--primary-text);
   background: color-mix(in srgb, var(--primary) 10%, transparent);
-  border-radius: var(--r-sm);
   flex-shrink: 0;
-  white-space: nowrap;
 }
 .enc-badge svg {
   width: 10px;
