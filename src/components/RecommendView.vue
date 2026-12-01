@@ -445,6 +445,8 @@ function onDaysChange(): void {
               :article="a"
               :active="articlesStore.selectedArticle?.id === a.id"
               show-pref-actions
+              reserve-thumb
+              overlay-pref-actions
               @select="openArticle"
               @preference="handlePreference"
             >
@@ -706,10 +708,24 @@ function onDaysChange(): void {
   font-variant-numeric: tabular-nums;
 }
 /* 实体评分：经 ArticleListItem 的 meta-extra 插槽注入，样式在此
-   （插槽内容编译在宿主作用域，scoped 属性自然命中） */
+   （插槽内容编译在宿主作用域，scoped 属性自然命中）。
+
+   三点约束缺一不可，否则窄栏下 "100分" 会折成 "100" + "分" 两行：
+   ① flex: 0 0 auto —— 拒绝参与收缩。这是**排序键**，压窄它等于让排名不可读；
+   ② white-space: nowrap —— 数字与"分"之间允许 CJK 断行，只靠 ① 仍可能在
+      极窄时被最小内容宽度挤压，nowrap 把断点彻底封死；
+   ③ min-width + 右对齐 —— 9分 / 100分 宽度不同，定宽右对齐才能让上方的时间戳
+      在整列里保持同一右边缘（否则同一列的时标会随分值长短左右抖）。
+   等宽数字字体与时间戳同源（--font-num），评分列读起来才像"数据列"而非散文。 */
 .rv-score {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-width: 2.5em;
+  text-align: right;
+  font-family: var(--font-num);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   color: var(--text-tertiary, #999);
 }
 .rv-score.hot {

@@ -20,7 +20,10 @@
             <img class="source-logo-img" :src="feedIcon" @error="hideBrokenIcon" alt="" />
           </span>
           <span class="source-logo source-letter" v-else>{{ feedName.charAt(0) }}</span>
-          {{ feedName }}
+          <!-- 来源名必须单独成盒：文字若直接挂在 inline-flex 容器上会成为匿名 flex 项，
+               `text-overflow: ellipsis` 对它无效，超宽时只能把半个字生生切掉
+               （窄栏里出现过 "钛媒体: 引领未" 这种断在字中间的切缝）。 -->
+          <span class="source-name">{{ feedName }}</span>
         </span>
         <span class="article-time">{{ formatDistance(article.published_at) }}</span>
         <!-- 附件徽标：播客音频 / 视频源一目了然，点击进入正文即见播放器 -->
@@ -52,7 +55,11 @@
          `showPrefActions` 打开后未标记的条目也渲染（悬停可见）——推荐流等
          "以筛选为准的智能列表"需要就地标记 like/skip，阅读视图不传本 prop 行为不变。
          图标与工具栏过滤器一致：心形 = 喜欢，划掉的眼睛 = 跳过（不看） -->
-    <div class="article-item-actions" v-if="showPrefActions || article.user_preference !== null">
+    <div
+      class="article-item-actions"
+      :class="{ 'is-overlay': overlayPrefActions }"
+      v-if="showPrefActions || article.user_preference !== null"
+    >
       <button
         class="pref-btn"
         :class="{ active: article.user_preference === 'like' }"
@@ -80,6 +87,10 @@
     <div class="feed-item-thumb" v-if="thumb">
       <img :src="thumb" loading="lazy" alt="" />
     </div>
+    <!-- 缩略图空位：仅推荐流这类"同一栏里图文混排"的列表需要。
+         无图条目留出与缩略图等宽的空白，所有条目的文本右边界才对得齐——
+         否则带图条目比不带图的窄 64px，末尾的时间/评分两行之间错位。 -->
+    <div class="feed-item-thumb-slot" v-else-if="reserveThumb" aria-hidden="true"></div>
   </div>
 </template>
 
@@ -115,6 +126,21 @@ const props = defineProps<{
   active: boolean
   /** 偏好按钮是否对未标记条目也可见（悬停显形）。推荐流等宿主传 true */
   showPrefActions?: boolean
+  /**
+   * 无缩略图时是否留出缩略图空位（默认否）
+   *
+   * 只对"同一列表里图文混排"的宿主（推荐流）有意义：留空后所有条目文本宽度一致，
+   * 末尾的时间戳与评分才会落在同一条竖线上。阅读列表不传，无图条目继续占满全宽。
+   */
+  reserveThumb?: boolean
+  /**
+   * 偏好按钮是否改为「悬浮层」压在缩略图位上（默认否）
+   *
+   * 默认形态下按钮常驻文档流，即便 opacity: 0 也占着 42px——推荐流窄栏里
+   * 这 42px 直接把来源名挤成 "华…"。打开本开关后按钮绝对定位到右侧图位，
+   * 不再参与宽度分配，正文拿回这 42px。
+   */
+  overlayPrefActions?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -168,6 +194,8 @@ function onPreferenceClick(preference: 'like' | 'skip') {
 
 <style scoped>
 .article-item {
+  /* 缩略图边长：图片与"无图空位"共用，改一处即两处同时生效 */
+  --thumb-w: 52px;
   display: flex;
   align-items: center;
   /* 2026-11-29 密度收紧：gap 16→12、padding 12/16→10/12、外边距 6→4。
@@ -252,7 +280,19 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
+  /* 源名是元信息行里**唯一允许被压缩**的项：时间 / 徽标 / 评分都设了
+     flex-shrink: 0，空间不够时由来源名让位。此前谁都没设收缩规则，
+     浏览器按 flex 默认等比例压缩，最后一项评分被压到只剩一个字的宽度、
+     "100分" 折成 "100" + "分" 两行（窄栏下稳定复现）。 */
   min-width: 0;
+  flex: 0 1 auto;
+}
+/* 省略号必须落在文字自己的盒子里：见模板上的注释 */
+.source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* 附件徽标：音频/视频源标识，主色描边小胶囊，与来源/时间并列但不抢视觉 */
 .enc-badge {
@@ -308,16 +348,12 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   height: 100%;
   object-fit: cover;
 }
-/* 来源名过长时截断，避免把右侧的时间戳挤出卡片 */
-.feed-item-meta span:first-child {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* 来源名过长时截断，避免把右侧的时间戳挤出卡片（现由 .source-name 承担，
+   旧的 `span:first-child` 选择器只能作用在 flex 容器上，切字不切省略号，已删除）。 */
 
 .feed-item-thumb {
-  width: 52px;
-  height: 52px;
+  width: var(--thumb-w, 52px);
+  height: var(--thumb-w, 52px);
   border-radius: var(--r-md);
   overflow: hidden;
   flex-shrink: 0;
@@ -325,6 +361,11 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   box-shadow: var(--ring-inset);
 }
 .feed-item-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 缩略图空位：与缩略图同宽同高占位，只吃宽度不画任何东西 */
+.feed-item-thumb-slot {
+  width: var(--thumb-w, 52px);
+  flex-shrink: 0;
+}
 
 /* 偏好按钮：仅当文章已有偏好标记时显示，鼠标悬停条目时展示 */
 .article-item-actions {
@@ -338,6 +379,40 @@ function onPreferenceClick(preference: 'like' | 'skip') {
 .article-item:hover .article-item-actions,
 .article-item.active .article-item-actions {
   opacity: 1;
+}
+
+/* 悬浮层形态：压在图位正中，不吃宽度。
+   两枚 22px 圆形按钮 + 4px 间距 = 48px，正好落在 52px 的缩略图/空位里——
+   位置恒定在卡片右缘，所以有图与无图的行、悬停前后的行，按钮落点完全一致。
+   深色半透明底 + 白色图标：压在任何缩略图上都读得清，也不需要给图片加遮罩。 */
+.article-item-actions.is-overlay {
+  position: absolute;
+  right: var(--sp-3);
+  top: 50%;
+  transform: translateY(-50%);
+  gap: var(--sp-1);
+  z-index: 2;
+}
+.article-item-actions.is-overlay .pref-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  color: var(--tone-fg);
+  background: color-mix(in srgb, #12121a 55%, transparent);
+  backdrop-filter: blur(4px);
+}
+.article-item-actions.is-overlay .pref-btn:hover {
+  background: color-mix(in srgb, #12121a 72%, transparent);
+  color: var(--tone-fg);
+}
+/* 已标记态：在图位上改用实心主色表达，比淡底更醒目（淡底压在照片上看不清） */
+.article-item-actions.is-overlay .pref-btn.active {
+  color: var(--tone-fg);
+  background: var(--primary-solid);
+}
+.article-item-actions.is-overlay .pref-btn.active[data-pref="skip"] {
+  color: var(--tone-fg);
+  background: color-mix(in srgb, #12121a 78%, transparent);
 }
 
 .pref-btn {
