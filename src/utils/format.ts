@@ -22,19 +22,35 @@
  */
 
 /**
+ * 中文短日期（月日；跨年时补年份）
+ *
+ * 全应用只有这一处产出"日期"，列表的绝对日期与正文的完整时间共用它，
+ * 否则同一篇文章在列表里是「2024/1/15」、在正文里是「2024/01/15 14:30」，
+ * 两种写法并存会让界面读起来像两个产品拼起来的。
+ *
+ * @param date - 已解析的 Date
+ * @returns 形如 `12 月 1 日`；非本年时形如 `2025 年 12 月 1 日`
+ */
+function shortDate(date: Date): string {
+  const md = `${date.getMonth() + 1} 月 ${date.getDate()} 日`
+  const thisYear = new Date().getFullYear()
+  return date.getFullYear() === thisYear ? md : `${date.getFullYear()} 年 ${md}`
+}
+
+/**
  * 将时间格式化为相对时间描述（如"3 分钟前"）
  *
  * 采用"相对时间 + 超过一周退化为绝对日期"的分级策略：阅读器场景中用户最关心
  * "最近有没有更新"，相对时间比完整日期更易扫读；但超过一周后精确到天反而冗余，
- * 故直接退回本地化的短日期。
+ * 故直接退回中文短日期（与正文 meta 同一种写法，见 `shortDate`）。
  *
  * @param dateStr - ISO 8601 时间字符串（来自后端，UTC）
- * @returns 相对时间文案；超过 7 天返回 zh-CN 的本地日期字符串。
- *          传入非法时间时 `new Date()` 得到 Invalid Date，比较结果恒为 false，
- *          最终落到 `toLocaleDateString` 分支返回 "Invalid Date"
+ * @returns 相对时间文案；超过 7 天返回中文短日期。
+ *          传入非法时间时返回 `—`，不再输出 "Invalid Date"
  */
 export function formatDistance(dateStr: string): string {
   const date = new Date(dateStr)
+  if (Number.isNaN(date.getTime())) return '—'
   const now = new Date()
   const diff = now.getTime() - date.getTime()
   const minutes = Math.floor(diff / (1000 * 60))
@@ -45,24 +61,26 @@ export function formatDistance(dateStr: string): string {
   if (minutes < 60) return `${minutes} 分钟前`
   if (hours < 24) return `${hours} 小时前`
   if (days < 7) return `${days} 天前`
-  return date.toLocaleDateString('zh-CN')
+  return shortDate(date)
 }
 
 /**
- * 将时间格式化为完整的本地日期时间（如"2024/01/15 14:30"）
+ * 将时间格式化为完整的本地日期时间（如"12 月 1 日 08:59"）
  *
  * 用于文章详情页等需要精确时间的场景；与 `formatDistance` 互补：
  * 列表用相对时间扫读，详情用完整时间溯源。
  *
+ * # 为什么不用 toLocaleString('zh-CN')
+ * 它产出 `2024/01/15 14:30`——斜杠加补零是工程格式，与今日页的
+ * 「12 月 1 日 · 星期二」并置时明显是两套写法。这里手写拼接，逐段可控。
+ *
  * @param dateStr - ISO 8601 时间字符串（来自后端，UTC）
- * @returns zh-CN 本地化、月/日/时/分补零到两位的日期时间字符串
+ * @returns 形如 `12 月 1 日 08:59`（非本年补 `2025 年 `）；非法时间返回 `—`
  */
 export function formatFullDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  const date = new Date(dateStr)
+  if (Number.isNaN(date.getTime())) return '—'
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  return `${shortDate(date)} ${hh}:${mm}`
 }

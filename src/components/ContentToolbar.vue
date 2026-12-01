@@ -43,6 +43,10 @@
         <TagPicker @close="showTags = false" />
       </div>
     </div>
+    <!-- 分组线：阅读操作（已读 / 收藏 / 标签）｜视图（目录 / 译文 / 专注）｜输出（导出 / 更多）。
+         七个按钮等距排开时，高频的"已读"和低频的"导出"视觉权重完全相同，
+         每次都靠读图标去找。分组后三组各有一个起点，扫一遍就知道该看哪一段。 -->
+    <span class="ct-sep" aria-hidden="true"></span>
     <!-- 目录：只在正文含 ≥2 个可用标题时出现。正文只来自 RSS 自带的
          content/summary（本项目不做全文抓取），实测仅约 6% 的文章有章节结构，
          因此没有标题时整个入口不渲染，而不是点开一个空目录 -->
@@ -101,6 +105,7 @@
         <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
       </svg>
     </button>
+    <span class="ct-sep" aria-hidden="true"></span>
     <button class="tb-btn" @click.stop="handleExportObsidian" title="导出到 Obsidian">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -406,11 +411,34 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-4);
+  /* 与订阅栏搜索区、列表栏今日概览首行统一（--colhead-h）：
+     原来靠 8px 上下 padding 撑出 49px，与右侧两栏差 1~8px。 */
+  height: var(--colhead-h);
+  padding: 0 var(--sp-4);
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  /* 与正文同色（--read-bg），不再用 --surface。
+     原先是"外壳色工具栏 + 纸色正文"，两色边界处是一条横向硬边：
+     浅色下差一档不明显，深色下 #1b1c20 与 #181614 之间会读成一条缝。
+     工具栏属于"这篇文章的表头"，不是独立的一层容器，并入纸面即可；
+     分隔改由下面那条发丝线承担。 */
+  border-bottom: 1px solid var(--hair);
+  background: var(--read-bg);
   position: relative;
+}
+/* 深色下并入"纸"：--surface(#1b1c20) 与 --read-bg(#181614) 之间是一道硬边，
+   顶栏因此读作"压在正文上的一条深色带"。纸色本身够暗，并入后层次由
+   那条 1px 分隔线承担，不再是两块色板的拼缝。浅色下保持 chrome 色：
+   白顶栏落在暖白纸上是"工具栏"，落到同一片纸上反而分不出边界。 */
+html[data-theme='dark'] .content-toolbar {
+  background: var(--read-bg);
+}
+/* 分组线：16px 高，比按钮矮——它分隔的是"组"，不该和按钮一样高到像一列边框 */
+.ct-sep {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 0 var(--sp-05);
+  background: var(--border);
 }
 .tb-btn {
   display: flex;

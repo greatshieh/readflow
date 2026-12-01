@@ -358,8 +358,21 @@ function onDaysChange(): void {
         </div>
       </header>
 
-      <!-- 加载失败：占据列表栏。用全局 .state-block（与阅读列表空态同一套状态表达） -->
-      <div v-if="error" class="rv-state state-block is-error">加载失败：{{ error }}</div>
+      <!-- 加载失败：占据列表栏。用全局 .state-block（与阅读列表空态同一套状态表达）。
+           原先只有一行裸红字"加载失败：xxx"，没有图标、没有重试、没有容器——
+           一行错误字符串既不像"出错了"，也没给出下一步，读起来像日志漏到了界面上。 -->
+      <div v-if="error" class="rv-state state-block is-error">
+        <span class="rv-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <line x1="12" y1="7.5" x2="12" y2="13"></line>
+            <circle cx="12" cy="16.5" r="0.9" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+        <p class="rv-empty-title">推荐暂时加载不出来</p>
+        <p class="rv-empty-hint">{{ error }}</p>
+        <button class="rv-retry" type="button" @click="aggregate">重试</button>
+      </div>
 
       <!-- 加载态：与阅读列表切源时同一套骨架屏（ArticleListSkeleton），
            行几何即真实条目几何，加载完成切换时列表不跳版。
@@ -565,6 +578,37 @@ function onDaysChange(): void {
 .rv-empty-hint {
   margin: 0;
   font-size: var(--fs-xs);
+}
+/* 错误态：标题与说明都继承 .state-block.is-error 的语义色。
+   两行文案若保留中性灰，"出错了"只剩一个图标在表达，而错误正文本身
+   （后端原话）恰恰是用户唯一能拿去搜索 / 反馈的信息，不该比标题更淡。 */
+.rv-state.is-error .rv-empty-title,
+.rv-state.is-error .rv-empty-hint {
+  color: inherit;
+}
+.rv-state.is-error .rv-empty-hint {
+  opacity: 0.85;
+  /* 后端错误串可能很长（含 SQL / 路径），必须允许任意位置折行，
+     否则会把列表栏撑出横向滚动 */
+  overflow-wrap: anywhere;
+}
+/* 重试：错误态必须自带出口。红色描边的次要按钮——它不是主操作，
+   但也不能弱化成文字链接，否则和上面两行说明糊在一起。 */
+.rv-retry {
+  margin-top: var(--sp-1);
+  height: 28px;
+  padding: 0 var(--sp-3);
+  border: 1px solid currentColor;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--danger-text);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: background var(--m-tap) var(--m-ease-out);
+}
+.rv-retry:hover {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 .rv-empty-actions {
   display: flex;

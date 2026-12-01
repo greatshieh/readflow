@@ -7,7 +7,6 @@
     :class="{
       'focus-mode': uiStore.focusMode,
       'main-graph': uiStore.mainView === 'graph',
-      'main-recommend': uiStore.mainView === 'recommend',
       'main-workbench': isWorkbenchView
     }"
   >
@@ -16,14 +15,17 @@
     <!-- 主体：NavRail（模式导航）| 订阅栏 | 文章列表栏 | 正文栏。
          NavRail 是桌面化改版的一等公民导航：今日 / 研究 / 图谱 / 推荐 / 行情 / 复盘
          都从这里进，不再藏在「···更多」菜单与弹窗后面。 -->
-    <div class="app-body" :style="{ '--feed-w': uiStore.feedColWidth + 'px', '--article-w': uiStore.articleColWidth + 'px' }">
+    <div class="app-body" :style="{ '--feed-w': colWidths.feed + 'px', '--article-w': colWidths.article + 'px' }">
       <!-- 最左：模式导航栏（常驻，任何视图下都可见） -->
       <NavRail />
       <!-- 左：订阅栏（FeedPanel，含"全部文章"入口与添加/刷新）；工作台与关系图视图下隐藏 -->
       <FeedPanel />
       <!-- 订阅栏 ↔ 右侧内容区 之间的可拖拽分隔条（对齐 Folo 的 PanelSplitter）；
            关系图视图下订阅栏右侧不再分列，分隔条随之隐藏 -->
-      <div v-if="uiStore.mainView === 'articles'" class="col-resizer" :class="{ active: resizing === 'feed' }" @mousedown="startResize('feed', $event)" title="拖拽调整订阅栏宽度"></div>
+      <!-- 订阅栏 ↔ 右侧内容区 之间的可拖拽分隔条（对齐 Folo 的 PanelSplitter）。
+           显示条件从"articles 视图"改为"阅读空间"：推荐 / 复盘与订阅同属阅读空间，
+           三个子页签的骨架一致（44 | 订阅栏 | 列表或页面 | 正文），分隔条自然也该在。 -->
+      <div v-if="uiStore.space === 'read'" class="col-resizer col-resizer--feed" :class="{ active: resizing === 'feed' }" @mousedown="startResize('feed', $event)" @dblclick="resetColWidth('feed')" title="拖拽调整订阅栏宽度，双击复位"></div>
       <!-- 主屏内容：文章阅读（中栏列表 + 右栏正文）之外的全部视图互斥渲染，
            由 uiStore.mainView 驱动，入口见 NavRail（与既有的快捷键 / 菜单入口并行）。
            实体仪表盘为弹窗（点实体后弹出），不在此处渲染。 -->
@@ -37,11 +39,16 @@
         <!-- 中：文章列表栏（ArticleColumn，顶部固定操作条：当前源 / 搜索 / 仅未读 / 书签 / 刷新当前源 / 全部已读） -->
         <ArticleColumn />
         <!-- 文章列表栏 ↔ 正文栏 之间的可拖拽分隔条 -->
-        <div class="col-resizer" :class="{ active: resizing === 'article' }" @mousedown="startResize('article', $event)" title="拖拽调整文章列表栏宽度"></div>
+        <div class="col-resizer" :class="{ active: resizing === 'article' }" @mousedown="startResize('article', $event)" @dblclick="resetColWidth('article')" title="拖拽调整文章列表栏宽度，双击复位"></div>
         <!-- 右：正文栏（ContentColumn，顶部工具条：标记已读未读 / 收藏 / 译文 / 专注 / 导出 / 更多菜单） -->
         <ContentColumn />
       </template>
     </div>
+    <!-- 底部状态栏：应用级常驻信息层（全库未读 / 今日新增 / 同步状态 / 快捷键入口）。
+         与顶部 TitleBar 分工——顶部管"窗口与当前视图"，底部管"整体状态"。
+         它是 .app 这个 flex 列的最后一个子元素，高度由 --sbbar-h 决定，
+         .app-body 的 flex:1 会自动让位，无需在两侧硬减像素。 -->
+    <StatusBar />
     <!-- 设置模态：由 window 事件 `open-settings` 控制显隐 -->
     <SettingsModal :open="showSettings" @close="showSettings = false" />
     <!-- 快捷键一览：由 `?` 键或命令面板底栏入口唤起，内容来自 utils/shortcuts.ts -->
@@ -85,7 +92,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useFeedsStore } from '@/stores/feeds'
 import { useArticlesStore } from '@/stores/articles'
 import { useSettingsStore } from '@/stores/settings'
-import { useUiStore } from '@/stores/ui'
+import { useUiStore, FEED_W_DEFAULT, ARTICLE_W_DEFAULT, FEED_W_MIN, FEED_W_MAX, ARTICLE_W_MIN, ARTICLE_W_MAX } from '@/stores/ui'
 import { useModalStore } from '@/stores/modal'
 import { useOriginTrailStore } from '@/stores/originTrail'
 import { useToastStore } from '@/stores/toast'
@@ -94,6 +101,7 @@ import { applyAppearance } from '@/utils/appearance'
 import { anyDialogOpen } from '@/utils/dialogStack'
 import { SHORTCUT_KEYS } from '@/utils/shortcuts'
 import FeedPanel from './components/FeedPanel.vue'
+import StatusBar from './components/StatusBar.vue'
 import TitleBar from './components/TitleBar.vue'
 import NavRail from './components/NavRail.vue'
 import ArticleColumn from './components/ArticleColumn.vue'
@@ -647,6 +655,48 @@ function handleKeydown(e: KeyboardEvent) {
  * @returns 无返回值（Promise 在两路加载完成后 resolve）
  * @副作用 触发 feedsStore.loadFeeds() 与 settingsStore.loadSettings()、回填图标、应用外观
  */
+/* ─── 分栏宽度：偏好值 vs 有效值 ────────────────────────────────────────────
+   拖拽写入的是"用户偏好"，但偏好不能无条件执行：窗口收到 1100 时，260 + 360
+   仍会硬占 620，正文栏只剩 460 出头，一行不足 30 个汉字，且再窄一点就抖动。
+   所以这里把偏好值过一道「可用空间」约束，得出一组有效宽度交给 CSS。
+
+   压缩顺序是有意为之：先压订阅栏（导航面，宽一点窄一点都能用），
+   压到下限再压列表栏；正文的可用宽度是这次压缩里的硬底线，排在两者之后。 */
+/** 导航栏宽度（px）：与 NavRail.vue 的 width 保持一致，作为可用空间的扣减项 */
+const NAV_RAIL_W = 44
+/** 正文栏最小可用宽度（px）：再窄就只剩 30 字/行，属于"能显示但没法读" */
+const CONTENT_MIN_W = 460
+/** 单条分隔条占位（px） */
+const SPLITTER_W = 2
+
+/** 视口宽度（px）：仅用于分栏约束，不参与其他布局计算 */
+const viewportW = ref(window.innerWidth)
+
+/** 窗口尺寸变化时同步视口宽度（听 resize 而非 ResizeObserver：这里只关心窗口级变化） */
+function onViewportResize() {
+  viewportW.value = window.innerWidth
+}
+
+/**
+ * 两栏的有效宽度
+ *
+ * @returns `{ feed, article }`，单位 px，均已落在各自 min/max 区间内，
+ *          且在窗口过窄时按「先订阅栏、后列表栏」的顺序让位
+ */
+const colWidths = computed(() => {
+  // clamp 偏好值：localStorage 里可能存着旧版本的越界值（早期无上下限时可拖到 600+）
+  let feed = Math.min(FEED_W_MAX, Math.max(FEED_W_MIN, uiStore.feedColWidth))
+  let article = Math.min(ARTICLE_W_MAX, Math.max(ARTICLE_W_MIN, uiStore.articleColWidth))
+  const available = viewportW.value - NAV_RAIL_W - CONTENT_MIN_W - SPLITTER_W * 2
+  const over = feed + article - available
+  if (over > 0) {
+    const feedCut = Math.min(over, feed - FEED_W_MIN)
+    feed -= feedCut
+    article -= Math.min(over - feedCut, article - ARTICLE_W_MIN)
+  }
+  return { feed, article }
+})
+
 /**
  * 当前正在拖拽的列分隔条标识，用于高亮激活态（'feed' | 'article' | null）
  */
@@ -695,8 +745,10 @@ function onResizeMove(e: MouseEvent) {
   if (!resizeStart) return
   // clientX 是视觉像素，除以 zoom 换算回布局像素（zoom=1 时为恒等变换）
   const delta = (e.clientX - resizeStart.startX) / resizeStart.zoom
-  const min = resizeStart.key === 'feed' ? 200 : 280
-  const max = resizeStart.key === 'feed' ? 460 : 620
+  // 上下限与 ui store 的导出常量同一份：拖拽边界改在这里、约束改在别处，
+  // 会出现"拖到 400 却显示 340"这种说不清的错位
+  const min = resizeStart.key === 'feed' ? FEED_W_MIN : ARTICLE_W_MIN
+  const max = resizeStart.key === 'feed' ? FEED_W_MAX : ARTICLE_W_MAX
   const w = Math.min(max, Math.max(min, resizeStart.startW + delta))
   if (resizeStart.key === 'feed') uiStore.setFeedColWidth(w)
   else uiStore.setArticleColWidth(w)
@@ -712,12 +764,26 @@ function onResizeEnd() {
   window.removeEventListener('mouseup', onResizeEnd)
 }
 
+/**
+ * 双击分隔条复位列宽到默认值
+ *
+ * 拖拽只有单向动作没有回退路径：把栏拖窄之后想还原，只能靠手感拖回原位。
+ * 双击复位是这类分隔条的通行的第二操作，成本一行，省掉"差 3px 反复微调"。
+ *
+ * @param key - 'feed' = 订阅栏，'article' = 文章列表栏
+ */
+function resetColWidth(key: 'feed' | 'article') {
+  if (key === 'feed') uiStore.setFeedColWidth(FEED_W_DEFAULT)
+  else uiStore.setArticleColWidth(ARTICLE_W_DEFAULT)
+}
+
 onMounted(async () => {
   window.addEventListener('open-settings', handleOpenSettings)
   window.addEventListener('open-research', handleOpenResearch)
   window.addEventListener('open-shortcuts', handleOpenShortcuts)
   window.addEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('resize', onViewportResize)
   // 回填存量订阅源的图标（站点 favicon 兜底，仅补空值）：必须在 loadFeeds 之前执行
   await invoke('feeds_backfill_icons').catch((e) => console.error('回填订阅源图标失败:', e))
   await feedsStore.loadFeeds()
@@ -739,5 +805,6 @@ onUnmounted(() => {
   window.removeEventListener('open-shortcuts', handleOpenShortcuts)
   window.removeEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('resize', onViewportResize)
 })
 </script>

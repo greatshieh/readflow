@@ -86,9 +86,20 @@ function pick(value: string): void {
 .theme-card[data-mode='dark'] .tc-side { background: #131418; }
 .theme-card[data-mode='dark'] .tc-line { background: #5f6370; }
 
-/* 跟随系统：左半浅、右半深，侧栏与文字线取中间灰 —— 两边压上去都不至于消失 */
+/* 跟随系统：左半浅、右半深，侧栏与文字线取中间灰 —— 两边压上去都不至于消失。
+   中缝补 1px 细线：没有它时两半的明度差在 13px 宽的侧栏上会被读成"渐变"，
+   加了才读作"两套外观并置"。 */
 .theme-card[data-mode='system'] .tc-fill {
   background: linear-gradient(90deg, #f7f6f3 0 50%, #24262c 50% 100%);
+}
+.theme-card[data-mode='system'] .tc-fill::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(128, 128, 138, 0.5);
 }
 .theme-card[data-mode='system'] .tc-side { background: rgba(122, 124, 134, 0.5); }
 .theme-card[data-mode='system'] .tc-line { background: rgba(122, 124, 134, 0.72); }

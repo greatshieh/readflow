@@ -222,8 +222,12 @@ const hasAnything = computed(
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  min-height: 40px;
-  padding: var(--sp-2) var(--sp-4);
+  /* 与订阅栏搜索区、正文工具栏统一（--colhead-h）：三栏顶部横线须等高。
+     原 min-height 40px，实测 41px，比左右两栏分别矮 9px 与 8px。
+     减 1px：分隔线在父级 .today-overview 上（border-bottom），box-sizing 为
+     border-box 时它不计入本元素高度，故本行要少 1px，整块才是 48px。 */
+  height: calc(var(--colhead-h) - 1px);
+  padding: 0 var(--sp-4);
   cursor: pointer;
   transition: background var(--dur) var(--ease);
 }

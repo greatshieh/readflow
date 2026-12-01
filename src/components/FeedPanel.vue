@@ -24,7 +24,7 @@
     >
       <SelectCapsule ref="feedCapsule" variant="solid" :container="() => feedListRef" />
       <div v-if="feedsStore.feedError" class="state-block is-error">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
           <circle cx="12" cy="12" r="10"></circle>
           <line x1="12" y1="8" x2="12" y2="12"></line>
           <line x1="12" y1="16" x2="12.01" y2="16"></line>
@@ -1369,14 +1369,20 @@ onUnmounted(() => {
 .feed-panel {
   /* 列宽由拖拽分隔条控制（App.vue 写入 --feed-w 并持久化到 localStorage）。
      不能写死像素值：scoped 选择器带 data-v 属性，特异性压过 styles.css 的
-     全局 `.feed-panel { width: var(--feed-w) }`，硬编码会让拖拽形同虚设。 */
+     全局 `.feed-panel { width: var(--feed-w) }`，硬编码会让拖拽形同虚设。
+     ——2026-12-01：min(设定值, 22vw) 与 min-width 兜底已上移到 App.vue 的
+     colWidths（JS 统一按"视口 − 导航 − 正文下限"压缩）。这里只消费结果，
+     不再自带一层压缩：两处各压一次会得到"拖到 300 实际 264"的错位。 */
   width: var(--feed-w, 260px);
+  min-width: 0;
   /* 不透明面板。三栏都是外壳内的分区，壳本身已是不透明的 --surface，
      再给分区叠半透明白 + 背景模糊没有任何东西可折射（背后就是壳），
-     纯粹是每帧一次无用的合成。分区只靠右侧一道发丝线。
-     2026-11-26 压深一档（--surface-muted）：左侧两栏是"导航面"，正文栏的
-     纸色才是全屏最亮处——明度台阶让"往哪儿看"有物理答案，不再三栏同白。 */
-  background: var(--surface-muted);
+     纯粹是每帧一次无用的合成。
+     2026-12-01 再压深一档到 --nav-bg：此前与文章栏同为 --surface-muted，
+     两者只能靠一根常驻 1px 竖线分开。补出第三档后边界由明度差承担，
+     竖线退成透明的分隔条（见 styles.css .col-resizer），三栏才读作"一块界面里的三个区"
+     而不是"三块板拼起来"。纸色仍是最亮处，"往哪儿看"的答案不变。 */
+  background: var(--nav-bg);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -1386,13 +1392,22 @@ onUnmounted(() => {
   overflow: hidden;
   /* 外壳满窗后无圆角，本栏也不需要 */
   border-radius: var(--shell-r) 0 0 var(--shell-r);
-  border-right: 1px solid var(--shell-hair);
 }
 
 .feed-search-wrap {
-  padding: var(--sp-3) var(--sp-3) var(--sp-2);
+  /* 高度与另两栏首行统一（--colhead-h）：三栏并排时顶部横线必须等高。
+     原先用上下 padding 撑出 50px，比列表栏的今日概览首行高 9px。
+     改定高 + 垂直居中后，内部输入框（30px）仍有 9px 余量，观感不变。 */
+  display: flex;
+  align-items: center;
+  height: var(--colhead-h);
+  padding: 0 var(--sp-3);
 }
-.feed-search { position: relative; }
+.feed-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
 .feed-search input {
   width: 100%;
   height: 30px;

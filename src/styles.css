@@ -182,6 +182,13 @@
   --bg: #ebedf1;
   --surface: #ffffff;
   --surface-muted: #eff0f4;
+  /* 导航面：比 --surface-muted 再深一档，专供订阅栏。
+     三栏此前是「灰 / 灰 / 纸」两档台阶，中间的订阅栏与列表栏同色，
+     只能靠一根常驻 1px 竖线分开——那条线正是"三块板拼接"观感的来源。
+     补出第三档后，边界由明度差承担，竖线可以退成透明（见 .col-resizer）。
+     顺序：导航面 #e8eaef → 列表面 #eff0f4 → 纸 #faf8f4，由深到浅，
+     "往哪儿看"仍有物理答案：越靠右越亮，落点永远是正文。 */
+  --nav-bg: #e8eaef;
   --text-primary: #17171c;
   --text-secondary: #55555f;
   --text-tertiary: #6c6c76;
@@ -430,6 +437,13 @@
 
   /* 顶栏高度：42 → 44。状态条里要放一排等宽数字，42px 会压得数字与标签贴边 */
   --tb-h: 44px;
+  /* 三栏栏头高度：订阅栏搜索区 / 列表栏今日概览首行 / 正文工具栏共用。
+     2026-12-01 实测三者为 50 / 41 / 49，并排时顶部那条横线高低差最多 9px，
+     肉眼读作"歪"。统一到 48：比 44 舒服（内含 30px 输入框仍有余量），
+     又不比原来的 50 更占高度。改这一处即可整体对齐。 */
+  --colhead-h: 48px;
+  /* 底部状态栏高度：26px。只承载 12px 文字与 5px 状态点，再矮会压到数字基线 */
+  --sbbar-h: 26px;
   /* 滚动条占位宽度：必须与下方 ::-webkit-scrollbar 的 width 保持一致。
      所有可滚动容器都要按这个值补一个等宽左内边距做"视觉配重"，
      否则内容左侧贴面板边、右侧却被滚动条又吃掉同样宽度，
@@ -464,10 +478,18 @@
   --dur-slide: 0.32s;
   --ease-slide: cubic-bezier(0.34, 0.62, 0.2, 1);
   /* 阅读区最大宽度：限制正文/标题/摘要卡片的列宽，让宽屏下两侧自然留白（仿 Folo 居中阅读列） */
-  /* 正文最大行宽 640px。760px 在 15px 字号下是每行 50 个汉字 / 90 个西文字符，
-     两者都超过舒适上限（西文 66–75、汉字 35–45）——读长文时眼睛换行要找位置。
-     640px 落在 42 汉字 / 78 西文，是这套字号下两种语言都不难看的宽度。 */
-  --read-max: 640px;
+  /* 正文最大行宽 600px。正文基准字号 16px（随 --reading-scale 缩放），即每行
+     37.5 个汉字 / 78 个西文字符，落在两种语言的舒适区（汉字 35–45、西文 66–75）
+     中段。原值 640 折 40 汉字，正压在舒适上限——单篇看不出差别，长文读到后半段
+     时换行点的寻找成本会累积。
+     这是上限而非固定值：窗口收窄到正文区不足 600 时列宽跟着窗口走。 */
+  --read-max: 600px;
+  /* 右侧参考栏宽度：宽度预算的归属方。
+     1920 视口下正文两侧原本各剩约 300px 白边，等于把最贵的一条竖带用来填空；
+     这里把它交给目录 / 追问，正文列因此从"居中浮在空白里"变成"左列表 + 中正文 + 右参考"
+     三段连续的阅读带。低于 1580 不出现（见 ContentColumn 的 railShown），
+     否则正文会被压到 30 字一行，得不偿失。 */
+  --read-rail-w: 300px;
   /* 界面字体缩放：由「设置 → 常规 → 界面字体大小」写入（zoom 作用于整个应用根节点） */
   --ui-zoom: 1;
   /* 正文阅读字体族：固定继承界面字体（--ui-font）。
@@ -599,6 +621,10 @@ html[data-theme="dark"] {
 
   --surface: #1b1c20;
   --surface-muted: #202126;
+  /* 暗色下"更深一档"是更暗：导航面 #1c1d22 夹在 --surface 与 --surface-muted 之间，
+     与列表面 #202126 的差约 3 个灰阶——比浅色主题的差小，但暗底上 3 阶已能读出分界，
+     再拉大就会让订阅栏在深色下变成一块"黑洞"。 */
+  --nav-bg: #1c1d22;
   --text-primary: #e8e8ec;
   --text-secondary: #a5a5b0;
   /* 三级文字在小字号也必须 ≥4.5:1；在 --surface 上为 4.98:1 */
@@ -679,8 +705,10 @@ body {
   flex: 1;
   display: flex;
   min-width: 0;
+  /* min-height:0 而非 height:100vh：底部状态栏（--sbbar-h）是同一 flex 列里的
+     兄弟节点，靠 flex:1 自动让位即可；写死 100vh 会把状态栏挤出视口。 */
+  min-height: 0;
   padding-top: var(--tb-h);
-  height: 100vh;
   overflow: hidden;
   position: relative;
   background: var(--shell-bg);
@@ -739,13 +767,22 @@ body {
   flex-shrink: 0;
   width: 2px;
   cursor: col-resize;
-  background: var(--shell-hair);
+  /* 常驻透明（= 与右邻栏同色）：边界改由 --nav-bg / --surface-muted / --read-bg
+     三档明度台阶承担。这里刻意不用 transparent——透明会露出 .app-body 的壳色，
+     在两块深色面板之间留下一条 2px 的亮缝，比原来的实线更刺眼。
+     所以底色跟随**左邻栏**，明度台阶正好落在分隔条右缘，是那条真正的边界。
+     只有 hover / 拖拽时才出现主色线（见下）。 */
+  background: var(--surface-muted);
   position: relative;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: background 0.2s ease;
+}
+/* 订阅栏右侧的那一条：底色跟随订阅栏的导航面 */
+.col-resizer--feed {
+  background: var(--nav-bg);
 }
 /* 扩大命中区：视觉 2px，实际可抓 14px。左右各 6px 探入相邻栏的 padding 区，
    那里没有可点击内容，不会抢列表行的点击。 */
@@ -803,12 +840,13 @@ body {
   display: none;
 }
 
-/* 推荐流同样隐藏订阅栏：推荐是"以关注实体为中心"的全局流，
-   与订阅源的选择上下文无关，订阅栏在这里只是噪音（对齐今日/研究/行情的
-   工作台处理）。卡片流在 RecommendView 内部居中限宽。 */
-.app.main-recommend .feed-panel {
-  display: none;
-}
+/* 推荐流不再隐藏订阅栏（2026-12-01）。
+   原先推荐的定位是"以关注实体为中心的全局流，与订阅源选择无关"，于是整块订阅栏
+   被隐藏。但推荐现在是「阅读」空间内的一个子页签，同一个空间里切页签却让最左栏
+   整块消失，正是这次导航收缩要消除的骨架跳动——用户在 订阅/推荐 之间来回切时，
+   内容左边界会在 58 与 316 之间横跳。推荐对订阅栏"没有依赖"不等于"必须隐藏"：
+   保留它，两栏的宽度变量（--feed-w / --article-w）与阅读完全一致，
+   三个子页签的左边界是同一个坐标。 */
 
 /* 研究事件类型徽标（finance 预设领域）全局类
    时间线 / 仪表盘 / 关系图节点统一通过 `type-${event_type}` 引用这些类。
@@ -1438,15 +1476,18 @@ select:focus-visible {
     color var(--m-tap) var(--m-ease-out);
 }
 .seg-item:hover { color: var(--text-primary); }
+/* 选中态：淡主色底 + 主色描边 + 主色字。
+   原先是"白底 + 紫字"，但分段控件几乎总放在白卡上——白底在白卡上看不见，
+   于是只剩字色变化，"选了哪个"完全依赖读完三个词才能判断。
+   分段控件的全部意义就是一眼看到选中项，所以底色与描边都必须变化。 */
 .seg-item.active {
-  background: var(--surface);
+  background: var(--primary-tint);
   color: var(--primary-text);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--border);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent);
 }
-/* 深色下 --surface 比 --fill 更暗，直接用会让"选中"看起来是凹进去的。
-   改用 --fill-secondary（深色下比 --fill 亮一档），重新变成浮起。 */
-html[data-theme='dark'] .seg-item.active { background: var(--fill-secondary); }
+/* 深色下不再单独覆盖：--primary-tint 是半透明主色，在深色 --fill 凹槽上
+   同样是"比底更亮且带色相"，浮起感成立，不必再换一档底色。 */
 .seg-item:disabled { cursor: default; opacity: 0.55; }
 
 /* ─── 主题预览卡（浅色 / 深色 / 跟随系统）──────────────────────────────────
@@ -1472,22 +1513,32 @@ html[data-theme='dark'] .seg-item.active { background: var(--fill-secondary); }
   border-color: var(--primary);
   box-shadow: 0 0 0 2px var(--primary-tint);
 }
-/* 缩略界面：左窄条（侧栏）+ 右侧两条文字线。用 span 而非伪元素，
-   因为"跟随系统"那格要在内部做左右分色。 */
+/* 缩略界面：4px 内衬模拟"窗口边框"，框内左窄条（侧栏）+ 两条长度不等的文字线。
+   用 span 而非伪元素，因为"跟随系统"那格要在内部做左右分色。
+   侧栏占框内宽度的 30%：原先 14px 只占 27%，在小格里读成"一条边"而不是"一块侧栏"，
+   三格于是只剩底色差异。 */
+.theme-card .tc-fill {
+  inset: 4px;
+  border-radius: 3px;
+}
 .theme-card .tc-side {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 14px;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: 13px;
+  border-radius: 3px 0 0 3px;
 }
 .theme-card .tc-line {
   position: absolute;
-  left: 19px;
+  left: 21px;
   height: 2px;
   border-radius: 1px;
-  width: 22px;
+  width: 18px;
 }
-.theme-card .tc-line.l1 { top: 11px; }
-.theme-card .tc-line.l2 { top: 17px; width: 14px; }
+.theme-card .tc-line.l1 { top: 10px; }
+/* 第二条更短：等长的两条线读作"表格边框"，不等长才读作"正文两行" */
+.theme-card .tc-line.l2 { top: 16px; width: 11px; }
 
 /* 保存状态条（底栏左侧）：写入中 / 已保存 / 失败三态共用一行文字，
    小圆点只做状态色，不写"成功/失败"字样——位置固定、颜色即可读。 */

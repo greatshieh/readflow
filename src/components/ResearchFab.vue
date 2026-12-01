@@ -34,7 +34,7 @@
       @click.stop="panelOpen = !panelOpen"
     >
       <span class="ai-spinner" v-if="extracting"></span>
-      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
         <circle cx="12" cy="6" r="2.2"></circle>
         <circle cx="6" cy="16" r="2.2"></circle>
         <circle cx="18" cy="16" r="2.2"></circle>

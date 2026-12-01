@@ -1,7 +1,7 @@
 <template>
   <!-- 追问浮层面板：消息列表 + 输入区。展开 / 收起由父组件（FAB 宿主）以 `open` 控制；
        面板内部点击不关闭（@click.stop），外点与 Esc 由宿主的 document 监听统一处理 -->
-  <div class="chat-panel" v-if="open" ref="rootEl" role="dialog" aria-label="文章追问" @click.stop>
+  <div class="chat-panel" :class="{ 'chat-panel--dock': docked }" v-if="open" ref="rootEl" role="dialog" aria-label="文章追问" @click.stop>
     <div class="cp-head">
       <span class="cp-title">追问这篇文章</span>
       <div class="cp-head-actions">
@@ -12,7 +12,7 @@
           aria-label="导出为 Markdown"
           @click.stop="handleExport"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0 4-4m-4 4-4-4"></path>
             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
           </svg>
@@ -24,13 +24,13 @@
           aria-label="清空本次对话"
           @click.stop="handleClear"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
             <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"></path>
           </svg>
         </button>
         <button class="cp-icon-btn" title="关闭" aria-label="关闭" @click.stop="emit('close')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
             <path d="M6 6l12 12M18 6L6 18"></path>
           </svg>
         </button>
@@ -134,6 +134,14 @@ const props = defineProps<{
   article: Article | null
   /** 面板是否展开（由宿主控制） */
   open: boolean
+  /**
+   * 停靠形态：填满宿主的容器（右侧参考栏），不带浮层的宽度 / 圆角 / 阴影。
+   *
+   * 同一份面板有两种呈现，是因为它有两种使用场景：窄窗（无参考栏）时它是
+   * 压在正文上的旁路浮层；宽窗（有参考栏）时它是并排的工作面。
+   * 只换外壳，消息流 / 预设 / 输入区一行都不变——两种场景的交互本来就一样。
+   */
+  docked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -291,6 +299,17 @@ defineExpose({
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
+}
+/* 停靠形态：交给参考栏决定尺寸，自身退成"无壳"。
+   圆角与阴影必须一起去掉——嵌在栏里的卡片再画圆角和投影，
+   会读成"栏里又浮了一张卡"，两层容器套在一起。 */
+.chat-panel--dock {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 .cp-head {
   display: flex;

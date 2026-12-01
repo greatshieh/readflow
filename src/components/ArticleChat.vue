@@ -1,7 +1,7 @@
 <template>
   <!-- 文章追问入口：与「研究事件」FAB 同处右下角，垂直叠放在其上方。
        两者的可见条件由父组件统一控制（同一计算属性），因此不会出现"只剩一个悬空"的错位。 -->
-  <div class="chat-fab-wrap" v-if="article">
+  <div class="chat-fab-wrap" v-if="article && floating">
     <!-- 浮层面板：消息气泡 / 预设问题 / 输入与发送停止 / 清空导出，见 ArticleChatPanel.vue。
          面板开合（panelOpen）、外点关闭与 Esc 由本组件统一持有。 -->
     <ArticleChatPanel
@@ -21,7 +21,7 @@
       aria-label="追问这篇文章"
       @click.stop="togglePanel"
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-6.5A8 8 0 0 1 13 4a8 8 0 0 1 8 8Z"></path>
         <path d="M9 11h.01M13 11h.01M17 11h.01"></path>
       </svg>
@@ -57,10 +57,21 @@ import type { Article, ChatMessage } from '@/types'
 import { useArticleChatStore } from '@/stores/articleChat'
 import ArticleChatPanel from './ArticleChatPanel.vue'
 
-const props = defineProps<{
-  /** 当前打开的文章；null 时整个入口不渲染（模板首行已兜住） */
-  article: Article | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    /** 当前打开的文章；null 时整个入口不渲染（模板首行已兜住） */
+    article: Article | null
+    /**
+     * 是否以"右下角 FAB + 浮层"形态呈现。
+     *
+     * 宽窗（有右侧参考栏）时为 false：那时追问已经停靠在参考栏里，
+     * 再画一个 FAB 就有两个入口指向同一份会话，且浮层会重新压住正文——
+     * 这正是把 AI 搬进参考栏要消除的东西。
+     */
+    floating?: boolean
+  }>(),
+  { floating: true },
+)
 
 const chatStore = useArticleChatStore()
 

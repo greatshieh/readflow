@@ -85,7 +85,7 @@
     <!-- 列表空状态：仅在「加载完成 且 确实没有文章」时出现。
          搜索无结果时补一个放大镜图标，与正文的引导文案区分开。 -->
     <div v-else class="empty-list state-block">
-      <svg v-if="searchActive" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <svg v-if="searchActive" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
         <circle cx="11" cy="11" r="7"></circle>
         <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
       </svg>
@@ -720,18 +720,24 @@ onUnmounted(() => {
 
 <style scoped>
 .article-column {
-  /* 列宽可由拖拽分隔条调整（见 App.vue 的 .col-resizer），默认 360px，对齐 Folo 的 entryColWidth */
+  /* 列宽由分隔条拖拽控制（App.vue 写入 --article-w，默认 360，对齐 Folo 的 entryColWidth）。
+     2026-12-01：视口压缩（原 min(设定值, 30vw) 那一层）已上移到 App.vue 的 colWidths，
+     这里只消费结果——两处各压一次会得到"拖到 300 实际只有 264"的错位。
+     min-width 280：低于此宽度时条目标题只够显示 8~9 个字，标题失去辨识价值，
+     宁可让正文继续受挤压，也不让列表变成一串省略号。 */
   width: var(--article-w, 360px);
+  min-width: 280px;
   /* 作为内部绝对定位元素（操作反馈浮层 .tb-toast、滑动胶囊）的定位基准 */
   position: relative;
-  /* 不透明面板，与订阅栏同材质。分区只靠右侧一道发丝线。
-     2026-11-26 与订阅栏一起压深一档（--surface-muted）：列表是导航面，
-     让正文栏的纸色成为全屏最亮处（见 FeedPanel 同日注释）。 */
+  /* 不透明面板，与订阅栏同材质（--surface-muted）。分区不再靠右侧发丝线：
+     2026-12-01 给订阅栏补出第三档 --nav-bg 后，栏与栏之间已有明度台阶，
+     常驻竖线退成透明的分隔条（见 styles.css .col-resizer）——那条线是
+     "三块板拼接"观感的主要来源，去掉后三栏才读作一整块界面。
+     注：列表仍是导航面，纸色（--read-bg）依旧是最亮处，顺序没有被这次改动翻转。 */
   background: var(--surface-muted);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  border-right: 1px solid var(--shell-hair);
   height: 100%;
   overflow: hidden;
 }

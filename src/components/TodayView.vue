@@ -19,49 +19,61 @@
         </div>
       </section>
 
-      <!-- ── 近 7 日新增：柱状图 ──
-           数据来自 daily_counts（SQL 递归 CTE 生成连续日序列并补 0），前端只画。
-           今天那根用主色，其余走中性；柱高按最大值归一，最小 3px 保证"有 1 篇"
-           也不会消失成一条线。 -->
-      <section class="tv-spark" v-if="daily.length" aria-label="近 7 日新增文章">
-        <header class="spark-head">
-          <span class="spark-title">近 7 日新增</span>
-          <span class="spark-stat">
-            合计 <b>{{ formatNum(weekTotal) }}</b>
-            <span class="spark-dot" aria-hidden="true"></span>
-            日均 <b>{{ weekAvg }}</b>
-          </span>
-        </header>
-        <div class="spark-bars">
-          <div
-            v-for="(d, i) in daily"
-            :key="d.date"
-            class="bar-col"
-            :class="{ today: i === daily.length - 1 }"
-            :title="`${d.date} · ${d.count} 篇`"
-          >
-            <span class="bar-val" v-if="i === daily.length - 1 || d.count > 0">{{ d.count }}</span>
-            <span class="bar" :style="{ height: barHeight(d.count) }"></span>
-            <span class="bar-label">{{ weekLabels[i] }}</span>
+      <!-- ── 主体两栏 ──
+           左栏"此刻该做什么"（待办），右栏"整体什么状态"（趋势 + 库级读数）。
+           原来这些全部纵向堆在 620px 单列里，1440 视口下只占 43% 宽度，
+           读起来像一张没做完的页面。两栏铺开到 1080，并给出明确优先级：
+           左宽右窄，视线先落在待办上，趋势与库级读数退为辅助。 -->
+      <div class="tv-grid">
+        <div class="tv-col">
+          <TodayBar />
+
+          <!-- 无待办：TodayBar 内部"零即不渲染"，这里补上设计过的空态——
+               空白会被读成"功能坏了"，一句话 + 出口才是空态的正确形态 -->
+          <div v-if="!workbenchStore.shouldRender" class="tv-empty-todo">
+            <span class="tv-empty-dot" aria-hidden="true"></span>
+            今天没有待办——覆盖清单、论点反证与价格预警都在掌握中
           </div>
+
+          <p class="tv-hint">
+            待办来自覆盖清单、论点反证与价格预警；
+            <button class="tv-link" type="button" @click="gotoReview">去周复盘 →</button>
+          </p>
         </div>
-      </section>
 
-      <!-- 库级读数：stats 来自 today_stats 命令（SQL 本地日切窗，口径归位数据层） -->
-      <TodayOverview :stats="stats ?? undefined" zero-state />
-      <TodayBar />
+        <div class="tv-col">
+          <!-- ── 近 7 日新增：柱状图 ──
+               数据来自 daily_counts（SQL 递归 CTE 生成连续日序列并补 0），前端只画。
+               今天那根用主色，其余走中性；柱高按最大值归一，最小 3px 保证"有 1 篇"
+               也不会消失成一条线。 -->
+          <section class="tv-spark" v-if="daily.length" aria-label="近 7 日新增文章">
+            <header class="spark-head">
+              <span class="spark-title">近 7 日新增</span>
+              <span class="spark-stat">
+                合计 <b>{{ formatNum(weekTotal) }}</b>
+                <span class="spark-dot" aria-hidden="true"></span>
+                日均 <b>{{ weekAvg }}</b>
+              </span>
+            </header>
+            <div class="spark-bars">
+              <div
+                v-for="(d, i) in daily"
+                :key="d.date"
+                class="bar-col"
+                :class="{ today: i === daily.length - 1 }"
+                :title="`${d.date} · ${d.count} 篇`"
+              >
+                <span class="bar-val" v-if="i === daily.length - 1 || d.count > 0">{{ d.count }}</span>
+                <span class="bar" :style="{ height: barHeight(d.count) }"></span>
+                <span class="bar-label">{{ weekLabels[i] }}</span>
+              </div>
+            </div>
+          </section>
 
-      <!-- 无待办：TodayBar 内部"零即不渲染"，这里补上设计过的空态——
-           空白会被读成"功能坏了"，一句话 + 出口才是空态的正确形态 -->
-      <div v-if="!workbenchStore.shouldRender" class="tv-empty-todo">
-        <span class="tv-empty-dot" aria-hidden="true"></span>
-        今天没有待办——覆盖清单、论点反证与价格预警都在掌握中
+          <!-- 库级读数：stats 来自 today_stats 命令（SQL 本地日切窗，口径归位数据层） -->
+          <TodayOverview :stats="stats ?? undefined" zero-state />
+        </div>
       </div>
-
-      <p class="tv-hint">
-        待办来自覆盖清单、论点反证与价格预警；
-        <button class="tv-link" type="button" @click="gotoReview">去周复盘 →</button>
-      </p>
     </div>
   </div>
 </template>
@@ -218,11 +230,37 @@ function gotoReview() {
   --lh-modal-meta: 1.5;
 }
 .tv-inner {
-  width: min(620px, 100%);
+  /* 1080 而非 620：620 是阅读区的测量值（--read-max 的量级），被误用到仪表盘上。
+     1440 视口下 620 只占 43%，且顶部对齐、下方 500px 全空，读起来像一张
+     没做完的页面。1080 让 KPI 三卡各约 330px、两栏各约 500px，都在合理区间。 */
+  width: min(1080px, 100%);
   padding: var(--sp-5);
   display: flex;
   flex-direction: column;
+  gap: var(--sp-4);
+}
+
+/* ── 主体两栏 ──
+   左宽右窄（1.3 : 0.9）：左栏是行动（今天要处理什么），右栏是状态（趋势 + 库级读数）。
+   宽度差本身就在表达优先级，不再另加小标题去解释"这两栏是什么"。 */
+.tv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.tv-col {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
+  min-width: 0;
+}
+
+/* 窄窗回退单列：900 以下右栏不足 400px，7 日柱会挤成 7 根细线，
+   待办条目的标题会折成两行——此时纵向堆叠反而更易读。 */
+@media (max-width: 900px) {
+  .tv-grid { grid-template-columns: minmax(0, 1fr); }
 }
 /* 日期标题：事实性、安静，不用渐变/大字号撑排场 */
 .tv-date {

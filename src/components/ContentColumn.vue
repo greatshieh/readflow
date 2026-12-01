@@ -19,7 +19,7 @@
          用户取消选中时，正文栏回到空态，但用户仍然要能回来源。所以未选中文章时这条栏也在。 -->
     <OriginBar v-if="originTrail.current" />
     <!-- 正文内容：仅在存在选中文章时渲染 -->
-    <div class="content" v-if="selectedArticle" @click="showArticleList = true">
+    <div class="content" v-if="selectedArticle" :class="{ 'has-rail': railShown }" @click="showArticleList = true">
       <!-- 顶部固定工具条：对齐 Folo 的 Entry ActionBar（标记已读/未读 · 收藏 · 标签 ·
            目录 · 译文 · 专注 · 导出 · 更多）。
            浮层开合、外点关闭与 Esc 由工具条自持；只有"切译文"与"打开原文"两个会改变
@@ -52,7 +52,7 @@
             <span class="ai-status-text">{{ aiStatusText }}</span>
           </template>
           <template v-else-if="articlesStore.aiError">
-            <svg class="ai-err-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="ai-err-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 3 2 20h20L12 3z" />
               <line x1="12" y1="9.5" x2="12" y2="14.5" />
               <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
@@ -130,6 +130,18 @@
       </div>
     </div>
 
+    <!-- 右侧参考栏：宽窗下常驻（目录 / 追问），窄窗完全不渲染、追问退回 FAB。
+         它必须是 `.content-column` 的子级而不是 `.content` 的：正文的标题与正文列
+         都靠 `max-width: --read-max + margin: auto` 居中，塞进 `.content` 的纵向流里
+         会让居中基准变成"扣掉参考栏之后的宽度"，与正文错开半个栏宽。
+         改为绝对定位浮在右缘 + 正文侧 padding-right 让位，两者共用同一块内容盒。 -->
+    <ReadingRail
+      v-if="railShown"
+      :toc="tocItems"
+      :article="selectedArticle"
+      :scroll-el="readingScrollRef"
+    />
+
     <!-- 高亮调色板：选中正文文字后浮出（外观与"保住选区"的交互见 HighlightPalette.vue）。
          extra 插槽是「挂到论点」入口——论点必须能在读到它的那一刻记下，
          让人先离开文章再去别处挂，人就会放弃（设计文档 §4.2 的第一落点）。 -->
@@ -196,7 +208,7 @@
 
     <!-- 文章追问入口：与「研究事件」FAB 同处右下角、叠放其上方。
          会话状态、流式消费、外点关闭全部封装在组件内，此处只负责挂载与传入当前文章。 -->
-    <ArticleChat v-if="showReadingFabs" :article="selectedArticle" />
+    <ArticleChat v-if="showReadingFabs" :article="selectedArticle" :floating="!railShown" />
 
     <!-- 图片灯箱 -->
     <div class="lightbox" v-if="lightboxOpen" @click="lightboxOpen = false">
@@ -222,7 +234,7 @@
       <div class="es-cards">
         <button class="es-card" @click="readRandom" v-if="articlesStore.displayArticles.length > 0">
           <span class="es-card-ico">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
             </svg>
           </span>
@@ -234,7 +246,7 @@
 
         <button class="es-card" @click="openCommandPalette">
           <span class="es-card-ico">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7"></circle>
               <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
             </svg>
@@ -248,7 +260,7 @@
 
         <button class="es-card" @click="refreshAll">
           <span class="es-card-ico">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="23 4 23 10 17 10"></polyline>
               <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
             </svg>
@@ -303,6 +315,7 @@ import ContentToolbar from '@/components/ContentToolbar.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import HighlightPalette from '@/components/HighlightPalette.vue'
 import ResearchFab from '@/components/ResearchFab.vue'
+import ReadingRail from '@/components/ReadingRail.vue'
 import OriginBar from '@/components/OriginBar.vue'
 import { useHighlights, HIGHLIGHT_COLORS } from '@/composables/useHighlights'
 import { useArticlesStore } from '@/stores/articles'
@@ -505,6 +518,41 @@ const showTranslation = ref(false)
  */
 const showReadingFabs = computed(
   () => !!selectedArticle.value && !webViewUrl.value && !uiStore.focusMode
+)
+
+/* ─── 右侧参考栏（目录 / 追问）───────────────────────────────────────────────
+   为什么按窗口宽度决定去留，而不是"总是显示、让它自己挤"：
+   参考栏占 300px，正文列有 600px 的行宽下限，两者加标题区留白约需 940px。
+   正文栏宽度 = 视口 − 导航 44 − 订阅栏 − 列表栏 − 两条分隔条；在默认列宽下
+   这条等式把阈值推到约 1580。低于它强行常驻，每行只剩 27~30 个汉字——
+   那是"能显示，但读不下去"，不如让追问退回右下角 FAB。
+
+   用 matchMedia 而不是自己算像素：MediaQueryList 的 change 只在对折点发生时
+   回调一次，而 resize 事件每帧都来；这里只需要一个布尔值。 */
+/** 参考栏可用的最小窗口宽度（px） */
+const RAIL_MIN_VW = 1580
+const wideQuery = window.matchMedia(`(min-width: ${RAIL_MIN_VW}px)`)
+/** 窗口是否宽到足以放下"正文 + 参考栏" */
+const viewportWide = ref(wideQuery.matches)
+
+/**
+ * 同步宽窗状态
+ *
+ * @param e - matchMedia 的 change 事件
+ */
+function onWideChange(e: MediaQueryListEvent) {
+  viewportWide.value = e.matches
+}
+wideQuery.addEventListener('change', onWideChange)
+
+/**
+ * 参考栏是否渲染
+ *
+ * 与 FAB 的可见条件**互斥**：有参考栏时追问停在栏里，右下角就不再画 FAB，
+ * 否则同一份会话会有两个入口，且浮层会重新压住正文。
+ */
+const railShown = computed(
+  () => viewportWide.value && !!selectedArticle.value && !webViewUrl.value && !uiStore.focusMode
 )
 
 /**
@@ -962,6 +1010,7 @@ watch(
 // 而它恰恰是最有价值的那一次记录。
 // （组件内的临时提示定时器已随各自的功能搬去 ContentToolbar.vue，本组件不再持有 setTimeout 句柄。）
 onUnmounted(() => {
+  wideQuery.removeEventListener('change', onWideChange)
   flushProgress()
 })
 
@@ -1002,6 +1051,13 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   background: transparent;
+}
+/* 参考栏正在右缘显示时，正文一侧让出等宽空间。
+   让位用 padding-right 而不是把参考栏排进流里：`box-sizing: border-box` 或
+   flex 子项都不会改变"max-width + margin:auto 以内容盒为基准"这条，标题与
+   正文因此在同一块内容盒里居中，对齐由布局引擎保证，不靠手算差值。 */
+.content.has-rail {
+  padding-right: var(--read-rail-w);
 }
 
 /* ── 阅读进度线 ──────────────────────────────────────────────
