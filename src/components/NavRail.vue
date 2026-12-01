@@ -7,34 +7,32 @@
     <!-- 模式切换：点击切 mainView，再次点击当前模式回到文章阅读（toggle 语义） -->
     <ul class="nav-rail-modes" role="list">
       <li v-for="item in MODES" :key="item.view">
-        <button
-          class="nav-rail-btn"
-          :class="{ active: uiStore.mainView === item.view }"
-          :aria-current="uiStore.mainView === item.view ? 'page' : undefined"
-          :title="item.label"
-          :aria-label="item.label"
-          type="button"
-          @click="select(item.view)"
-        >
-          <component :is="item.icon" class="nav-rail-icon" />
-          <span class="nav-rail-label">{{ item.label }}</span>
-        </button>
+        <!-- 名称由悬浮提示承载（side="right" 往内容区方向弹），
+             不再在图标下方压一行 10px 汉字——那是低于可读下限的糊字。
+             delay 120ms：七个图标纵向只隔 4px，鼠标扫过时立即弹会连闪七个浮层。 -->
+        <AppTooltip :content="item.label" side="right" :delay="120" :block="true">
+          <button
+            class="nav-rail-btn"
+            :class="{ active: uiStore.mainView === item.view }"
+            :aria-current="uiStore.mainView === item.view ? 'page' : undefined"
+            :aria-label="item.label"
+            type="button"
+            @click="select(item.view)"
+          >
+            <component :is="item.icon" class="nav-rail-icon" />
+          </button>
+        </AppTooltip>
       </li>
     </ul>
 
     <!-- 底部：快捷键一览。设置入口统一收敛到 TitleBar 齿轮按钮（右上角），
          一处一处不重复；快捷键是键盘用户的常用入口，保留在此 -->
     <div class="nav-rail-bottom">
-      <button
-        class="nav-rail-btn"
-        type="button"
-        title="快捷键一览"
-        aria-label="快捷键一览"
-        @click="openShortcuts"
-      >
-        <IconKeyboard class="nav-rail-icon" />
-        <span class="nav-rail-label">快捷键</span>
-      </button>
+      <AppTooltip content="快捷键一览" side="right" :delay="120" :block="true">
+        <button class="nav-rail-btn" type="button" aria-label="快捷键一览" @click="openShortcuts">
+          <IconKeyboard class="nav-rail-icon" />
+        </button>
+      </AppTooltip>
     </div>
   </nav>
 </template>
@@ -58,6 +56,12 @@
  * 运行时零网络请求。新增图标直接 `import IconX from '~icons/lucide/xxx'`，
  * 无需手写 SVG，也无需引入运行时图标加载器。
  *
+ * # 名称的承载方式（2026-12-01 改）
+ * 原先是"图标 + 10px 汉字"上下堆叠。10px 汉字已在可读下限以下，笔画糊成一团，
+ * 且按钮为了塞下两行撑到 50px 高。现在文字完全退出常驻视觉，改由悬浮提示提供：
+ * 常驻态只有图标，提示由 AppTooltip 在右侧弹出。`aria-label` 保留，
+ * 读屏与键盘用户的语义不丢。
+ *
  * # 与 ui store 的关系
  * 只读写 `mainView`（经 setMainView / setMainView('articles')），
  * 不持有任何本地状态——激活态完全由 store 派生，多入口（快捷键、菜单）切换时
@@ -65,6 +69,7 @@
  */
 import { markRaw } from 'vue'
 import { useUiStore, type MainView } from '@/stores/ui'
+import AppTooltip from './AppTooltip.vue'
 import IconNewspaper from '~icons/lucide/newspaper'
 import IconListTodo from '~icons/lucide/list-todo'
 import IconMicroscope from '~icons/lucide/microscope'
@@ -123,17 +128,19 @@ function openShortcuts() {
 </script>
 
 <style scoped>
-/* 窄栏（56px）：只放图标，靠 title / aria 提供名称。
-   背景、发丝线与三栏体系一致：shell 底色 + 右侧 1px 分区线。 */
+/* 纯图标栏（44px）：只放图标，名称走悬浮提示。
+   2026-12-01 从 52 收到 44 —— 文字退出后，52px 会显得空；44px 是纯图标栏的常规宽度
+   （VS Code / Linear 侧栏同一量级），省下的 8px 还给列表栏。
+   左右各留 6px 内边距，让悬停底色块成为悬浮的圆角方块而不是贴边的矩形色带。 */
 .nav-rail {
   flex-shrink: 0;
-  width: 56px;
+  width: 44px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   background: var(--shell-bg);
   border-right: 1px solid var(--shell-hair);
-  padding: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-05);
 }
 
 .nav-rail-modes {
@@ -142,22 +149,29 @@ function openShortcuts() {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-05);
+  /* 图标之间 4px：方块按钮本身已有 36px 高，2px 会让七组挤成一根竖条 */
+  gap: var(--sp-1);
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
 }
 
+/* 极矮窗口下模式区才需要滚。44px 栏宽里 6px 滚动条会挤掉图标本身，
+   故隐藏滚动条外观，滚轮 / 触控板仍可滚动——这里不需要"可滚动"的视觉线索。 */
+.nav-rail-modes::-webkit-scrollbar {
+  width: 0;
+}
+
 .nav-rail-btn {
-  width: 100%;
   position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  width: 100%;
+  height: 36px;
   border: none;
   background: none;
-  padding: var(--sp-15) 0;
+  padding: 0;
   cursor: pointer;
   color: var(--text-secondary);
   border-radius: var(--r-md);
@@ -171,37 +185,50 @@ function openShortcuts() {
   background: var(--fill);
   color: var(--text-primary);
 }
+/* 激活态：三道线索同时变化——底色浅紫、图标变主色、左侧短竖线。
+   纯图标栏格子里单一线索太轻，容易被相邻图标盖过；三线索叠加才是
+   桌面导航栏（邮件客户端 / 投研终端侧栏）的通用激活语言。 */
 .nav-rail-btn.active {
   color: var(--primary-text);
+  background: var(--primary-tint);
 }
-/* 激活指示：左侧 2px 短竖线。窄栏里放不下底色块 + 文字的双层表达，
-   一条贴边的短竖线是桌面应用导航栏（邮件客户端侧栏）的通用语言 */
+.nav-rail-btn.active:hover {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+/* 激活指示：栏左边缘的 3px 短竖线。
+   按钮相对栏有 6px 内缩（.nav-rail 的左右 padding），故负向偏移 6px 让它落回栏边界，
+   与按钮内的激活底色分开——竖线标记"栏的这一段"，底色标记"这个按钮"。 */
 .nav-rail-btn.active::before {
   content: '';
   position: absolute;
-  left: 0;
+  left: calc(-1 * var(--sp-05));
   top: 50%;
   transform: translateY(-50%);
-  width: 2px;
-  height: 18px;
+  width: 3px;
+  height: 20px;
   border-radius: var(--r-pill);
   background: var(--primary);
 }
 .nav-rail-icon {
   width: 20px;
   height: 20px;
+  /* Lucide 源 SVG 自带 stroke-width="2"，这是为 24px 画布设计的线重；
+     CSS 覆盖 presentation attribute 即可降到全站基准 1.5，与手写图标保持一致。
+     20px 渲染下实际线宽约 1.25 物理像素，比原先 18px（1.125px）更实——
+     文字退出后图标是唯一的识别依据，线形必须立得住。 */
+  stroke-width: 1.5;
 }
-.nav-rail-label {
-  font-size: 10px;
-  line-height: 1;
-  /* 10px 汉字接近可读下限，只作图标旁注；真正名称由 title / aria 提供 */
+/* 激活图标轻微加重：形状本身也成为"当前所在"的线索（不只靠颜色）。
+   1.5 → 1.85 是"看得出更实、但不跳成另一套线宽"的幅度。 */
+.nav-rail-btn.active .nav-rail-icon {
+  stroke-width: 1.85;
 }
 
 /* 底部应用级入口：与模式区之间留出弹性空隙，永远贴底 */
 .nav-rail-bottom {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-05);
+  gap: var(--sp-1);
   padding-top: var(--sp-2);
   border-top: 1px solid var(--shell-hair);
   margin-top: var(--sp-2);

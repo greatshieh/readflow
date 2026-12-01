@@ -724,7 +724,7 @@ onMounted(async () => {
   await settingsStore.loadSettings().catch((e) => console.error('加载设置失败:', e))
   // 首启引导：settings 表无 `onboarded` 标记即视为首次启动（含老用户升级场景，仅弹一次）
   if (settingsStore.getSetting('onboarded') === undefined) showOnboarding.value = true
-  // 统一应用外观设置（主题 / 界面字体 / 内容字体 / 阅读字号）
+  // 统一应用外观设置（主题 / 界面字号 / 阅读字号）
   applyAppearance(settingsStore)
   // 「今天要处理」：不 await，加载失败也不影响主流程（store 内部吞错并保留上次结果）
   refreshWorkbench(true)

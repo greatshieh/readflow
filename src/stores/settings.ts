@@ -39,6 +39,19 @@ export const useSettingsStore = defineStore('settings', () => {
   /** 全量设置项缓存（key-value 列表，与 Rust 侧 settings 表一一对应） */
   const settings = ref<Setting[]>([])
 
+  /* ── 写入状态（2026-12-01 设置面板改为即改即存后新增）────────────────────
+     设置面板不再有「保存」按钮，每次控件变更都直接落库。这类写入是单行 upsert，
+     用户感知不到延迟，但需要两个可见信号：
+     - `pendingWrites`：在途写入数。底栏据此显示"保存中…"，
+       并防止"连点三个开关，最后一个失败却报成功"这种错觉。
+     - `lastError`：最近一次写入的失败原因。失败时不弹窗打断（连续改设置时
+       弹窗会连成一片），由底栏红字统一承载。
+     - `lastSavedAt`：最近一次成功写入的时间戳，底栏据此显示"已保存"，
+       下次修改前一直保留（比"提示 2 秒后消失"更稳：设置页往往一边改一边看效果）。 */
+  const pendingWrites = ref(0)
+  const lastError = ref('')
+  const lastSavedAt = ref(0)
+
   /**
    * 从 Rust 后端加载全部设置项并覆盖本地缓存
    *
@@ -59,6 +72,9 @@ export const useSettingsStore = defineStore('settings', () => {
    * 先 await 后端写入再改内存，是为了避免"后端失败但前端显示已保存"的假成功；
    * 更新缓存而非重新拉取全量，是为了让设置面板的连续修改保持低延迟。
    *
+   * 本函数同时维护写入状态（pendingWrites / lastError / lastSavedAt）：
+   * 设置面板的所有控件都走这里，状态因此自动一致，调用方无需各自计数。
+   *
    * @param key - 设置键（如 `ai_openai_url`、`theme`），与 Rust 侧主键一致
    * @param value - 设置值（原始字符串；复杂结构请调用方先 `JSON.stringify`）
    * @returns 实际落库的值。多数情况等于 `value`，但后端会归一化个别键
@@ -66,16 +82,40 @@ export const useSettingsStore = defineStore('settings', () => {
    * @throws 后端 `settings_set` 命令失败时 reject，此时本地缓存不会被修改
    */
   async function setSetting(key: string, value: string): Promise<string> {
-    // 参数名 key / value 与 Rust 端 snake_case 形参同名，无需 camelCase 转换
-    const stored = await invoke<string>('settings_set', { key, value })
-    const setting = settings.value.find(s => s.key === key)
-    if (setting) {
-      setting.value = stored
-    } else {
-      // 新增项：后端已写入成功，这里补进缓存以免下次渲染取不到
-      settings.value.push({ key, value: stored })
+    pendingWrites.value++
+    try {
+      // 参数名 key / value 与 Rust 端 snake_case 形参同名，无需 camelCase 转换
+      const stored = await invoke<string>('settings_set', { key, value })
+      const setting = settings.value.find(s => s.key === key)
+      if (setting) {
+        setting.value = stored
+      } else {
+        // 新增项：后端已写入成功，这里补进缓存以免下次渲染取不到
+        settings.value.push({ key, value: stored })
+      }
+      lastError.value = ''
+      lastSavedAt.value = Date.now()
+      return stored
+    } catch (e) {
+      // Tauri 的 invoke 失败时 reject 的是后端返回的**字符串**而非 Error，
+      // 直接取 message 会把真正原因（"不支持的代理协议 ftp"）丢成空串
+      lastError.value = e instanceof Error ? e.message : String(e ?? '') || `写入「${key}」失败`
+      throw e
+    } finally {
+      pendingWrites.value--
     }
-    return stored
+  }
+
+  /**
+   * 清空写入状态（设置面板每次打开时调用）
+   *
+   * 上一次会话留下的"已保存 / 保存失败"不该出现在新一次打开的底栏里。
+   *
+   * @returns 无返回值
+   */
+  function resetSyncState() {
+    lastError.value = ''
+    lastSavedAt.value = 0
   }
 
   /**
@@ -91,7 +131,16 @@ export const useSettingsStore = defineStore('settings', () => {
     return settings.value.find(s => s.key === key)?.value
   }
 
-  return { settings, loadSettings, setSetting, getSetting }
+  return {
+    settings,
+    pendingWrites,
+    lastError,
+    lastSavedAt,
+    loadSettings,
+    setSetting,
+    getSetting,
+    resetSyncState,
+  }
 })
 
 // 开发期热更新：用新定义重建 Pinia 实例。

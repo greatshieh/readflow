@@ -1,59 +1,58 @@
 <template>
-  <div class="tab-pane">
-    <!-- 数据统计：进入本标签页时由 loadStats 拉取一次，纯只读展示 -->
-    <div class="stats-grid" v-if="stats">
-      <div class="stat-cell">
-        <div class="stat-num">{{ stats.feeds }}</div>
-        <div class="stat-label">订阅源</div>
+  <div class="s-pane">
+    <!-- ── 当前数据量 ───────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">当前数据量</div>
+      <div class="s-card">
+        <div class="stats-grid" v-if="stats">
+          <div class="stat-cell" v-for="cell in statCells" :key="cell.label">
+            <div class="stat-num">{{ cell.value }}</div>
+            <div class="stat-label">{{ cell.label }}</div>
+          </div>
+        </div>
+        <div class="stats-loading" v-else>正在统计…</div>
       </div>
-      <div class="stat-cell">
-        <div class="stat-num">{{ stats.articles }}</div>
-        <div class="stat-label">文章总数</div>
-      </div>
-      <div class="stat-cell">
-        <div class="stat-num">{{ stats.read }}</div>
-        <div class="stat-label">已读</div>
-      </div>
-      <div class="stat-cell">
-        <div class="stat-num">{{ stats.unread }}</div>
-        <div class="stat-label">未读</div>
-      </div>
-      <div class="stat-cell">
-        <div class="stat-num">{{ stats.bookmarks }}</div>
-        <div class="stat-label">收藏</div>
-      </div>
-    </div>
-    <p class="form-hint" v-else>正在加载统计…</p>
+    </section>
 
-    <div class="divider"></div>
-
-    <!-- 数据库备份 / 恢复：本地优先应用的关键能力，保证数据可随 .db 文件迁移 -->
-    <div class="setting">
-      <div class="setting-info">
-        <h4>数据库备份</h4>
-        <p>导出完整的 readflow.db（含订阅源、文章与设置），用于迁移或防丢</p>
+    <!-- ── 备份与恢复 ───────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">备份与恢复</div>
+      <div class="s-card">
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">数据库备份</div>
+            <div class="srow-desc">导出完整的 readflow.db（订阅源、文章与设置），用于迁移或防丢</div>
+          </div>
+          <div class="srow-ctl">
+            <button class="btn btn-default" @click="handleBackup">备份</button>
+            <button class="btn btn-default" @click="handleRestore">恢复</button>
+          </div>
+        </div>
+        <div class="s-actions" v-if="backupMsg">
+          <span class="action-hint">{{ backupMsg }}</span>
+        </div>
       </div>
-    </div>
-    <div class="opml-actions">
-      <button class="btn btn-default" @click="handleBackup">备份数据库</button>
-      <button class="btn btn-default" @click="handleRestore">恢复备份</button>
-    </div>
-    <p class="save-hint" v-if="backupMsg">{{ backupMsg }}</p>
+    </section>
 
-    <div class="divider"></div>
-
-    <!-- 订阅源 OPML：批量导入 / 导出 -->
-    <div class="setting">
-      <div class="setting-info">
-        <h4>订阅源备份</h4>
-        <p>从 OPML 文件批量导入订阅源，或导出当前全部订阅源</p>
+    <!-- ── 订阅源 ───────────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">订阅源</div>
+      <div class="s-card">
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">OPML 导入导出</div>
+            <div class="srow-desc">从 OPML 文件批量导入订阅源，或导出当前全部订阅源</div>
+          </div>
+          <div class="srow-ctl">
+            <button class="btn btn-default" @click="handleImportOpml">导入</button>
+            <button class="btn btn-default" @click="handleExportOpml">导出</button>
+          </div>
+        </div>
+        <div class="s-actions" v-if="opmlMsg">
+          <span class="action-hint">{{ opmlMsg }}</span>
+        </div>
       </div>
-    </div>
-    <div class="opml-actions">
-      <button class="btn btn-default" @click="handleImportOpml">导入 OPML</button>
-      <button class="btn btn-default" @click="handleExportOpml">导出 OPML</button>
-    </div>
-    <p class="save-hint" v-if="opmlMsg">{{ opmlMsg }}</p>
+    </section>
   </div>
 </template>
 
@@ -62,13 +61,14 @@
  * 设置 · 数据 tab
  *
  * # 职责
- * 只读的数据统计 + 数据库备份/恢复 + 订阅源 OPML 导入导出（集中到设置便于管理）。
+ * 只读的数据统计 + 数据库备份/恢复 + 订阅源 OPML 导入导出。
  *
  * # 与外部的边界
- * 本 tab 没有「保存」按钮——所有操作都是即点即执行的命令，结果以行内提示反馈。
- * 挂载时自行拉取一次统计（原先由 SettingsModal 在切 tab 时触发，等价）。
+ * 本 tab 没有任何设置字段，所有操作都是即点即执行的命令，结果以行内提示反馈
+ * （底栏的写入状态只反映 settings 表的写入，与这里无关）。
+ * 挂载时自行拉取一次统计。
  */
-import { ref, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useFeedsStore } from '@/stores/feeds'
 import { useModalStore } from '@/stores/modal'
@@ -93,11 +93,23 @@ const backupMsg = ref('')
 /** OPML 操作的反馈信息（导入成功数 / 失败原因） */
 const opmlMsg = ref('')
 
+/** 五格统计的展示顺序与文案（与后端字段一一对应） */
+const statCells = computed(() => {
+  const s = stats.value
+  if (!s) return []
+  return [
+    { label: '订阅源', value: s.feeds },
+    { label: '文章总数', value: s.articles },
+    { label: '已读', value: s.read },
+    { label: '未读', value: s.unread },
+    { label: '收藏', value: s.bookmarks },
+  ]
+})
+
 /**
  * 拉取全库数据统计
  *
- * 调用后端 `db_stats` 一次性汇总订阅源数、文章/已读/未读/收藏分布，
- * 填充 `stats` 供本标签页展示。
+ * 调用后端 `db_stats` 一次性汇总订阅源数、文章/已读/未读/收藏分布。
  *
  * @returns 无返回值；失败仅打印日志（统计非关键功能，不应打断设置）
  */
@@ -109,14 +121,14 @@ async function loadStats() {
   }
 }
 
-// 挂载即拉取一次统计（本组件只在切到「数据」tab 时挂载，加载时机与拆分前一致）
+// 挂载即拉取一次统计（本组件只在切到「数据」tab 时挂载）
 onMounted(loadStats)
 
 /**
  * 数据库备份（导出 SQLite 文件）
  *
- * 保存路径由后端弹出系统「另存为」对话框让用户选择，选好后由 Rust 直接复制文件
- * （不再用 Base64 经 IPC 传输——库可能有数百 MB）。返回 `null` 表示用户取消。
+ * 保存路径由后端弹出系统「另存为」对话框，选好后由 Rust 直接复制文件
+ * （不经 IPC 传 Base64——库可能有数百 MB）。返回 `null` 表示用户取消。
  *
  * @returns 无返回值
  */
@@ -132,12 +144,11 @@ async function handleBackup() {
 /**
  * 恢复数据库备份（选文件、校验、覆盖全在后端）
  *
- * 覆盖整个数据库属破坏性操作，因此先弹一次确认；确认后由后端弹出系统「打开文件」
- * 对话框，用户取消时返回 `null`（不是错误）。后端在覆盖前会校验所选文件是否为
- * SQLite 库、拒绝"选中的就是当前库"，并把现有库留底为 `.before-restore`。
+ * 覆盖整个数据库属破坏性操作，先弹确认。后端在覆盖前会校验所选文件是否为 SQLite 库、
+ * 拒绝"选中的就是当前库"，并把现有库留底为 `.before-restore`。
  *
- * 恢复成功后**应用会自动重启**：覆盖时连接池与后台调度器仍持有指向旧库的连接，
- * 不重启就可能把旧页缓存写回新文件。故先展示提示、稍候再触发重启。
+ * 恢复成功后应用**必须重启**：连接池与后台调度器仍持有指向旧库的连接，
+ * 不重启可能把旧页缓存写回新文件。故先展示提示、稍候再触发重启。
  *
  * @returns 无返回值；结果通过 backupMsg 反馈
  */
@@ -157,7 +168,7 @@ async function handleRestore() {
       return
     }
     backupMsg.value = `已从 ${src} 恢复，正在重启…`
-    // 刻意用裸 setTimeout 而非组件级的 schedule()：该回调只触发重启、不写任何组件状态，
+    // 刻意用裸 setTimeout 而非组件级定时器：该回调只触发重启、不写任何组件状态，
     // 且必须保证执行——若随组件卸载被清空，用户在这 1.2 秒内关掉设置面板，
     // 应用就不会重启，新库也就不会生效。
     setTimeout(() => {
@@ -171,10 +182,7 @@ async function handleRestore() {
 /**
  * 导入 OPML 订阅源（选文件、读文件、解析入库全在后端）
  *
- * 后端弹出系统「打开文件」对话框，用户取消时返回 `null`（不是错误）；
- * 选中则由 Rust 读盘、解析并批量入库，前端不再碰文件。与「导出 OPML」完全对称。
- *
- * @returns 无返回值；结果通过 opmlMsg 反馈
+ * @returns 无返回值；取消返回 null，不算失败
  */
 async function handleImportOpml() {
   try {
@@ -188,10 +196,7 @@ async function handleImportOpml() {
 /**
  * 导出全部订阅源为 OPML 文件
  *
- * 保存路径由后端弹出系统「另存为」对话框让用户选择，选好后由 Rust 直接写盘，
- * 前端不再参与文件操作。返回 `null` 表示用户在对话框中取消，不算失败。
- *
- * @returns 无返回值
+ * @returns 无返回值；取消返回 null，不算失败
  */
 async function handleExportOpml() {
   try {
@@ -204,31 +209,46 @@ async function handleExportOpml() {
 </script>
 
 <style scoped>
-/* 表单原语（.setting / .setting-info / .divider / .save-hint / .opml-actions /
-   .tab-pane）已提升为全局类（styles.css，被多个 tab 共用）。这里只保留数据统计网格。 */
+/* 行式布局原语在 styles.css；这里只保留统计网格与动作提示。 */
 
-/* 数据统计网格 */
+/* 统计网格：五格等分，格间用 1px 竖线分隔（不用 gap——gap 会让这张卡
+   看起来像五个独立小卡，而它们表达的是同一组数据） */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-1);
 }
 .stat-cell {
-  background: var(--fill);
-  border-radius: var(--r-md);
   padding: var(--sp-3) var(--sp-2);
   text-align: center;
+  border-left: 1px solid var(--border);
 }
-/* 统计大数走 num 档（22/700）。右侧内容列宽约 660px、5 等分后每格内宽约 104px，
-   6 位数（22px 约 78px）仍不溢出；tabular-nums 让五格数字位数不同也对齐。 */
+.stat-cell:first-child { border-left: none; }
+/* 统计大数走 num 档（22）。五等分后每格内宽约 100px，6 位数（约 78px）仍不溢出；
+   tabular-nums 让位数不同的数字右对齐 */
 .stat-num {
-  font-size: var(--fs-modal-num); font-weight: 500;
-  line-height: var(--lh-modal-num); font-variant-numeric: tabular-nums;
+  font-size: var(--fs-modal-num);
+  font-weight: 500;
+  line-height: var(--lh-modal-num);
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
 .stat-label {
-  font-size: var(--fs-modal-meta); color: var(--text-tertiary);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
   margin-top: var(--sp-025);
+}
+.stats-loading {
+  padding: var(--sp-4);
+  text-align: center;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+/* 动作结果提示：长路径允许任意位置折行，否则会把卡片撑出横向滚动条 */
+.action-hint {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 </style>

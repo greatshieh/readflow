@@ -4,7 +4,7 @@
     <!-- 订阅源搜索区：本地过滤用，不请求后端 -->
     <div class="feed-search-wrap">
       <div class="feed-search">
-        <svg class="s-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg class="s-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
@@ -138,7 +138,7 @@
             title="移动到文件夹"
             @click="toggleMoveMenu"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
@@ -162,7 +162,7 @@
           title="删除所选订阅源"
           @click="batchDeleteSelected"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 6h18"></path>
             <path d="M8 6V4h8v2"></path>
             <path d="M19 6l-1 14H6L5 6"></path>
@@ -174,7 +174,7 @@
       </template>
       <template v-else>
       <button class="tool-btn" @click="showAdd = true" title="添加订阅">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <line x1="12" y1="5" x2="12" y2="19"></line>
           <line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
@@ -203,20 +203,20 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
       <div v-if="showMoreMenu" class="more-dropdown" ref="dropdownRef" :style="dropdownStyle">
         <!-- 新建文件夹：低频结构整理操作，从整行按钮降级收进本菜单 -->
         <button class="dropdown-item" @click="showMoreMenu = false; createFolder()">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
           </svg>
           新建文件夹
         </button>
         <button class="dropdown-item" @click="showRules = true; showMoreMenu = false">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
             <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
           </svg>
           过滤规则
         </button>
         <!-- 智能摘要：按关注实体分组看高分文章，属"挑着读"的低频入口 -->
         <button class="dropdown-item" @click="showDigest = true; showMoreMenu = false">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
             <path d="M12 2l2 6.1L20 10l-6 1.9L12 18l-2-6.1L4 10l6-1.9z"></path>
             <path d="M19 14l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"></path>
           </svg>
@@ -224,7 +224,7 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
         </button>
         <!-- 阅读洞察：打开聚合看板（全库指标 + 阅读趋势），纯前端可视化 -->
         <button class="dropdown-item" @click="showInsights = true; showMoreMenu = false">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
             <line x1="4" y1="20" x2="4" y2="10"></line>
             <line x1="10" y1="20" x2="10" y2="4"></line>
             <line x1="16" y1="20" x2="16" y2="13"></line>
@@ -235,7 +235,7 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
         <!-- 批量管理：多选删除 / 批量换文件夹。低频但危险，放在菜单最后，
              与上面的日常入口拉开距离，避免误点进选择模式 -->
         <button class="dropdown-item" @click="enterSelectMode">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 11l3 3L22 4"></path>
             <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
           </svg>
@@ -246,7 +246,7 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
       </div>
       <span class="tool-spacer"></span>
       <button class="tool-btn" :class="{ refreshing: refreshing }" @click="refreshFeeds" title="刷新全部订阅源">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <polyline points="23 4 23 10 17 10"></polyline>
           <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
         </svg>
@@ -1429,6 +1429,12 @@ onUnmounted(() => {
   position: relative;
   flex: 1;
   overflow-y: auto;
+  /* 恒定预留滚动条槽位（WebKitGTK 2.52 支持）：自定义滚动条是占位式而非 overlay，
+     内容一旦越过视口就吃掉 6px 宽，展开文件夹的瞬间文件夹头的右对齐未读角标
+     （.feed-item-count 的 margin-left:auto）会左移 6px、折叠又弹回。
+     stable 让槽位常在，折叠 / 展开两态内容盒等宽，角标不再横跳；
+     顺带让折叠态右侧也是 8+6px，与左侧的 --sb-w 配重对称。 */
+  scrollbar-gutter: stable;
   padding: var(--sp-1) var(--sp-2) var(--sp-1) calc(var(--sp-2) + var(--sb-w, var(--sp-1)));
   /* 胶囊默认左右各留 8px，与条目自身 padding 对齐 */
   --cap-left: var(--sp-2);
@@ -1439,9 +1445,10 @@ onUnmounted(() => {
    间距与 .feed-item 的 padding / gap 完全一致，保证加载完成时列表不跳版。
    两行文字模拟「订阅源名 + 未读数」，第二行用短条制造长度差。 */
 .skeleton-row {
-  /* 行的 display/align 来自全局基座（styles.css），这里只补与 .feed-item 对齐的几何 */
-  gap: var(--sp-4);
-  padding: var(--sp-2) var(--sp-15);
+  /* 行的 display/align 来自全局基座（styles.css），这里只补与 .feed-item 对齐的几何
+     （gap sp-3 / padding 6px 8px，与 FeedListItem 同步收紧） */
+  gap: var(--sp-3);
+  padding: 6px var(--sp-2);
   /* 与 .feed-item 的 margin-bottom 保持一致：骨架屏行间距若比真实行松，
      加载完成时整列会往上收，肉眼可见跳动 */
   margin-bottom: var(--sp-025);

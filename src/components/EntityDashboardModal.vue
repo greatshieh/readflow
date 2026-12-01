@@ -19,7 +19,7 @@
           <span v-if="entityTypeLabel" class="dash-head-type">{{ entityTypeLabel }}</span>
         </div>
         <button class="btn btn-icon btn-quiet" @click="onClose" aria-label="关闭" title="关闭">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
@@ -160,7 +160,7 @@
                           :title="ev.article_link ? '在主区域打开来源文章' : '来源文章已被清理，无法跳转'"
                         >
                           查看原文
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                             <line x1="7" y1="17" x2="17" y2="7"></line>
                             <polyline points="7 7 17 7 17 17"></polyline>
                           </svg>
@@ -232,7 +232,7 @@
         @click="expand"
         title="返回实体仪表盘"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <polyline points="15 18 9 12 15 6"></polyline>
         </svg>
         <span>实体仪表盘</span>

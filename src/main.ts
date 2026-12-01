@@ -29,6 +29,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
+// 字体先于全局样式：@font-face 声明必须早于任何引用它的规则被解析。
+// 两个包都是**构建期本地打包**的可变字体（woff2-variations），运行时不发起任何
+// 网络请求——与图标走 unplugin-icons 本地编译同一条原则。中文按 unicode-range
+// 分片（101 片），浏览器只取用到的切片，首屏实际下载量远小于包体。
+import '@fontsource-variable/inter'
+import '@fontsource-variable/noto-sans-sc'
 import './styles.css'
 
 // 创建应用实例，并在挂载前完成插件注册（顺序很重要：

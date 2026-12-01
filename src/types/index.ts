@@ -233,6 +233,19 @@ export interface TodayStats {
   unreadToday: number
 }
 
+/**
+ * 每日新增文章数（后端 `daily_counts` 的返回元素）
+ *
+ * 序列恒为连续日期、升序、缺失日补 0——补零在 SQL 的递归 CTE 完成，
+ * 前端直接按数组顺序绘制即可，不要自己再拼日期。
+ */
+export interface DailyCount {
+  /** 本地日期，YYYY-MM-DD */
+  date: string
+  /** 当日新增文章数 */
+  count: number
+}
+
 /** 关注实体（用户关心的公司、人物、产品等） */
 export interface Entity {
   /** 唯一标识符 */

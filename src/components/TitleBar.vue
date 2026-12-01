@@ -3,22 +3,41 @@
        该变量同时被 FeedPanel（padding-top）与 ArticleColumn 移动端的 article-list（inset）复用，
        因此改动标题栏高度必须同步调整 --tb-h，否则会出现顶部遮挡。 -->
   <div class="titlebar">
-    <!-- 左侧：应用标识区（Logo + 名称），仅做品牌展示 -->
+    <!-- 左侧：应用标识区（Logo + 名称），仅做品牌展示。
+         Logo 从 24 收到 20：状态条要放一排数据，品牌区必须先让出宽度 -->
     <div class="titlebar-app">
-      <AppLogo :size="24" />
+      <AppLogo :size="20" />
       <span class="titlebar-name">ReadFlow</span>
     </div>
-    <!-- 中部：当前视图名称展示区。
+    <span class="tb-sep" aria-hidden="true"></span>
+    <!-- 当前视图名：紧跟在品牌区之后，作为"状态行"的第一段。
          设置 pointer-events:none 是为了让该区域不拦截鼠标事件，
          从而保留"拖动标题栏移动窗口"的原生窗口行为。 -->
-    <div class="titlebar-center">
-      <span class="titlebar-view">{{ currentView }}</span>
+    <div class="titlebar-view" :title="currentView">{{ currentView }}</div>
+    <!-- 数据 ticker：常驻的机器状态行（未读 / 今日新增 / 今日待读）。
+         数字全部走 --font-num + tabular-nums，纵向对齐成列——这是"投研终端"
+         与"普通阅读器"最直观的差别。未读取自 feedsStore（已读即时联动），
+         今日两项取 today_stats，在未读总数变化后防抖重拉。
+         pointer-events:none 保证不拦窗口拖拽；窄窗口由 CSS 整条隐藏。 -->
+    <div class="tb-ticker" :class="{ flashing }">
+      <span class="tb-metric">
+        <span class="tb-k">未读</span>
+        <span class="tb-v">{{ formatNum(unreadTotal) }}</span>
+      </span>
+      <span class="tb-metric">
+        <span class="tb-k">今日</span>
+        <span class="tb-v accent">+{{ formatNum(todayNew) }}</span>
+      </span>
+      <span class="tb-metric">
+        <span class="tb-k">待读</span>
+        <span class="tb-v">{{ formatNum(unreadToday) }}</span>
+      </span>
     </div>
     <!-- 右侧业务操作区：主题切换 / 刷新订阅源 / 打开设置 -->
     <div class="titlebar-actions">
       <button class="tb-btn" @click="toggleTheme" :title="isDark ? '切换浅色主题' : '切换深色主题'">
         <!-- 太阳（当前深色，点击切浅色）/ 月亮（当前浅色，点击切深色）图标 -->
-        <svg v-if="isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg v-if="isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <circle cx="12" cy="12" r="4"></circle>
           <line x1="12" y1="2" x2="12" y2="4"></line>
           <line x1="12" y1="20" x2="12" y2="22"></line>
@@ -29,19 +48,19 @@
           <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"></line>
           <line x1="17.66" y1="6.34" x2="19.07" y2="4.93"></line>
         </svg>
-        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </svg>
       </button>
       <button class="tb-btn" @click="refreshFeeds" title="刷新">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <polyline points="23 4 23 10 17 10"></polyline>
           <polyline points="1 20 1 14 7 14"></polyline>
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
         </svg>
       </button>
       <button class="tb-btn" @click="openSettings" title="设置">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
@@ -50,17 +69,17 @@
     <!-- 系统窗口控制区：最小化 / 最大化 / 关闭（自绘按钮，非系统原生标题栏） -->
     <div class="win-controls">
       <button class="win-btn" @click="minimize" title="最小化">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
       </button>
       <button class="win-btn" @click="maximize" title="最大化">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <rect x="5" y="5" width="14" height="14" rx="2" ry="2"></rect>
         </svg>
       </button>
       <button class="win-btn close" @click="closeApp" title="关闭">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
@@ -88,11 +107,12 @@
  * 好处：错误处理统一在后端，前端只负责调用和展示反馈。
  */
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import AppLogo from '@/components/AppLogo.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useFeedsStore } from '@/stores/feeds'
 import { applyAppearance } from '@/utils/appearance'
+import type { TodayStats } from '@/types'
 
 /**
  * 订阅源 store 实例（标题栏中部的数据来源）
@@ -110,6 +130,52 @@ const feedsStore = useFeedsStore()
  * 与文章列表栏此前的展示文案保持一致。
  */
 const currentView = computed(() => feedsStore.selectedFeed?.name || '全部文章')
+
+/** 今日统计缓存（today_stats） */
+const todayStats = ref<TodayStats | null>(null)
+/**
+ * 未读总量取订阅源角标之和，而非 today_stats 的 unread_total：
+ * 后者是打开应用时的快照，标已读后不会变；角标随每次已读即时更新。
+ */
+const unreadTotal = computed(() =>
+  feedsStore.feeds.reduce((sum, f) => sum + (f.unread_count || 0), 0),
+)
+const todayNew = computed(() => todayStats.value?.todayNew ?? 0)
+const unreadToday = computed(() => todayStats.value?.unreadToday ?? 0)
+
+/** 千分位：状态条里的数字必须能一眼读出量级（1284 → 1,284） */
+function formatNum(n: number): string {
+  return n.toLocaleString('en-US')
+}
+
+/** 数据变化时的短促高亮：让"数字动了"这件事被看见，否则 ticker 是一张静态表 */
+const flashing = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+function flash(): void {
+  flashing.value = true
+  if (flashTimer) clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => (flashing.value = false), 420)
+}
+
+/** 今日两项的重拉定时器（已读会同时改变未读总数与今日待读） */
+let statsTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 拉取今日统计；失败静默（非 Tauri 环境下状态条退化为只显示未读总量） */
+async function loadStats(): Promise<void> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    todayStats.value = await invoke<TodayStats>('today_stats')
+  } catch (e) {
+    console.warn('读取今日统计失败:', e)
+  }
+}
+
+/** 未读总数变化 ⇒ 用户刚读了一篇，防抖后重拉今日口径并闪一次 */
+watch(unreadTotal, () => {
+  flash()
+  if (statsTimer) clearTimeout(statsTimer)
+  statsTimer = setTimeout(() => void loadStats(), 400)
+})
 
 /**
  * 触发订阅源刷新
@@ -158,11 +224,15 @@ onMounted(() => {
   })
   // 只观察 html 根节点自身的属性变化（data-theme 切换正是这种变化）
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  // 状态条首次取数：今日两项只在挂载时拉一次，之后由 unreadTotal 的变化触发
+  void loadStats()
 })
 
 onUnmounted(() => {
   themeObserver?.disconnect()
   themeObserver = null
+  if (flashTimer) clearTimeout(flashTimer)
+  if (statsTimer) clearTimeout(statsTimer)
 })
 
 /**
@@ -253,8 +323,8 @@ async function closeApp() {
   border-bottom: 1px solid var(--shell-hair);
   display: flex;
   align-items: center;
-  padding: 0 var(--sp-3);
-  gap: var(--sp-15);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  gap: var(--sp-2);
   z-index: 500;
   user-select: none;
 }
@@ -264,17 +334,74 @@ async function closeApp() {
   flex-shrink: 0;
 }
 
-.titlebar-name { font-size: var(--fs-md); font-weight: 500; color: var(--text-primary); }
-
-.titlebar-center {
-  flex: 1;
-  display: flex; align-items: center; justify-content: center;
-  pointer-events: none;
+.titlebar-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
 }
 
-.titlebar-view { font-size: var(--fs-sm); color: var(--text-tertiary); }
+/* 品牌区与视图名之间的硬分隔：状态行的第一道刻度 */
+.tb-sep {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  background: var(--hair-strong);
+}
 
-.titlebar-actions { display: flex; gap: var(--sp-1); align-items: center; }
+/* 当前视图名：小号次级字，靠左跟随品牌区，不再居中占一行视觉重心 */
+.titlebar-view {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+/* ── 数据 ticker ──────────────────────────────────────────────────
+   与视图名之间再一道竖线：右半条顶栏整体读作"机器状态带"。
+   数字用等宽栈 + tabular-nums，标签最小化到 11px 灰字，让数字成为主体。 */
+.tb-ticker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-35);
+  margin-left: var(--sp-1);
+  padding-left: var(--sp-3);
+  border-left: 1px solid var(--hair-strong);
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  flex-shrink: 1;
+}
+.tb-metric { display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0; }
+.tb-k {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  letter-spacing: var(--ls-wide);
+}
+.tb-v {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: color var(--dur) var(--ease);
+}
+/* 今日新增：唯一允许带色的一组，指向"今天有东西进来" */
+.tb-v.accent { color: var(--primary-text); }
+/* 数字刚变化：整组转主色 420ms 后回落，让"动了"被看见 */
+.tb-ticker.flashing .tb-v { color: var(--primary-text); }
+
+/* 窄窗口先把 ticker 收起（它是附加信息，视图名与操作按钮优先） */
+@media (max-width: 1120px) {
+  .tb-ticker { display: none; }
+}
+
+.titlebar-actions { display: flex; gap: var(--sp-1); align-items: center; margin-left: auto; }
 
 .tb-btn {
   width: 32px; height: 32px;
@@ -289,7 +416,9 @@ async function closeApp() {
 .tb-btn svg { width: 16px; height: 16px; }
 
 .win-controls {
-  display: flex; gap: var(--sp-2); align-items: center; margin-left: auto;
+  /* margin-left 不再自持：右推由 .titlebar-actions 的 auto 承担，
+     否则 ticker 与操作区之间会出现两段弹性空格，把图标甩到贴窗控件的位置 */
+  display: flex; gap: var(--sp-2); align-items: center;
 }
 
 .win-btn {

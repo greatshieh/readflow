@@ -798,9 +798,12 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  /* 同 .feed-list：恒定预留滚动条槽位，避免列表由不满一屏变为溢出时
+     内容盒突然窄 6px（卡片、吸顶分组头会横向抖一下）。 */
+  scrollbar-gutter: stable;
   padding-left: var(--sb-w, 13px);
-  --cap-left: var(--sp-05);
-  --cap-right: var(--sp-05);
+  --cap-left: 4px;
+  --cap-right: 4px;
 }
 /* 滚动条风格统一收敛到 styles.css 全局规则，此处不再单独重写 */
 
@@ -811,6 +814,9 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 骨架态与真实列表必须同宽：否则加载完成、滚动条出现的那一刻整列横移 6px，
+     正是骨架屏要消除的"跳版"。 */
+  scrollbar-gutter: stable;
   padding-left: var(--sb-w, 13px);
 }
 
@@ -818,12 +824,13 @@ onUnmounted(() => {
    面板已是半透明玻璃，故底色必须用**不透明**色：半透明色会让下方条目从分组头里透出来，
    滚动时形成一片糊影。 */
 .date-group-header {
-  /* 左内边距 26px = 卡片外边距 6 + 卡片左内边距 12 + 圆点悬挂缩进 14，
-     让分组头的文字与下方卡片标题严格左对齐（圆点占位后标题整体右移了） */
+  /* 左内边距 16px = 卡片外边距 4 + 卡片左内边距 12，
+     让分组头文字与下方卡片标题严格左对齐（2026-11-29 密度收紧后同改；
+     旧值 26 含圆点悬挂缩进 14，圆点早已删除，那个槽是多余的） */
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-05) var(--sp-4) var(--sp-05) 26px;
+  padding: var(--sp-05) var(--sp-4) var(--sp-05) 16px;
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-tertiary);

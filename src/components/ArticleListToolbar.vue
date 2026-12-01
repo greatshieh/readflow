@@ -7,7 +7,7 @@
            防抖与结果消费在父组件（ArticleColumn）——本组件只负责 v-model 与清空入口。
            类名 .tb-search 被 App.vue 的「/」快捷键按选择器查找，不可改名。 -->
       <div class="tb-search">
-        <svg class="s-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg class="s-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
@@ -52,33 +52,33 @@
       <!-- 仅显示未读：在 全部 / 未读 间切换（active 表示该筛选已开启）。
            只写 store，重载由父组件的范围键 watcher 兜住 -->
       <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'unread' }" @click="toggleUnread" title="仅显示未读">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
       </button>
       <!-- 仅显示书签（Folo 的 Starred 视图入口，附加在"仅未读"旁不破坏三个主按钮的语义） -->
       <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'bookmarked' }" @click="toggleStarred" title="仅显示书签">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
         </svg>
       </button>
       <!-- 仅显示喜欢的文章（心形，与条目内偏好标记同图标） -->
       <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'liked' }" @click="articlesStore.setViewFilter(articlesStore.viewFilter === 'liked' ? 'all' : 'liked')" title="仅显示喜欢的文章">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
         </svg>
       </button>
       <!-- 仅显示跳过的文章（划掉的眼睛 = 「不看」，与喜欢对称） -->
       <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'skipped' }" @click="articlesStore.setViewFilter(articlesStore.viewFilter === 'skipped' ? 'all' : 'skipped')" title="仅显示跳过的文章">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
           <line x1="1" y1="1" x2="23" y2="23"></line>
         </svg>
       </button>
       <!-- 刷新当前源：单源视图只刷该源（feeds_refresh_one），全部视图则刷全部（feeds_refresh） -->
       <button class="tb-icon" @click="emit('refresh')" :title="feedsStore.selectedFeed ? '刷新当前订阅源' : '刷新全部'" :disabled="feedsStore.refreshing">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" :class="{ spinning: feedsStore.refreshing }">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" :class="{ spinning: feedsStore.refreshing }">
           <polyline points="23 4 23 10 17 10"></polyline>
           <polyline points="1 20 1 14 7 14"></polyline>
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
@@ -86,7 +86,7 @@
       </button>
       <!-- 全部已读：把当前范围（单源或全部）的未读一次性标记，并切回"全部"视图避免空列表困惑 -->
       <button class="tb-icon" @click="emit('mark-all')" :disabled="unreadInScope === 0" title="全部标记为已读">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <polyline points="9 11 12 14 22 4"></polyline>
           <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
         </svg>

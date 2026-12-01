@@ -2,14 +2,17 @@
  * 外观应用工具：把设置表中的外观偏好落到 DOM
  *
  * # 职责
- * 集中维护四件"设置值 → 视觉效果"的映射，避免 App.vue（启动时）与
+ * 集中维护三件"设置值 → 视觉效果"的映射，避免 App.vue（启动时）与
  * SettingsModal.vue（保存后）各自实现一份导致不一致：
  * 1. 主题（theme）：light / dark / system → html 的 data-theme 属性；
  * 2. 界面字体大小（ui_font_size）：档位 → 根节点 --ui-zoom 缩放变量；
- * 3. 界面字体族（ui_font）：字体族 → 根节点 --ui-font 变量（全局 UI）；
- * 4. 内容字体（content_font）：字体族 → 根节点 --reading-font 变量（仅阅读区）
- *   （阅读字号另有 font_size → --reading-scale，映射保持在此处一并处理，
- *   使"应用外观"成为一次调用生效全部的单一入口）。
+ * 3. 阅读字号（font_size）：档位 → 根节点 --reading-scale 变量（仅阅读区）。
+ *
+ * # 关于字体族
+ * 字体族（界面 / 内容）**不再由用户选择**：应用内置 Inter + Noto Sans SC，
+ * 由 styles.css 的 `--font` 统一声明，`--ui-font` 与 `--reading-font` 只是
+ * 指向它的间接层。设置页已移除对应下拉，这里也不再写这两个变量——否则
+ * 历史设置值（ui_font / content_font）会盖掉内置字体。
  *
  * # 设计意图
  * - **单一入口**：任何修改外观设置的代码只需调用 [`applyAppearance`]，
@@ -43,66 +46,6 @@ const READING_SCALE: Record<string, string> = {
   xlarge: '1.3',
 }
 
-/** 内容字体族预设档位 → CSS font-family 值（仿主流阅读器的衬线/无衬线选择） */
-const CONTENT_FONT: Record<string, string> = {
-  // 默认跟随界面字体：inherit 让阅读区继承 body 的 --ui-font，
-  // 用户换界面字体时正文一并跟随，无需再单独设置
-  system: 'inherit',
-  // 无衬线：与 UI 一致的现代观感
-  sans: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
-  // 衬线：长文阅读的传统书卷感（中文回退到宋体系）
-  serif: "Georgia, 'Times New Roman', 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif",
-}
-
-/** 界面字体族的默认档位值（表示"用样式表内置的默认字体栈"） */
-const UI_FONT_DEFAULT = 'system'
-
-/** 界面字体缺失时的回退栈（与 styles.css 的 --font 保持一致） */
-const UI_FONT_FALLBACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-
-/** 内容字体缺失时的回退栈（与 CONTENT_FONT.sans 保持一致） */
-const CONTENT_FONT_FALLBACK =
-  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
-
-/**
- * 把字体族名转成可安全拼进 font-family 的片段
- *
- * 字体名常含空格（如 `Noto Sans CJK SC`），不加引号会被 CSS 当成多个族名逐个查找；
- * 名字里的反斜杠与双引号需按 CSS 字符串转义，否则会构造出非法声明 ——
- * 而非法声明会让整个 font-family 失效、文字掉回浏览器默认字体。
- * 先转义反斜杠再转义引号，避免后者引入的 `\` 被重复转义。
- *
- * @param name - 字体族名（来自系统字体扫描结果或历史设置值）
- * @returns 带引号的族名片段
- */
-function quoteFontFamily(name: string): string {
-  return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-}
-
-/**
- * 解析字体设置值为 CSS font-family
- *
- * 设置值有两种形态：
- * - **预设 key**（如 `serif`）：查表得到固定字体栈；
- * - **系统字体族名**（如 `Noto Sans CJK SC`）：不在表中，视为具体字体名并追加回退栈，
- *   这样字体日后被卸载时不会让文字掉回浏览器默认字体。
- *
- * @param value - 设置值
- * @param presets - 预设映射表
- * @param fallback - 自定义字体名之后追加的回退栈
- * @returns 可直接写入 CSS 变量的 font-family 值；值为空时返回回退栈
- */
-function resolveFontStack(
-  value: string,
-  presets: Record<string, string>,
-  fallback: string,
-): string {
-  if (!value.trim()) return fallback
-  const preset = presets[value]
-  if (preset !== undefined) return preset
-  return `${quoteFontFamily(value)}, ${fallback}`
-}
-
 /** 系统配色变化监听器（仅 theme=system 时挂载；用于卸载旧监听） */
 let systemThemeQuery: MediaQueryList | null = null
 
@@ -124,8 +67,7 @@ function resolveTheme(theme: string): 'light' | 'dark' {
 /**
  * 把当前外观设置应用到 DOM
  *
- * 一次调用同时处理：data-theme、--ui-zoom、--ui-font、
- * --reading-scale、--reading-font。
+ * 一次调用同时处理：data-theme、--ui-zoom、--reading-scale。
  * 启动时（App.vue onMounted）与设置保存后（SettingsModal）都调用它，
  * 保证两处行为完全一致。
  *
@@ -153,29 +95,9 @@ export function applyAppearance(settings: AppearanceSettings): void {
   const uiFontSize = settings.getSetting('ui_font_size') || 'medium'
   document.documentElement.style.setProperty('--ui-zoom', UI_ZOOM[uiFontSize] || '1')
 
-  // ── 界面字体族（全局 UI）──
-  // 'system' 表示"用应用内置的默认栈"：直接移除内联变量，让样式表里的
-  // `--ui-font: var(--font)` 生效 —— 避免在 JS 与 CSS 两处各维护一份字体栈。
-  const uiFontFamily = settings.getSetting('ui_font') || UI_FONT_DEFAULT
-  if (uiFontFamily === UI_FONT_DEFAULT) {
-    document.documentElement.style.removeProperty('--ui-font')
-  } else {
-    document.documentElement.style.setProperty(
-      '--ui-font',
-      resolveFontStack(uiFontFamily, {}, UI_FONT_FALLBACK),
-    )
-  }
-
   // ── 阅读字号（正文/标题/摘要卡片）──
   const fontSize = settings.getSetting('font_size') || 'medium'
   document.documentElement.style.setProperty('--reading-scale', READING_SCALE[fontSize] || '1')
-
-  // ── 内容字体族（仅阅读区）──
-  const contentFont = settings.getSetting('content_font') || 'system'
-  document.documentElement.style.setProperty(
-    '--reading-font',
-    resolveFontStack(contentFont, CONTENT_FONT, CONTENT_FONT_FALLBACK),
-  )
 }
 
 /**

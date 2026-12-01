@@ -2713,11 +2713,8 @@ async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
         ("theme", "light"),
         // 界面字体大小档位：small / medium / large / xlarge，默认 medium（缩放整个 UI）
         ("ui_font_size", "medium"),
-        // 界面字体族：system（跟随系统默认栈）/ 任意系统字体族名，默认 system
-        ("ui_font", "system"),
-        // 正文阅读字体族：system（跟随界面字体）/ sans（无衬线）/ serif（衬线），
-        // 也可存任意系统字体族名（由「设置 → 常规 → 内容字体」的系统字体列表写入）
-        ("content_font", "system"),
+        // 字体族不再有设置项：应用内置 Inter + Noto Sans SC（见 styles.css 的 --font）。
+        // 历史库里可能残留 ui_font / content_font 记录，前端已不再读取，保留不清理。
         // RSSHub 实例地址：添加订阅时输入 RSSHub 路由（如 /twitter/user/xxx）会自动拼接此前缀
         ("rsshub_base_url", "https://rsshub.app"),
     ];
@@ -6284,6 +6281,58 @@ pub async fn today_stats(pool: &SqlitePool) -> Result<TodayStats, String> {
     })
 }
 
+/// 每日新增文章数（今日页 7 日迷你柱的数据源）
+///
+/// 单条 SQL 用递归 CTE 生成连续日期序列再左连接聚合，**缺失的日期补 0**。
+/// 补零放在 SQL 而不是前端：柱状图"哪几天是空的"是一个数据事实，
+/// 前端只负责画，不该自己拼日期、也不该因本地时区算法与 SQL 不一致而错位。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyCount {
+    /// 本地日期，YYYY-MM-DD
+    pub date: String,
+    /// 当日新增文章数（发布时间落在本地日历日）
+    pub count: i64,
+}
+
+/// 取最近 `days` 天（含今天）的每日新增文章数
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+/// * `days` - 天数，内部钳制到 1..=90（今日页只用 7，留余量给其它视图）
+///
+/// # 返回值
+/// 升序的日序列，长度恒等于 `days`（无文章的日子 `count` 为 0）
+pub async fn daily_counts(pool: &SqlitePool, days: i64) -> Result<Vec<DailyCount>, String> {
+    let span = days.clamp(1, 90);
+    let start = format!("-{} days", span - 1);
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "WITH RECURSIVE seq(d) AS (
+             SELECT date('now', 'localtime', ?1)
+             UNION ALL
+             SELECT date(d, '+1 day') FROM seq WHERE d < date('now', 'localtime')
+         )
+         SELECT seq.d, COALESCE(cnt.c, 0)
+         FROM seq
+         LEFT JOIN (
+             SELECT date(published_at, 'localtime') AS d, COUNT(*) AS c
+             FROM articles
+             WHERE published_at IS NOT NULL
+             GROUP BY d
+         ) AS cnt ON cnt.d = seq.d
+         ORDER BY seq.d",
+    )
+    .bind(start)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(date, count)| DailyCount { date, count })
+        .collect())
+}
+
 /// 获取指定时间范围内按实体维度的高分文章（用于每日摘要生成）
 ///
 /// 返回最近 `days` 天内、entity_score ≥ threshold 的文章，按分数降序排列。
@@ -7621,6 +7670,23 @@ mod tests {
         .await
         .expect("插入文章失败")
         .last_insert_rowid()
+    }
+
+    /// 7 日新增：缺日补 0、长度恒为 7、日期升序且最后一格是今天
+    #[tokio::test]
+    async fn daily_counts_pads_missing_days() {
+        let pool = setup_digest().await;
+        insert_article_dated(&pool, "today", "", 0).await;
+        insert_article_dated(&pool, "d2-a", "", 2).await;
+        insert_article_dated(&pool, "d2-b", "", 2).await;
+
+        let days = daily_counts(&pool, 7).await.expect("统计失败");
+        assert_eq!(days.len(), 7, "7 天必须返回 7 个数据点（无文章的日子补 0）");
+        assert_eq!(days[0].count, 0, "六天前无文章应为 0");
+        assert_eq!(days[4].count, 2, "两天前应为 2 篇");
+        assert_eq!(days[6].count, 1, "今天应为 1 篇");
+        // 日期严格升序：图表按数组顺序绘制，顺序错了柱会倒着排
+        assert!(days.windows(2).all(|w| w[0].date < w[1].date), "日期应升序");
     }
 
     /// 共现统计：同篇命中的两个实体连边，只命中过一篇的实体不连线；

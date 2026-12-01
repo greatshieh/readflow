@@ -29,8 +29,9 @@
 //!   [`entities_get_alert_rules`] / [`entities_set_alert_rules`] / [`entities_merge`] /
 //!   [`entities_set_aliases`] / [`entity_rename`] / [`entities_set_parent`] /
 //!   [`entities_suggest_aliases`] / [`entities_suggest_merges`] / [`entity_graph`]
-//! - 智能评分命令（4）：[`score_articles`] / [`high_score_articles`] /
-//!   [`recommend_feed`]（推荐流组合：评分+分组）/ [`today_stats`]（今日页统计口径）
+//! - 智能评分命令（5）：[`score_articles`] / [`high_score_articles`] /
+//!   [`recommend_feed`]（推荐流组合：评分+分组）/ [`today_stats`]（今日页统计口径）/
+//!   [`daily_counts`]（最近 N 天每日新增，供 7 日柱）
 //! - 研究事件命令（11）：[`research_extract_article`] / [`research_extract_batch`] /
 //!   [`research_events_by_article`] / [`research_events_timeline`] / [`research_event_delete`] /
 //!   [`event_sentiment_get`] / [`financial_data_list`] / [`financial_data_list_by_entity`] /
@@ -43,7 +44,7 @@
 //! - 自动化任务命令（6）：[`automation_tasks_list`] / [`automation_tasks_create`] /
 //!   [`automation_tasks_update`] / [`automation_tasks_delete`] / [`automation_tasks_set_enabled`] /
 //!   [`automation_run_now`]
-//! - 系统字体命令（1）：[`system_fonts_list`]
+//! - 系统字体命令：已移除（字体族固定为内置 Inter + Noto Sans SC）
 //! - 外部链接命令（1）：[`open_external`]
 //! - 窗口控制命令（3）：[`win_minimize`] / [`win_toggle_maximize`] / [`win_close`]
 //! - 应用命令（1）：[`app_restart`]（数据库恢复后重启进程，让连接池切换到新库）
@@ -88,7 +89,6 @@ mod ai;
 mod opml;
 mod grouping;
 mod rsshub;
-mod fonts;
 mod obsidian;
 // 投影写入：所有把 Markdown 落到用户目录的路径都必须经它，否则重新生成会覆盖用户批注
 mod projection;
@@ -454,8 +454,6 @@ pub fn run() {
             db_cleanup,
             // 应用控制：数据库恢复后重启进程以加载新库
             app_restart,
-            // 系统字体（设置页字体下拉）
-            system_fonts_list,
             // 外部链接
             open_external,
             // 窗口控制
@@ -486,6 +484,7 @@ pub fn run() {
             high_score_articles,
             recommend_feed,
             today_stats,
+            daily_counts,
             // 研究事件提取命令
             research_extract_article,
             research_extract_batch,
@@ -2094,22 +2093,7 @@ async fn db_cleanup(keep_days: i64, keep_unread: bool) -> Result<u64, String> {
     db::cleanup_old_articles(&pool, keep_days, keep_unread).await
 }
 
-// ─── 系统字体命令 ─────────────────────────────────────────────────────────────
-
-/// 列出本机已安装的系统字体族
-///
-/// 供「设置 → 常规」的「界面字体 / 内容字体」下拉使用：枚举本机字体目录并解析
-/// 字体文件自身的族名（详见 [`fonts`] 模块）。扫描结果在进程内缓存，
-/// 重复调用不会重复读盘。
-///
-/// # 返回值
-/// 已去重排序的字体族列表：`name` 为 CSS `font-family` 用名，`label` 为展示名。
-/// 扫描失败（字体目录不可读等）时返回空列表，前端下拉退化为仅显示内置预设，
-/// 因此本命令刻意不返回 `Result` —— 字体枚举失败不该阻塞设置页渲染。
-#[tauri::command]
-async fn system_fonts_list() -> Vec<fonts::FontFamily> {
-    fonts::system_fonts().await
-}
+// ─── 外部链接 ─────────────────────────────────────────────────────────────────
 
 /// 在系统默认浏览器中打开外部链接
 ///
@@ -3134,6 +3118,20 @@ async fn recommend_feed(days: i64, threshold: i64) -> Result<Vec<db::EntityArtic
 async fn today_stats() -> Result<db::TodayStats, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::today_stats(&pool).await
+}
+
+/// 最近 N 天每日新增文章数（今日页 7 日迷你柱）
+///
+/// # 参数
+/// * `days` - 天数，后端钳制到 1..=90
+///
+/// # 返回值
+/// [`db::DailyCount`] 数组，升序、长度恒为 `days`（无文章的日期补 0）。
+/// 补零在 SQL 的递归 CTE 里完成，前端不再自行拼日期。
+#[tauri::command]
+async fn daily_counts(days: i64) -> Result<Vec<db::DailyCount>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::daily_counts(&pool, days).await
 }
 
 // ─── 窗口控制命令 ─────────────────────────────────────────────────────────────

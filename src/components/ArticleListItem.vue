@@ -25,7 +25,7 @@
         <span class="article-time">{{ formatDistance(article.published_at) }}</span>
         <!-- 附件徽标：播客音频 / 视频源一目了然，点击进入正文即见播放器 -->
         <span class="enc-badge" v-if="article.enclosure_url" :title="`${enclosureLabel}附件`">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
           </svg>{{ enclosureLabel }}
         </span>
@@ -60,7 +60,7 @@
         @click.stop="onPreferenceClick('like')"
         title="标记为喜欢"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
         </svg>
       </button>
@@ -71,7 +71,7 @@
         @click.stop="onPreferenceClick('skip')"
         title="标记为跳过（不看）"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
           <line x1="1" y1="1" x2="23" y2="23"></line>
         </svg>
@@ -170,20 +170,19 @@ function onPreferenceClick(preference: 'like' | 'skip') {
 .article-item {
   display: flex;
   align-items: center;
-  /* 与订阅栏 .feed-item 保持一致：加大间距让缩略图 / 标题 / 时间戳之间更透气 */
-  gap: var(--sp-4);
-  /* 上下 12（4px 网格）、左右 16。四边对称：行首圆点删除后，左侧不再需要
-     额外留槽，标题与上下边缘共用同一条左基线。 */
-  padding: var(--sp-3) var(--sp-4);
-  /* 外边距 4 → 6：卡片之间的间隙与两侧留白同步放大 */
-  margin: 0 var(--sp-05) var(--sp-05);
+  /* 2026-11-29 密度收紧：gap 16→12、padding 12/16→10/12、外边距 6→4。
+     同屏可见条目多约 20%，是"终端密度"最直接的来源；
+     标题与 meta 的字号同步下调一档（见下方），保证收紧后不显拥挤。 */
+  gap: var(--sp-3);
+  padding: 10px var(--sp-3);
+  margin: 0 4px 4px;
   cursor: pointer;
   transition: transform var(--dur) var(--ease);
   position: relative;
   /* z-index: 1 把条目抬到滑动胶囊（z-index: 0）之上，否则胶囊会盖住文字 */
   z-index: 1;
   /* 卡片化：圆角取代原先贯穿整行的 1px 分隔线 */
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
 }
 /* hover 底色已移除：改由 ArticleColumn 里的 hover 胶囊表达（与选中胶囊同几何）。
    连带移除原先的 translateY(-1px) 抬升：条目一旦位移，就与静止的胶囊错开，
@@ -212,12 +211,12 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   min-width: 0;
 }
 .feed-item-title {
-  /* 比界面基准大 1px（15→16）：列表标题必须高于侧栏文字与元信息，
-     否则"正文比标题大"的层级倒挂会把整屏读平。未读再加字重（见下方 unread 规则）。 */
-  font-size: calc(var(--fs-md) + 1px);
+  /* 16 → 15（--fs-md）：密度收紧后必须同步降字号，否则两行标题会把行高撑回去。
+     仍未读 / 已读的字重差保留，层级不靠字号而靠字重与色。 */
+  font-size: var(--fs-md);
   color: var(--text-primary);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -229,18 +228,22 @@ function onPreferenceClick(preference: 'like' | 'skip') {
   gap: var(--sp-2);
   font-size: var(--fs-xs);
   color: var(--text-tertiary);
-  margin-top: var(--sp-1);
+  margin-top: 3px;
   /* min-width: 0：作为 flex 子项允许被压缩到内容以下，
      否则本行会反过来撑爆 .feed-item-info 的省略号布局 */
   min-width: 0;
 }
-/* 时间戳：flex 行末位的保底元素，永不许被压缩。
-   它原先是个"死类"——模板里有 class，本文件却无定义，
-   于是窄栏时源名靠省略号缩到 0，而时间戳缩不动却必须缩，
-   表现为"源名截断了，时间反被挤压"。 */
+/* 时间戳：整行的"数据列"。margin-left:auto 把它推到行右缘，
+   与下方标签、上方标题形成一条固定的右对齐边缘——这是表格感的关键，
+   此前它是紧跟来源的散排，右边缘参差。等宽栈保证 3月2日 / 12:05 / 昨天
+   这类不同长度的时标从右侧往回读时长度稳定。 */
 .article-time {
   flex-shrink: 0;
   white-space: nowrap;
+  margin-left: auto;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 /* 来源名走中性三级灰：它每行都出现，曾用主色紫让"来源"比标题还抢眼；
    来源是定位信息不是行动召唤，回归灰色后紫色只留给选中态。 */

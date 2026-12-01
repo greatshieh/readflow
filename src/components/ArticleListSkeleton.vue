@@ -42,9 +42,11 @@ withDefaults(
    是全局工具类（styles.css），此处不重复定义；
    .skeleton-list 的容器布局基座也是全局类，这里只补"行"的几何。 */
 .skeleton-row {
-  gap: var(--sp-4);
-  padding: 11px var(--sp-4) 11px var(--sp-3);
-  margin: 0 var(--sp-05) var(--sp-05);
+  /* 几何契约：与 ArticleListItem 的 .article-item 逐值一致
+     （gap sp-3 / padding 10px 12px / 外边距 4px） */
+  gap: var(--sp-3);
+  padding: 10px var(--sp-3);
+  margin: 0 4px 4px;
 }
 .sk-info {
   flex: 1;

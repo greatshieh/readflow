@@ -61,7 +61,7 @@
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
+          stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
@@ -205,10 +205,11 @@ function hideBrokenIcon(e: Event) {
 .feed-item {
   display: flex;
   align-items: center;
-  /* 头像 / 名称 / 未读数三段依次排列。16px 是「头像与文字」之间的呼吸距离；
-     圆点删除后头部少了一段 5px + 16px 的占位，源名净宽因此多出 21px。 */
-  gap: var(--sp-4);
-  padding: var(--sp-2) var(--sp-15);
+  /* 头像 / 名称 / 未读数三段依次排列。
+     2026-11-29 与文章列表同步收紧：gap 16→12、内边距 8/10→6/8，
+     两栏行高节奏一致，视线从订阅源扫到文章列表时不出现"突然变松"。 */
+  gap: var(--sp-3);
+  padding: 6px var(--sp-2);
   margin-bottom: var(--sp-025);
   border-radius: var(--r-md);
   cursor: pointer;

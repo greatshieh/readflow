@@ -8,12 +8,14 @@
     ref="triggerRef"
     v-bind="$attrs"
     class="app-tooltip-trigger"
+    :class="{ 'app-tooltip-trigger--block': block }"
     :tabindex="focusable ? 0 : undefined"
     :aria-describedby="tipId"
     @mouseenter="show"
     @mouseleave="hide"
     @focusin="show"
     @focusout="hide"
+    @click="hide"
   >
     <slot />
   </span>
@@ -71,8 +73,33 @@ const props = withDefaults(
      * 仅当提示承载"必须让键盘用户也读到的信息"（如错误原因）时，才由使用方显式传 true。
      */
     focusable?: boolean
+    /**
+     * 弹出方向
+     *
+     * - `bottom`（默认）：触发元素下方，左边缘对齐，放不下翻到上方
+     * - `right`：触发元素右侧，垂直居中，放不下翻到左侧
+     *
+     * 左侧窄栏（NavRail）必须用 `right`：那里没有横向空间留给下方浮层，
+     * 且下方浮动会盖住相邻的模式图标。
+     */
+    side?: 'bottom' | 'right'
+    /**
+     * 悬停显示前的延迟（毫秒），默认 0 = 立即显示
+     *
+     * 只用于"触发元素密集排布"的场景（导航栏前后图标仅隔 2px）。此时立即显示会让
+     * 鼠标扫过时连弹七八个浮层，视觉上像闪烁；给 120ms 只有真正停留才出现。
+     * 默认 0 保证既有调用方（列表行的省略号全称）行为不变。
+     */
+    delay?: number
+    /**
+     * 触发元素是否撑满宿主宽度（display: block + width: 100%）
+     *
+     * 默认的 inline-flex 会收缩到内容宽度，宿主里写了 `width: 100%` 的按钮
+     * 因此失去参照宽度、塌回图标尺寸。导航栏这类"整行可点"的场景需显式开启。
+     */
+    block?: boolean
   }>(),
-  { content: '', focusable: false },
+  { content: '', focusable: false, side: 'bottom', delay: 0, block: false },
 )
 
 /** 本实例浮层的唯一 id（供 trigger 的 aria-describedby 引用浮层） */
@@ -84,8 +111,13 @@ const triggerRef = ref<HTMLElement | null>(null)
 const tipRef = ref<HTMLElement | null>(null)
 /** 浮层可见性 */
 const visible = ref(false)
-/** 浮层定位样式（fixed 的 top / left，由 place() 计算） */
-const tipStyle = ref<Record<string, string>>({})
+/** 浮层定位样式（fixed 的 top / left，由 place() 计算）
+ *
+ *  初始 visibility: hidden 而非空对象：浮层挂载到定位完成之间隔着一次 nextTick，
+ *  这期间元素若按默认位置（fixed 无 top/left 时落在 DOM 流的末尾）渲染，
+ *  会有一帧闪在左上角。visibility: hidden 的元素仍参与布局、仍能量尺寸，
+ *  place() 量完后一并翻成 visible，闪烁就不存在了。 */
+const tipStyle = ref<Record<string, string>>({ visibility: 'hidden' })
 
 /** 浮层与触发元素的间距（px） */
 const GAP = 8
@@ -93,7 +125,10 @@ const GAP = 8
 const EDGE = 8
 
 /**
- * 量出浮层尺寸后计算落点：优先放在下方，下方空间不足且上方够放时翻到上方
+ * 量出浮层尺寸后计算落点
+ *
+ * - `bottom`：优先下方、左边缘对齐，下方空间不足且上方够放时翻到上方
+ * - `right`：右侧、垂直居中，右侧空间不足且左侧够放时翻到左侧
  *
  * @returns 无返回值；结果写入 tipStyle
  */
@@ -105,26 +140,76 @@ function place(): void {
   const tipW = tipRef.value?.offsetWidth ?? 0
   const vh = window.innerHeight
   const vw = window.innerWidth
-  const belowTop = r.bottom + GAP
-  const aboveTop = r.top - GAP - tipH
-  // 下方放不下、且上方放得下时才翻转，避免两侧都挤时来回跳
-  const flipAbove = belowTop + tipH > vh && aboveTop >= EDGE
-  const top = flipAbove ? aboveTop : belowTop
-  // 左对齐触发元素；右侧越界时向左收，始终保留 EDGE 边距
-  let left = r.left
-  if (left + tipW > vw - EDGE) left = Math.max(EDGE, vw - EDGE - tipW)
-  tipStyle.value = { top: `${top}px`, left: `${left}px` }
+
+  let top: number
+  let left: number
+
+  if (props.side === 'right') {
+    const rightLeft = r.right + GAP
+    const leftLeft = r.left - GAP - tipW
+    // 右侧放不下、且左侧放得下时才翻转，避免两侧都挤时来回跳
+    left = rightLeft + tipW > vw - EDGE && leftLeft >= EDGE ? leftLeft : rightLeft
+    // 垂直居中于触发元素；两端越界时收进安全区——矮窗口里宁可贴边也不溢出
+    const centered = r.top + r.height / 2 - tipH / 2
+    top = Math.max(EDGE, Math.min(centered, vh - EDGE - tipH))
+  } else {
+    const belowTop = r.bottom + GAP
+    const aboveTop = r.top - GAP - tipH
+    const flipAbove = belowTop + tipH > vh && aboveTop >= EDGE
+    top = flipAbove ? aboveTop : belowTop
+    // 左对齐触发元素；右侧越界时向左收，始终保留 EDGE 边距
+    left = r.left
+    if (left + tipW > vw - EDGE) left = Math.max(EDGE, vw - EDGE - tipW)
+  }
+
+  tipStyle.value = { top: `${top}px`, left: `${left}px`, visibility: 'visible' }
 }
 
-/** 显示浮层：等渲染出元素后再量尺寸定位 */
-async function show(): Promise<void> {
+/** 延迟显示用的定时器句柄（0 表示无延迟，null 表示当前没有待执行的显示） */
+let showTimer: number | null = null
+
+/** 清掉待执行的延迟显示 */
+function clearPendingShow(): void {
+  if (showTimer !== null) {
+    window.clearTimeout(showTimer)
+    showTimer = null
+  }
+}
+
+/** 真正渲染浮层：先挂载拿到尺寸，再按尺寸定位 */
+async function render(): Promise<void> {
   visible.value = true
   await nextTick()
   place()
 }
 
-/** 隐藏浮层 */
+/**
+ * 显示浮层
+ *
+ * 有 delay 时不在 mouseenter 立刻挂载，而是等过一个延迟窗口——鼠标只是路过密集排布的
+ * 触发元素时不产生任何浮层。键盘 focus 同样走这条路：连续 Tab 时不必让每个焦点都弹一次。
+ */
+function show(): void {
+  clearPendingShow()
+  if (props.delay <= 0) {
+    void render()
+    return
+  }
+  showTimer = window.setTimeout(() => {
+    showTimer = null
+    void render()
+  }, props.delay)
+}
+
+/**
+ * 隐藏浮层（同时取消尚未到期的显示）
+ *
+ * 点击也走这里：点击后触发元素获得焦点会再次触发 focusin，若不在此收口，
+ * 提示会在点击之后重新弹出并一直滞留（鼠标不动就不会有 mouseleave）。
+ * 点击本身已是"我选定这个元素"的确认动作，此时提示没有存在价值。
+ */
 function hide(): void {
+  clearPendingShow()
   visible.value = false
 }
 
@@ -142,6 +227,8 @@ window.addEventListener('resize', onResize)
 // 捕获阶段监听：宿主容器的内部滚动也要能触发（scroll 事件默认不冒泡到 window）
 window.addEventListener('scroll', onScroll, true)
 onUnmounted(() => {
+  // 卸载时可能有尚未到期的延迟显示，不清掉会在已销毁的实例上 setState
+  clearPendingShow()
   window.removeEventListener('resize', onResize)
   window.removeEventListener('scroll', onScroll, true)
 })
@@ -153,6 +240,13 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+}
+/* 块级变体：宿主里的触发按钮写了 width: 100%（导航栏整行可点），
+   inline-flex 容器会收缩到图标宽度，按钮的百分比宽度失去参照而塌回内容宽，
+   故整行可点的场景退化为块级。 */
+.app-tooltip-trigger--block {
+  display: block;
+  width: 100%;
 }
 /* 仅当使用方传入 focusable、trigger 进入 Tab 顺序后，键盘聚焦时才显示焦点环。
    用 :focus-visible 而非 :focus：鼠标点击同样会触发 :focus，屏幕上会多出一个只在

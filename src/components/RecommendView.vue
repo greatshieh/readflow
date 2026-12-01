@@ -347,7 +347,7 @@ function onDaysChange(): void {
           <AppSelect v-model="days" :options="dayOptions" width="auto" title="回溯天数" @update:model-value="onDaysChange" />
           <button class="rv-refresh" :disabled="loading" title="重新聚合（重算评分）" @click="aggregate">
             <svg
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
               stroke-linecap="round" stroke-linejoin="round"
               :class="{ spinning: loading }"
             >
@@ -372,7 +372,7 @@ function onDaysChange(): void {
       <!-- 真空态：给行动，不给判词。两个按钮各自通向"让推荐出现"的直接路径 -->
       <div v-else-if="isEmpty()" class="rv-empty state-block">
         <span class="rv-empty-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"></path>
           </svg>
         </span>
@@ -416,7 +416,7 @@ function onDaysChange(): void {
             <svg
               class="rv-caret"
               :class="{ folded: collapsedEntities.has(g.entity) }"
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
             >
               <polyline points="6 9 12 15 18 9"></polyline>
@@ -579,6 +579,8 @@ function onDaysChange(): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 同 .rv-list：与真实列表同宽，加载完成时不横移 */
+  scrollbar-gutter: stable;
   padding-top: 6px;
   padding-left: var(--sb-w, 13px);
 }
@@ -592,26 +594,29 @@ function onDaysChange(): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 8px 20px var(--sb-w, 13px);
-  --cap-left: var(--sp-05, 2px);
-  --cap-right: var(--sp-05, 2px);
+  /* 同 .feed-list：恒定预留滚动条槽位。展开 / 折叠分组会改变列表总高度，
+     分组的文章总数（margin-left:auto 右对齐）不该因此左右跳。 */
+  scrollbar-gutter: stable;
+  padding: 4px 4px 20px var(--sb-w, 6px);
+  --cap-left: 4px;
+  --cap-right: 4px;
 }
 .rv-group {
   margin-bottom: 2px;
 }
 /* 分组头：结构对齐阅读列表 .date-group-header（吸顶 + 不透明底 + 底部发丝线、
-   左缩进 26px 与卡片标题对齐），字号则**与卡片标题完全一致**
-   （calc(--fs-md + 1px) = 16px，见 ArticleListItem 的 .feed-item-title）：
-   实体名是这个列表的导航主键，此前 12/14px 放在 16px 标题旁始终矮一档。
-   与标题同字号后靠颜色与字重区分层级——次级色（text-secondary）+ 600（未读标题
-   是主色 text-primary），分组头读作"节标题"，条目仍一眼是内容。
+   左缩进 16px 与卡片标题对齐），字号**与卡片标题完全一致**（var(--fs-md) = 15px，
+   见 ArticleListItem 的 .feed-item-title）：实体名是这个列表的导航主键，
+   比标题小一档就会被读成"辅助标记"。同字号后靠颜色与字重区分层级——
+   次级色（text-secondary）+ 600（未读标题是主色 text-primary），
+   分组头读作"节标题"，条目仍一眼是内容。
    日期分组头维持 fs-xs 小字不跟改（日期只是辅助标记）。 */
 .rv-group-head {
   width: 100%;
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-4) var(--sp-1) 26px;
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) 16px;
   border: none;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
@@ -621,7 +626,7 @@ function onDaysChange(): void {
   z-index: 2;
   cursor: pointer;
   font: inherit;
-  font-size: calc(var(--fs-md) + 1px);
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.45;
   text-align: left;

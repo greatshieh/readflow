@@ -9,11 +9,11 @@
       @click.stop="toggleRead"
     >
       <!-- 未读态：用"信封"图标语义地表示"尚未打开"；已读态：用对勾表示已完成 -->
-      <svg v-if="!article.is_read" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg v-if="!article.is_read" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
         <polyline points="22,6 12,13 2,6"></polyline>
       </svg>
-      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
         <polyline points="22,6 12,13 2,6"></polyline>
         <polyline points="15,12 17,14 21,10"></polyline>
@@ -21,7 +21,7 @@
       <span>{{ article.is_read ? '已读' : '未读' }}</span>
     </button>
     <button class="tb-btn" :class="{ on: article.is_bookmarked }" @click.stop="handleToggleBookmark" title="收藏">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
       </svg>
     </button>
@@ -33,7 +33,7 @@
         @click.stop="toggleTags"
         :title="tagCount > 0 ? `标签（${tagCount}）` : '标签'"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round">
           <path d="M20.6 13.4 12 22l-9-9V4h9l8.6 8.6a1.4 1.4 0 0 1 0 2z"></path>
           <circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"></circle>
         </svg>
@@ -53,7 +53,7 @@
         :title="`目录（${tocItems.length}）`"
         @click.stop="showToc = !showToc"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
           <line x1="8" y1="6" x2="21" y2="6"></line>
           <line x1="8" y1="12" x2="21" y2="12"></line>
           <line x1="8" y1="18" x2="21" y2="18"></line>
@@ -79,7 +79,7 @@
       :disabled="translationGenerating || !aiTranslationEnabled"
       @click.stop="emit('toggle-translation')"
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M5 8l6 6"></path>
         <path d="M4 14l6-6 2-3"></path>
         <path d="M2 5h12"></path>
@@ -94,15 +94,15 @@
       :title="uiStore.focusMode ? '退出专注模式 (Esc)' : '专注阅读模式'"
       @click.stop="uiStore.toggleFocusMode()"
     >
-      <svg v-if="!uiStore.focusMode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg v-if="!uiStore.focusMode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path>
       </svg>
-      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
       </svg>
     </button>
     <button class="tb-btn" @click.stop="handleExportObsidian" title="导出到 Obsidian">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
         <polyline points="7 10 12 15 17 10"></polyline>
         <line x1="12" y1="15" x2="12" y2="3"></line>
@@ -111,7 +111,7 @@
     <!-- 更多菜单：下拉含 复制链接 / 复制标题 / 打开原文 -->
     <div class="more-wrap">
       <button class="tb-btn" @click.stop="showMore = !showMore" title="更多">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <circle cx="12" cy="5" r="1"></circle>
           <circle cx="12" cy="12" r="1"></circle>
           <circle cx="12" cy="19" r="1"></circle>

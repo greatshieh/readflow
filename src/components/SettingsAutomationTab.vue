@@ -1,9 +1,9 @@
 <template>
-  <div class="tab-pane">
+  <div class="s-pane">
     <!-- 任务卡片列表 -->
     <div v-if="researchStore.tasks.length === 0 && !researchStore.tasksLoading" class="empty-tasks">
       <p>暂无自动化任务</p>
-      <p class="form-hint">点击下方"新建任务"创建定时提取或定时报告任务</p>
+      <p class="empty-hint">用下方的「新建任务」创建定时提取或定时报告</p>
     </div>
     <div
       v-for="t in researchStore.tasks"
@@ -24,27 +24,28 @@
           @change="handleToggleTask(t)"
         />
       </div>
-      <!-- 调度说明：cron 表达式转人类可读 -->
-      <div class="task-schedule">调度：{{ cronDesc(t.cron_expr) }}</div>
-
-      <!-- 健康度三态：成功 / 失败 / 未配置（含引导跳转）；从未运行显示灰态 -->
-      <div v-if="t.last_status" class="task-status" :class="`status-${t.last_status}`">
-        <span class="status-dot"></span>
-        <span class="status-text">
-          {{ statusText(t) }}
+      <!-- 调度 + 健康度合并成一行 meta：两者都是"这个任务当前是什么状态"，
+           分成两行会让每张卡多出一行高度，五个任务就多占 100px -->
+      <div class="task-meta">
+        <span class="task-schedule">{{ cronDesc(t.cron_expr) }}</span>
+        <span class="meta-sep" aria-hidden="true"></span>
+        <!-- 健康度四态：成功 / 失败 / 未配置 / 从未运行（含引导跳转） -->
+        <span v-if="t.last_status" class="task-status" :class="`status-${t.last_status}`">
+          <span class="status-dot"></span>
+          <span class="status-text">{{ statusText(t) }}</span>
+          <!-- 未配置时的引导链接：按任务类型跳到对应配置 tab（跨 tab，故抛给父组件） -->
+          <a
+            v-if="t.last_status === 'unconfigured' && guideTab(t)"
+            class="guide-link"
+            @click="goConfigure(t)"
+          >
+            去配置 →
+          </a>
         </span>
-        <!-- 未配置时的引导链接：按任务类型跳到对应配置 tab（跨 tab，故抛给父组件） -->
-        <a
-          v-if="t.last_status === 'unconfigured' && guideTab(t)"
-          class="guide-link"
-          @click="goConfigure(t)"
-        >
-          去配置 →
-        </a>
-      </div>
-      <div v-else class="task-status status-never">
-        <span class="status-dot"></span>
-        <span class="status-text">从未运行</span>
+        <span v-else class="task-status status-never">
+          <span class="status-dot"></span>
+          <span class="status-text">从未运行</span>
+        </span>
       </div>
 
       <!-- 卡片操作：立即运行（手动补跑） / 编辑 / 删除 -->
@@ -154,8 +155,11 @@
       <p class="form-hint task-form-error" v-if="taskFormError">{{ taskFormError }}</p>
     </div>
 
-    <!-- 新建入口（表单展开时隐藏） -->
-    <button v-if="!showTaskForm" class="btn btn-default" @click="resetForm">＋ 新建任务</button>
+    <!-- 新建入口（表单展开时隐藏）：虚线占位卡，与上方的任务卡同宽同位，
+         比一个左对齐的小按钮更容易被看到，也不打断"一列卡片"的节奏 -->
+    <button v-if="!showTaskForm" class="add-task" @click="resetForm">
+      <span class="add-task-plus">＋</span> 新建任务
+    </button>
   </div>
 </template>
 
@@ -562,27 +566,35 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* 表单原语（.form-group / .form-label / .form-input / .form-hint / .divider /
-   .tab-pane）已提升为全局类（styles.css，被多个 tab 共用）。
-   这里保留本 tab 独有的任务卡片族与任务表单布局。 */
+/* 表单原语（.form-group / .form-label / .form-input / .form-hint / .divider）
+   已提升为全局类（styles.css，被多个 tab 共用）。
+   这里保留本 tab 独有的任务卡片族与任务表单布局——任务表单是"填完再提交"的
+   一次性输入，与设置页的行式布局（改一个值即落库）不是同一类交互，故仍用纵排表单。 */
 
-/* ─── 自动化任务卡片 ─── */
+/* ─── 自动化任务卡片 ───
+   任务卡与设置卡片同一套材质（1px 面板边 + r-lg + 实体底），
+   因为它也是"设置页里的一个对象"，不该看起来像另一种东西。 */
 .empty-tasks {
   text-align: center;
-  padding: var(--sp-6) 0;
+  padding: var(--sp-8) 0;
   color: var(--text-tertiary);
 }
-.empty-tasks p { margin: 0 0 var(--sp-05); }
+.empty-tasks p { margin: 0 0 var(--sp-05); font-size: var(--fs-modal-label); }
+.empty-tasks .empty-hint { font-size: var(--fs-modal-meta); }
 .task-card {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   padding: var(--sp-3) var(--sp-35);
   margin-bottom: var(--sp-15);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  transition: opacity var(--m-state) var(--m-ease-out);
+  gap: var(--sp-15);
+  transition:
+    opacity var(--m-state) var(--m-ease-out),
+    border-color var(--m-tap) var(--m-ease-out);
 }
+.task-card:hover { border-color: var(--hair-strong); }
 /* 停用任务整体降不透明度，视觉上与启用任务区分 */
 .task-card.disabled { opacity: 0.6; }
 .task-head {
@@ -618,19 +630,37 @@ onMounted(() => {
 /* 复盘是"该看一眼"的提醒型任务，用 amber 与 --danger（失败）区分开。
    缺这条会让徽标变成无底透明块——类名有、样式没有，与 period_report 当初同一个坑 */
 .badge-thesis_review { background: var(--tone-amber); }
-/* 调度是一行时间信息 → 元信息档 11 */
-.task-schedule {
+/* 调度 + 健康度同一行：左边是"什么时候跑"，右边是"上次跑得怎么样"，
+   两者都是元信息档（12），中间用一个圆点隔开 */
+.task-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
   font-size: var(--fs-modal-meta);
   color: var(--text-tertiary);
 }
+.meta-sep {
+  flex-shrink: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--border);
+}
+/* 调度是一行时间信息 → 元信息档 11（不折行，宁可被状态挤走也不要断成两行） */
+.task-schedule {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 
-/* 健康度三态徽标：语义色圆点 + 文案。
-   状态行可能带失败原因、允许折行，故用标签档 13 但保留 1.5 行高（标签档默认 1.4 太挤）。 */
+/* 健康度徽标：语义色圆点 + 文案。状态行可能带失败原因、允许折行，
+   字号继承 .task-meta，行高保留 1.5 让折行后的两行不贴在一起。 */
 .task-status {
   display: flex;
   align-items: center;
   gap: var(--sp-05);
-  font-size: var(--fs-modal-label);
+  min-width: 0;
+  font-size: inherit;
   line-height: 1.5;
 }
 .status-dot {
@@ -648,12 +678,12 @@ onMounted(() => {
 .status-never { color: var(--text-tertiary); }
 .status-never .status-dot { background: var(--border); }
 .status-text { flex: 1; word-break: break-all; }
-/* 引导链接与状态行同行，必须同档，否则行内基线会跳 */
+/* 引导链接与状态行同行，字号随行（inherit），否则行内基线会跳 */
 .guide-link {
   flex-shrink: 0;
   color: var(--primary);
   cursor: pointer;
-  font-size: var(--fs-modal-label);
+  font-size: inherit;
 }
 .guide-link:hover { text-decoration: underline; }
 
@@ -680,10 +710,35 @@ onMounted(() => {
   to { transform: rotate(360deg); }
 }
 
+/* 新建入口：与任务卡同宽的虚线占位。虚线在这套界面里只用于"这里是空位、可以放东西"，
+   与上方实线任务卡形成语义对照；hover 才上主色，平时保持中性。 */
+.add-task {
+  width: 100%;
+  height: 42px;
+  border: 1px dashed var(--panel-border);
+  border-radius: var(--r-lg);
+  background: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-modal-label);
+  cursor: pointer;
+  transition:
+    border-color var(--m-tap) var(--m-ease-out),
+    background var(--m-tap) var(--m-ease-out),
+    color var(--m-tap) var(--m-ease-out);
+}
+.add-task:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  background: var(--primary-tint);
+}
+.add-task-plus { margin-right: var(--sp-1); }
+
 /* 任务表单 */
 .task-form {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   padding: var(--sp-35);
   margin-bottom: var(--sp-15);
   display: flex;

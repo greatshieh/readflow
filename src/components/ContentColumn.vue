@@ -6,6 +6,13 @@
        四个子组件各管一块：ContentToolbar（顶栏）、ArticleSummaryCard（摘要卡）、
        ResearchFab（研究事件 FAB + 面板）、HighlightPalette（高亮调色板）。 -->
   <div class="content-column">
+    <!-- 阅读进度线：2px 主色细线压在正文栏最上缘，随滚动从左向右推进。
+         它是"专业阅读器"的物理反馈——长文里随时能看出还剩多少，不必回头看滚动条。
+         absolute 不参与布局、pointer-events:none 不拦点击；进度为 0 时整条淡出，
+         避免未开始阅读就在顶上留一根短刺。 -->
+    <div class="read-rail" :class="{ idle: readingRatio <= 0.004 }" aria-hidden="true">
+      <span :style="{ transform: `scaleX(${readingRatio})` }"></span>
+    </div>
     <!-- 来源上下文栏：从研究工作台（报告 / 时间线 / 论点）跳到文章后出现，返回送达后消失。
          它必须是 `.content` 的**兄弟**而不是子级：栏的可见条件只有一个
          （`originTrail.current` 非空），与是否选中文章无关——文章被清理 / 被筛选掉 /
@@ -61,7 +68,7 @@
            sandbox 只授播放必需能力；src 是前端构造的受信地址，不含 RSS 原文 URL。 -->
       <div class="embed-player" v-if="videoEmbedUrl">
         <div class="ep-label">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
           </svg>
           视频
@@ -81,7 +88,7 @@
            常驻可见（在滚动区之外），便于边读边听。无附件时不渲染。 -->
       <div class="enclosure-player" v-if="enclosureUrl">
         <div class="ep-label">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
           </svg>
           {{ enclosureIsVideo ? '视频' : '播客音频' }}
@@ -113,7 +120,7 @@
         <div class="webview-wrap" v-if="webViewUrl">
           <iframe class="webview-iframe" :src="webViewUrl" referrerpolicy="no-referrer"></iframe>
           <button class="webview-back" @click="closeWebView" title="返回正文">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="12 19 5 12 12 5"></polyline>
             </svg>
@@ -390,6 +397,14 @@ function flushProgress(): void {
 }
 
 /**
+ * 当前文章的阅读进度（0–1），仅供顶部进度线可视化
+ *
+ * 与待写库的 pendingProgress 分开：这个值每帧变化、不落库，
+ * 只驱动 `.read-rail` 的 scaleX。切文时先归零，恢复位置后再对齐。
+ */
+const readingRatio = ref(0)
+
+/**
  * 滚动时记录比例并延迟上报
  *
  * 属于 `@scroll.passive` 处理器：**不得调用 `preventDefault`**，也不做重活，
@@ -401,6 +416,7 @@ function onReadingScroll(): void {
   if (id === undefined) return
 
   const ratio = currentProgress()
+  readingRatio.value = ratio
   pendingProgress = { id, ratio: ratio < PROGRESS_MIN_RATIO ? 0 : ratio }
   if (progressTimer !== undefined) return
   progressTimer = setTimeout(() => {
@@ -426,6 +442,8 @@ async function restoreProgress(): Promise<void> {
       // scrollable <= 0 表示正文不足一屏，本来就没有可恢复的位置
       el.scrollTop = ratio < PROGRESS_MIN_RATIO || scrollable <= 0 ? 0 : ratio * scrollable
     }
+    // 恢复位置后同步顶部进度线，否则切到未读文章时进度线停在上一篇文章的位置
+    readingRatio.value = el ? currentProgress() : 0
     progressSuppressed = false
   }
   requestAnimationFrame(() => requestAnimationFrame(apply))
@@ -986,6 +1004,32 @@ onUnmounted(() => {
   background: transparent;
 }
 
+/* ── 阅读进度线 ──────────────────────────────────────────────
+   进度为 0 时 opacity:0（整条淡出）；一旦开始滚动就以 80ms 线性跟随，
+   线性是刻意的：进度条用缓动会"追不上手指"，读起来像延迟。 */
+.read-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 40;
+  pointer-events: none;
+  transition: opacity var(--m-state) var(--m-ease-out);
+}
+.read-rail.idle {
+  opacity: 0;
+}
+.read-rail span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left center;
+  transition: transform 0.08s linear;
+  /* 末端一点微光：让"读到哪"有一个可读的尖，而不是一条均匀的色带 */
+  box-shadow: 0 0 6px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
 .content-head {
   padding: var(--sp-4) 0;
   flex-shrink: 0;
@@ -1110,6 +1154,9 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 同 .feed-list：恒定预留滚动条槽位。正文短到不满一屏时滚动条不出现，
+     长文时出现——没有 stable 的话，切文章时居中的阅读列会左右移半个滚动条。 */
+  scrollbar-gutter: stable;
   /* 与两个列表同理：补一个滚动条等宽的左侧内边距，
      否则居中阅读列（--read-max）在扣除滚动条后会整体左偏半个滚动条宽度 */
   padding-left: var(--sb-w, var(--sp-1));

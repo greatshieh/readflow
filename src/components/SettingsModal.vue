@@ -1,76 +1,80 @@
 <template>
   <!-- 设置模态层：open 为 true 时显示；Esc 与焦点陷阱由 BaseModal 提供。
-       本组件只是外壳：左列（标题 + 纵排 tab）+ 右列（内容滚动区 + 底部操作区），
+       本组件只是外壳：左列（标题 + 分组 tab）+ 右列（栏头 + 内容滚动区 + 底栏），
        五个 tab 各自独立成组件。 -->
   <!-- layout="side"：固定高度弹窗（BaseModal 提供），内部排成「左 tab 列 + 右内容列」，
        切 tab 时弹窗高度不再跳变。
-       close-on-overlay=false：设置是长表单，面板四周留白只有 7vh，点偏一像素就整层关掉、
-       已填未保存的项全丢。出口只留 Esc 与右上角 ✕（见 BaseModal 注释）。 -->
+       close-on-overlay=false：设置是长页面，面板四周留白只有 7vh，点偏一像素就整层关掉。
+       出口只留 Esc 与右上角 ✕（见 BaseModal 注释）。 -->
   <BaseModal :open="open" title="设置" layout="side" :close-on-overlay="false" @close="close">
-    <!-- 左列：标题 + 纵排 tab。关闭钮由 BaseModal 的 side 布局统一放在面板右上角 -->
+    <!-- 左列：面板名 + 分三组的纵排 tab -->
     <aside class="side-nav">
       <div class="side-head">
         <h3>设置</h3>
       </div>
-      <!-- 纵排 tab 切换：常规 / AI 设置 / Obsidian / 自动化 / 数据 -->
+
+      <!-- 五个 tab 分三组：外观与阅读 / 集成 / 系统。
+           分组不是为了好看——五条并列时用户要在"AI 设置"和"自动化"之间做一次
+           语义排序，分组把这层排序工作从用户转移到界面。 -->
       <nav class="side-tabs">
-        <button class="side-tab" :class="{ active: tab === 'general' }" @click="tab = 'general'">常规</button>
-        <button class="side-tab" :class="{ active: tab === 'ai' }" @click="tab = 'ai'">AI 设置</button>
-        <button class="side-tab" :class="{ active: tab === 'obsidian' }" @click="tab = 'obsidian'">Obsidian</button>
-        <button class="side-tab" :class="{ active: tab === 'automation' }" @click="tab = 'automation'">自动化</button>
-        <button class="side-tab" :class="{ active: tab === 'data' }" @click="tab = 'data'">数据</button>
+        <template v-for="group in NAV_GROUPS" :key="group.title">
+          <div class="side-group">{{ group.title }}</div>
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            type="button"
+            class="side-tab"
+            :class="{ active: tab === item.key }"
+            :aria-current="tab === item.key ? 'page' : undefined"
+            @click="tab = item.key"
+          >
+            <!-- 图标随激活态由 1.6 提到 1.9：13px 渲染尺寸下 1.6 在浅底上偏虚，
+                 而激活项需要比未激活项更"实"（尺寸不变，靠线宽区分） -->
+            <component :is="item.icon" class="side-icon" />
+            <span>{{ item.label }}</span>
+          </button>
+        </template>
       </nav>
     </aside>
 
-    <!-- 右列：固定标题栏 + 滚动内容区 + 底部操作区 -->
+    <!-- 右列：固定栏头 + 滚动内容区 + 固定底栏 -->
     <div class="side-main">
-      <!-- 固定标题栏：标题居中，关闭按钮在右侧，不随内容滚动 -->
+      <!-- 栏头：当前 tab 名 + 一句职责说明。副描述替代了原先"左列标题 / 右列名字"
+           的重复信息——它告诉用户"这个 tab 到底管什么"，而不只是再念一遍名字。 -->
       <div class="m-titlebar">
-        <span class="m-titlebar-title">{{ tabTitle }}</span>
+        <div class="m-titlebar-main">
+          <span class="m-titlebar-title">{{ current.label }}</span>
+          <span class="m-titlebar-desc">{{ current.desc }}</span>
+        </div>
         <button class="btn btn-icon btn-quiet" @click="close" aria-label="关闭" title="关闭">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
         </button>
       </div>
 
-      <!-- 各 tab 面板：v-if 链保证同一时刻只挂载一个（与拆分前一致）。
-           「打开即回填」由各面板自己监听 open 完成 —— 切 tab 即重新挂载，
-           故面板内的回填监听带 immediate，不依赖父组件统一触发。
-           `bindActiveTab` 登记当前挂载的实例，供底部保存按钮调用其 save()。 -->
+      <!-- 各 tab 面板：v-if 链保证同一时刻只挂载一个。
+           即改即存后，切 tab 不再丢改动——每个控件写库时就已提交，
+           本组件的挂载/卸载只是视图的进出。 -->
       <div class="m-body">
-        <SettingsGeneralTab v-if="tab === 'general'" :ref="bindActiveTab" :open="open" />
-        <SettingsAiTab v-else-if="tab === 'ai'" :ref="bindActiveTab" :open="open" />
-        <SettingsObsidianTab v-else-if="tab === 'obsidian'" :ref="bindActiveTab" :open="open" />
-        <SettingsAutomationTab
-          v-else-if="tab === 'automation'"
-          :ref="bindActiveTab"
-          @switch-tab="tab = $event"
-        />
-        <SettingsDataTab v-else :ref="bindActiveTab" />
+        <SettingsGeneralTab v-if="tab === 'general'" />
+        <SettingsAiTab v-else-if="tab === 'ai'" />
+        <SettingsObsidianTab v-else-if="tab === 'obsidian'" />
+        <SettingsAutomationTab v-else-if="tab === 'automation'" @switch-tab="tab = $event" />
+        <SettingsDataTab v-else />
       </div>
 
-      <!-- 底部操作区：保存按钮只对「常规 / AI 设置 / Obsidian」三个 tab 出现
-           （自动化与数据 tab 的改动都是即点即提交，无需保存）。
-           表单状态收在各自的 tab 组件里，这里通过 activeTab 调其公开的 save()。 -->
+      <!-- 底栏：左侧写入状态 + 右侧「完成」。
+           没有「保存 / 取消」：每个控件变更已经落库，"保存"无事可做，
+           "取消"更会误导（它并不能撤销已生效的改动）。 -->
       <div class="m-foot">
-        <button class="btn btn-default" @click="close">取消</button>
-        <button
-          v-if="tab === 'general' || tab === 'obsidian'"
-          class="btn btn-primary"
-          @click="activeTab?.save?.()"
-        >
-          保存
-        </button>
-        <button
-          v-else-if="tab === 'ai'"
-          class="btn btn-primary"
-          :disabled="activeTab?.saving"
-          @click="activeTab?.save?.()"
-        >
-          {{ activeTab?.saving ? '保存中…' : '保存' }}
-        </button>
+        <span
+          class="sync-state"
+          :class="syncClass"
+          :title="syncTitle"
+        >{{ syncText }}</span>
+        <button class="btn btn-primary" @click="close">完成</button>
       </div>
     </div>
   </BaseModal>
@@ -81,76 +85,141 @@
  * 设置模态框（外壳）
  *
  * # 职责
- * 只负责模态壳、tab 切换条与底部操作区；五个 tab 的实现分别在
+ * 只负责模态壳、左列分组导航、栏头与底栏的写入状态；五个 tab 的实现分别在
  * `SettingsGeneralTab` / `SettingsAiTab` / `SettingsObsidianTab` /
- * `SettingsAutomationTab` / `SettingsDataTab`。所有写操作都通过各自的 store 落到
- * Rust 后端的 settings 表，符合"前端不直连、数据集中在后端"的架构规则。
+ * `SettingsAutomationTab` / `SettingsDataTab`。所有写操作都通过各 tab 里的
+ * `useSettingField` → settingsStore → Rust settings 表，符合"前端不直连、
+ * 数据集中在后端"的架构规则。
  *
- * # 底部保存按钮为什么要绕一圈
- * 「保存」按钮必须在 `.m-foot`（模态底部的固定操作区），而 `.m-foot` 是滚动区
- * `.m-body` 的**兄弟**节点——按钮不能随 tab 内容一起被搬进面板，否则会跟着内容滚走。
- * 因此表单状态留在各 tab 组件内，由它们 `defineExpose` 出 `save()`（AI tab 另暴露
- * `saving` 驱动「保存中…」文案与禁用态），这里用模板 ref 拿到当前挂载的那个。
- * `v-if / v-else-if` 链保证同一时刻只挂一个，故同名 ref 始终指向当前 tab。
+ * # 为什么没有保存按钮（2026-12-01 改版）
+ * 旧模型是「本地 ref + 底部保存」：切 tab 会重新挂载组件、未保存的改动静默蒸发，
+ * 且保存是"把所有字段全量重写一遍"，会覆盖别处刚改过的值。现在每个控件变更即时
+ * 落库（单键 upsert），底栏只反映写入状态。这也让"完成"成为一个纯关闭动作，
+ * 不存在"关掉前忘了保存"这种失败模式。
  *
  * # Props / Emits
  * - props.open：控制模态显示（v-model:open）
  * - emits.close：请求关闭模态（由父组件置 open=false）
  */
 
-import { ref, computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
 import SettingsGeneralTab from './SettingsGeneralTab.vue'
 import SettingsAiTab from './SettingsAiTab.vue'
 import SettingsObsidianTab from './SettingsObsidianTab.vue'
 import SettingsAutomationTab from './SettingsAutomationTab.vue'
 import SettingsDataTab from './SettingsDataTab.vue'
+import { useSettingsStore } from '@/stores/settings'
+import IconSliders from '~icons/lucide/sliders-horizontal'
+import IconSparkles from '~icons/lucide/sparkles'
+import IconDiamond from '~icons/lucide/diamond'
+import IconZap from '~icons/lucide/zap'
+import IconDatabase from '~icons/lucide/database'
 
-defineProps<{ open: boolean }>()
+/** tab 键（与模板里的 v-if 链一一对应） */
+type TabKey = 'general' | 'ai' | 'obsidian' | 'automation' | 'data'
+
+const props = defineProps<{ open: boolean }>()
 /** 关闭事件：父组件据此把 open 置为 false */
 const emit = defineEmits<{ close: [] }>()
 
-/** 当前激活的 tab：默认落在「常规」（主题 / 字体 / 刷新频率等外观与基础设置，最常访问） */
-const tab = ref<'general' | 'ai' | 'obsidian' | 'automation' | 'data'>('general')
+const settingsStore = useSettingsStore()
 
-/** 标题栏显示的 tab 名称 */
-const tabTitle = computed(() => {
-  const titles: Record<string, string> = {
-    general: '常规',
-    ai: 'AI 设置',
-    obsidian: 'Obsidian',
-    automation: '自动化',
-    data: '数据',
+/** 当前激活的 tab：默认「常规」（主题 / 字号 / 网络等最常访问） */
+const tab = ref<TabKey>('general')
+
+/**
+ * 左列导航结构
+ *
+ * `desc` 会显示在右列栏头，用来回答"这个 tab 管什么"——
+ * 只写名字的话，"AI 设置"与"自动化"在用户心里是同义词（都跟 AI 有关）。
+ */
+const NAV_GROUPS: {
+  title: string
+  items: { key: TabKey; label: string; desc: string; icon: unknown }[]
+}[] = [
+  {
+    title: '外观与阅读',
+    items: [
+      {
+        key: 'general',
+        label: '常规',
+        desc: '主题、字号与网络',
+        icon: IconSliders,
+      },
+    ],
+  },
+  {
+    title: '集成',
+    items: [
+      {
+        key: 'ai',
+        label: 'AI 设置',
+        desc: '模型与密钥',
+        icon: IconSparkles,
+      },
+      {
+        key: 'obsidian',
+        label: 'Obsidian',
+        desc: '导出到本地仓库',
+        icon: IconDiamond,
+      },
+    ],
+  },
+  {
+    title: '系统',
+    items: [
+      {
+        key: 'automation',
+        label: '自动化',
+        desc: '定时提取与报告',
+        icon: IconZap,
+      },
+      {
+        key: 'data',
+        label: '数据',
+        desc: '备份、恢复与导入',
+        icon: IconDatabase,
+      },
+    ],
+  },
+]
+
+/** 当前 tab 的元信息（栏头用） */
+const current = computed(() => {
+  for (const group of NAV_GROUPS) {
+    const hit = group.items.find((item) => item.key === tab.value)
+    if (hit) return hit
   }
-  return titles[tab.value] ?? '设置'
+  return NAV_GROUPS[0].items[0]
 })
 
-/**
- * 当前挂载 tab 暴露给外壳的接口
- *
- * `save` / `saving` 都是可选的：自动化与数据两个 tab 没有保存动作，不暴露任何东西。
- */
-interface TabApi {
-  /** 保存本 tab 的表单（由 tab 组件的 defineExpose 提供） */
-  save?: () => void | Promise<void>
-  /** 是否正在保存（驱动底部按钮的文案与禁用态） */
-  saving?: boolean
-}
-/** 当前挂载的 tab 实例（卸载时会被清空） */
-const activeTab = ref<TabApi | null>(null)
+/* ── 底栏写入状态 ────────────────────────────────────────────────────────────
+   三态优先：写入中 > 失败 > 已保存 > 缺省。失败优先于"已保存"，
+   因为 user 需要看到的是"有一项没写进去"，而不是"刚才某项写成功了"。 */
+const syncText = computed(() => {
+  if (settingsStore.pendingWrites > 0) return '保存中…'
+  if (settingsStore.lastError) return `保存失败：${settingsStore.lastError}`
+  if (settingsStore.lastSavedAt > 0) return '已保存'
+  return '更改会自动保存'
+})
+/** 状态色（见 styles.css 的 .sync-state 变体） */
+const syncClass = computed(() => {
+  if (settingsStore.pendingWrites > 0) return 'is-saving'
+  if (settingsStore.lastError) return 'is-error'
+  if (settingsStore.lastSavedAt > 0) return 'is-saved'
+  return ''
+})
+/** 失败时把完整原因放进 title：底栏一行放不下后端返回的长句 */
+const syncTitle = computed(() => (settingsStore.lastError ? settingsStore.lastError : ''))
 
-/**
- * 模板 ref 回调：登记当前挂载的 tab 实例
- *
- * 用函数 ref 而非字符串 ref，是因为五个 tab 暴露的接口并不相同，
- * 声明式 ref 会要求父组件为每个分支标注精确的实例类型。
- * 卸载时 Vue 会以 `null` 回调本函数，正好清空引用。
- *
- * @param el - 挂载的组件实例；组件卸载时为 null
- */
-function bindActiveTab(el: unknown) {
-  activeTab.value = el as TabApi | null
-}
+// 每次打开都清空上次留下的"已保存 / 失败"，否则新一次打开会显示旧状态
+watch(
+  () => props.open,
+  (open) => {
+    if (open) settingsStore.resetSyncState()
+  }
+)
 
 /**
  * 关闭模态
@@ -163,22 +232,23 @@ function close() {
 </script>
 
 <style scoped>
-/* ===== 弹窗外壳（遮罩与面板由 BaseModal 的 layout="side" 提供，这里只负责双列排版） =====
-   各 tab 面板的表单排版样式已随组件拆分出去；被多个 tab 共用的表单原语
-   （.tab-pane / .form-* / .setting / .divider / .save-hint / .opml-actions）
-   提升为全局类，见 styles.css 的「设置面板表单原语」一节。 */
+/* ===== 弹窗外壳（遮罩与面板由 BaseModal 的 layout="side" 提供，这里只负责双列排版） ===== */
 
-/* 左列：标题 + 纵排 tab。宽度固定，内容列占满剩余空间 */
+/* 左列：标题 + 分组 tab。168px 而非原 148px——加了 13px 图标与 8px 间距后，
+   148 会让"AI 设置"紧贴右边界。 */
 .side-nav {
-  width: 148px;
+  width: 168px;
   flex-shrink: 0;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  /* 左列比右列压深一档：设置面板是"导航 + 内容"，两层同色会让分栏边界只剩一条线 */
+  background: var(--surface-muted);
 }
 .side-head {
-  padding: var(--sp-4);
-  display: flex; align-items: center;
+  padding: var(--sp-35) var(--sp-4) var(--sp-2);
+  display: flex;
+  align-items: center;
 }
 .side-head h3 {
   margin: 0;
@@ -186,90 +256,147 @@ function close() {
   font-weight: 600;
   line-height: var(--lh-modal-title);
   color: var(--text-primary);
-  /* 原先还有一处负字距（-0.01em）—— 负字距是给拉丁字母排紧的手法，
-     汉字字面本身满格，压字距只会让笔画粘连，已删。 */
 }
 
-/* 纵排 tab：左对齐文字 + 圆角悬浮态；激活态用主题色描一层浅底。
-   flex: 1 + min-height: 0 让页签列自己成为可滚区：放大界面字号后
-   五个页签 + 内边距可能超过 720px 面板高度，缺 min-height 则 flex 子项不收缩、
-   overflow 不触发，最后一个页签会被裁掉且滚不到。 */
+/* 纵排 tab：flex:1 + min-height:0 让页签列自己成为可滚区（放大界面字号后
+   五个页签 + 分组标题可能超过面板高度，缺 min-height 时 flex 子项不收缩、
+   overflow 不触发，最后一项会被裁掉且滚不到）。 */
 .side-tabs {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
-  gap: var(--sp-05);
+  gap: 1px;
   padding: 0 var(--sp-2) var(--sp-3);
   overflow-y: auto;
 }
+/* 分组标题：11px（meta）+ 加重字距。中文里"分组标签"靠字号与颜色区分，
+   字距只加一点点（0.06em），否则"外观与阅读"五个字会散成五段 */
+.side-group {
+  padding: var(--sp-2) var(--sp-2) var(--sp-05);
+  font-size: var(--fs-modal-meta);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+.side-group:first-child { padding-top: var(--sp-1); }
+
 .side-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
   text-align: left;
   border: none;
   background: none;
-  padding: var(--sp-15) var(--sp-3);
+  padding: var(--sp-15) var(--sp-2);
   font-size: var(--fs-modal-label);
-  font-weight: 500;
+  font-weight: 400;
   color: var(--text-secondary);
   cursor: pointer;
   border-radius: var(--r-md);
   font-family: inherit;
-  /* 原先用 all 过渡 —— 会连带过渡布局属性（padding 一变就演一遍重排），
-     且整条覆盖了全局 button 基线的六属性过渡，于是同一屏里关闭钮 220ms、页签 150ms。
-     只列真正会变的两个属性，并用 T1 档。 */
   transition:
     background var(--m-tap) var(--m-ease-out),
     color var(--m-tap) var(--m-ease-out);
 }
 .side-tab:hover { background: var(--fill); color: var(--text-primary); }
-.side-tab.active { background: var(--primary-tint); color: var(--primary-text); font-weight: 500; }
+/* 激活态三条线索：浅主色底 + 主色字 + 左侧 2px 竖条。
+   只换底色在浅灰侧栏上对比不足（--primary-tint 仅比 --fill 深一点），
+   竖条是"当前位置"最稳定的锚点。 */
+.side-tab.active {
+  background: var(--primary-tint);
+  color: var(--primary-text);
+  font-weight: 500;
+}
+.side-tab.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--primary);
+}
+.side-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  /* 13px 渲染尺寸下 1.6 会发虚（lucide 按 24 画布设计，缩放比 0.54），
+     未激活用 1.75、激活 1.9，保证两条线在浅底上都读得出来 */
+  stroke-width: 1.75;
+}
+.side-tab.active .side-icon { stroke-width: 1.9; }
 
-/* 右列：固定标题栏 + 滚动内容区 + 底部操作区 */
+/* 右列：固定栏头 + 滚动内容区 + 固定底栏 */
 .side-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
-/* 固定标题栏：不随内容滚动，关闭按钮在右侧 */
+/* 栏头：左「tab 名 + 一句职责」，右关闭钮 */
 .m-titlebar {
-  height: 40px;
+  height: 48px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--sp-4);
   padding: 0 var(--sp-5);
   border-bottom: 1px solid var(--border);
 }
+.m-titlebar-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
 .m-titlebar-title {
-  /* 右列栏头是"区块标题"级别：原为 14/600，与正文 14/400 同号，
-     靠字重撑层级在中文里读不出来（500/600 常回落 400）。 */
   font-size: var(--fs-modal-section);
   font-weight: 600;
   line-height: var(--lh-modal-section);
   color: var(--text-primary);
+  flex-shrink: 0;
 }
-/* 右上角关闭钮：`.btn .btn-icon .btn-quiet`（32×32 幽灵图标钮）。
-   这里曾有两份逐字相同的私有 `.btn-icon`（本文件与 ResearchModal 各一份），
-   而 `EntityDashboardModal` 只写了 class 没有定义——那个关闭钮一直退化成
-   浏览器原生按钮。现在三处共用全局角色类，缺定义这种事不会再发生。 */
-/* 主体：占满剩余高度并内部滚动，顶部预留标题栏高度。
-   overscroll-behavior: contain 与其他五个弹窗的滚动区一致：滚到底不把滚动链
+.m-titlebar-desc {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 主体：占满剩余高度并内部滚动。
+   overscroll-behavior: contain 与其他弹窗的滚动区一致：滚到底不把滚动链
    传给背后的页面（弹窗背后是 overflow:hidden 的 .app，本来也不该动）。 */
 .m-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-top: var(--sp-2);
+  /* 恒定预留滚动条槽位：五个 tab 的内容长度差很多，从「常规」切到「数据」时
+     滚动条消失会让整页卡片右边缘平移 6px。stable 让槽位常在，切 tab 不横跳。 */
+  scrollbar-gutter: stable;
 }
 
-/* 底部操作区：固定在右列底部（是滚动区 .m-body 的兄弟节点，不随内容滚动） */
+/* 底栏：左侧写入状态 + 右侧完成。状态文字限宽并省略——
+   后端错误可能是一整句（"不支持的代理协议 ftp"），不该把按钮挤出去。 */
 .m-foot {
-  padding: var(--sp-3) var(--sp-5);
+  padding: var(--sp-15) var(--sp-5);
   border-top: 1px solid var(--border);
-  display: flex; justify-content: flex-end; gap: var(--sp-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
 }
-/* 按钮统一由全局按钮体系提供（styles.css 的 .btn / .btn-default / .btn-primary），
-   此处不再复制副本。 */
+.m-foot .sync-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 </style>

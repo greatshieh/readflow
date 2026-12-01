@@ -18,7 +18,7 @@
         >
           <!-- 输入行：放大镜 + 输入框 + 当前检索模式标签 -->
           <div class="pal-head">
-            <svg class="pal-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <svg class="pal-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
               <circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" />
             </svg>
             <input

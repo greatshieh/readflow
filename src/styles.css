@@ -168,18 +168,34 @@
                  的一档，全仓 180 处用它当文字。现在 #6c6c76 = 4.85 / 5.19。
                  代价是与 secondary 的层级差从 1.64 收到 1.42——可以接受：
                  11px 的字谈"安静"没有意义，读不清才叫吵。 */
-  --bg: #f7f7f9;
+  /* ── 表面阶梯（2026-12-01 重设）──
+     原取值 bg #f7f7f9 / surface #fff / surface-muted #f4f4f6 三档之间的
+     亮度差只有 1.02~1.06:1，屏幕上读作"一整块白板 + 几条 1px 线"——
+     这正是扁平化时代留下的观感，也是"看起来像十年前的产品"的第二根因。
+
+     新阶梯按"槽 → 面板 → 纸"三层承担不同角色，每层之间差值提到 8%~12%：
+       bg            外壳与栏间缝隙（最深，只在边框处露出）
+       surface       导航栏 / 浮层（纯白，最亮）
+       surface-muted 列表栏（压深一档，衬托右侧正文）
+       read-bg       正文纸（暖白，另行定义）
+     灰阶仍向紫偏 2%，与唯一主色同属一套材料。 */
+  --bg: #ebedf1;
   --surface: #ffffff;
-  --surface-muted: #f4f4f6;
+  --surface-muted: #eff0f4;
   --text-primary: #17171c;
   --text-secondary: #55555f;
   --text-tertiary: #6c6c76;
-  --border: #e7e7ec;
-  --fill: #f2f2f5;
-  --fill-secondary: #e9e9ee;
+  /* 填充三档随表面阶梯同步下移一档：--fill 是 hover 底、--fill-secondary 是
+     pressed / 徽标底。表面压深后若填充仍停在旧值（#f2f2f5 比列表栏还亮），
+     hover 会读作"浮起来"而不是"被按下去"，层级直接反了。 */
+  --border: #e3e4e9;
+  --fill: #eaecf0;
+  --fill-secondary: #e2e4ea;
   /* 壳内分区发丝线：边界由亮度差承担，不用带色相的描边
-     （此前是冷蓝 #dce8ff，在暖白面上会显出一条淡蓝缝）。 */
-  --panel-border: #e3e3e9;
+     （此前是冷蓝 #dce8ff，在暖白面上会显出一条淡蓝缝）。
+     再深一档到 #d8dae1：三栏需要一条"读得出是三个区"的边界，
+     原来 #e3e3e9 与两侧表面的差只有 3%，屏幕上等于没有。 */
+  --panel-border: #d8dae1;
 
   /* 注：标题栏底色令牌 --titlebar-bg 已随 Aurora 骨架移除——TitleBar 现在直接
      消费 --shell-bg，与外壳同材质。若再引入一份标题栏专用底色，
@@ -328,20 +344,49 @@
      从 xs（贴地微凸起）到 pop（弹层），统一取冷灰而非纯黑的 rgba，
      避免浅色界面下阴影显脏 */
   --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 6px rgba(16, 24, 40, 0.05);
-  /* 面板投影只保留"一档弱浮起"：栏间窄缝会同时承接相邻两块面板的投影，
-     模糊半径/透明度稍大就会在缝里叠成一条深色凹槽，看起来像面板边缘错位
-     （实测 24px/.06 时缝隙被压暗到比底色深一档）。现在弱到 4px 12px/.035，
-     既守住浮岛层次，又不污染缝隙；面板边界改由 --panel-border 承担。 */
-  --shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.03), 0 4px 12px rgba(16, 24, 40, 0.035);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
+  /* 面板投影：透明度从 0.03/0.035 提到 0.05/0.055。
+     旧值在浅色底上实测不可见——面板与外壳之间没有任何"距离"，
+     整屏读作一张平面。提高后仍刻意压低模糊半径（12→16 而非 24），
+     因为栏间窄缝会同时承接相邻两块面板的投影，半径一大就在缝里
+     叠成一条深色凹槽，看起来像面板边缘错位。 */
+  --shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.05), 0 6px 16px rgba(16, 24, 40, 0.055);
+  /* 列表行 hover 用的轻浮起：比 xs 多一层方向性阴影，够到"离开纸面 1px" */
+  --shadow-row: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 10px rgba(16, 24, 40, 0.07);
   --shadow-hover: 0 2px 4px rgba(16, 24, 40, 0.06), 0 10px 24px rgba(16, 24, 40, 0.1);
   --shadow-pop: 0 12px 40px rgba(16, 24, 40, 0.14);
+  /* ── 顶部内高光 ──
+     面板/浮层顶缘 1px 的加光，模拟"光源在上"。这是"液态玻璃"三条加光里
+     唯一在平面底色上也成立的一条：底色再白，1px 的更白仍然读得出边缘厚度。
+     放在 shadow 变量里是因为它和阴影总是成对出现（有投影就要有受光面）。 */
+  --hi-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  /* 基础字体栈：全应用"系统默认字体"的唯一定义处 */
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  /* 界面字体族：由「设置 → 常规 → 界面字体」写入内联变量（可指向任意系统字体）。
-     默认值等于 --font；用户选择"系统默认"时 appearance.ts 会移除该内联变量，
-     于是自动回落到这里的声明值。 */
+  /* ── 按钮表面 ──
+     极轻的垂直渐变（顶亮底暗），让纯色块读作"有厚度的实体"而不是一块贴纸。
+     跨度必须压在 3% 以内：超过就在大片白底旁边显脏，也是"拟物过头"的起点。 */
+  --btn-bg: linear-gradient(180deg, #ffffff, #f8f9fb);
+
+  /* ── 字体（全应用唯一字体栈）──
+     西文 Inter Variable，中文 Noto Sans SC Variable，两者都是**构建期本地打包**
+     的可变字体（woff2-variations，见 main.ts），运行时不发起任何网络请求。
+
+     为什么必须内置而不能走系统栈：原栈是
+     `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`，
+     在 Linux 上逐项落空，最终由 `sans-serif` 匹配到 Noto Sans CJK SC——
+     一款为汉字设计的字体，其西文字形继承自 2007 年的 Droid Sans
+     （x-height 小、字面窄、字距松）。界面字整体落在这套字形上时，
+     无论字号、字重、行高怎么调，都读作"上一代软件"。
+
+     回退链保持"内置 → 中文系统字体 → 通用兜底"的顺序：即使字体包加载异常，
+     也只会退回系统无衬线，不会掉到衬线与等宽。 */
+  --font:
+    'Inter Variable', 'Inter',
+    'Noto Sans SC Variable', 'Noto Sans SC',
+    'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei',
+    sans-serif;
+  /* 界面字体族：应用内置字体（Inter + Noto Sans SC），不再提供用户选择。
+     保留这一层间接变量，是因为正文阅读区要能单独覆盖（见 --reading-font）；
+     appearance.ts 不再写入内联值，故此处就是最终取值。 */
   --ui-font: var(--font);
   /* ── 字号阶梯 ──
      xs 起用于元信息（时间、来源名），md 是全应用正文基准，
@@ -359,15 +404,58 @@
   --fs-lg: 17px;
   --fs-xl: 19px;
   --fs-2xl: 24px;
-  --tb-h: 42px;
+
+  /* ── 字距（光学分级，不是全局一个常量）──
+     字号越大，字体自带的字距在视觉上被放大得越明显，所以大字必须收紧、
+     小字反而要略放一点（11~12px 在紧凑字距下会糊成一片）。
+     组件不要自己写 letter-spacing，按下面三档取用。 */
+  --ls-tight: -0.022em;  /* 19px 以上：正文标题、弹窗标题、KPI 大数字 */
+  --ls-base: -0.011em;   /* 12~17px：正文、列表标题、按钮、输入框 */
+  --ls-wide: 0.02em;     /* 11px 以下全大写标签、微型徽标 */
+
+  /* ── 数字字体栈（"专业数据感"的地基）──
+     全站的计数、时间、评分、涨跌都走这一套等宽栈。
+     tabular-nums 只保证字形等宽，不保证字体本身是数据字；
+     等宽栈 + tabular-nums 叠用，纵向数字才排成"列"，读得出表格感。
+     界面文字仍用 --font，不受影响。 */
+  --font-num: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  /* ── 涨跌语义色（中国习惯：红涨绿跌）──
+     只用于数据（行情、涨跌幅、正负变化），**不与 --danger 混用**：
+     --danger 是"删除 / 失效"的破坏性语义，涨跌是中性的事实陈述。
+     浅色取 600 级保证白底上 4.5:1 以上；深色在下方单独提亮。 */
+  --up: #d92d20;
+  --down: #067647;
+  --flat: var(--text-tertiary);
+
+  /* 顶栏高度：42 → 44。状态条里要放一排等宽数字，42px 会压得数字与标签贴边 */
+  --tb-h: 44px;
   /* 滚动条占位宽度：必须与下方 ::-webkit-scrollbar 的 width 保持一致。
      所有可滚动容器都要按这个值补一个等宽左内边距做"视觉配重"，
      否则内容左侧贴面板边、右侧却被滚动条又吃掉同样宽度，
      hover / active 的高亮块与居中阅读列看起来都会偏左。 */
-  --sb-w: 4px;
+  --sb-w: 6px;
   /* 动效统一基准：所有 hover/active 过渡共用同一时长与缓动，避免观感杂乱 */
   --dur: 0.22s;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── 分段动效 token（--m-*）─────────────────────────────────────
+     ⚠️ 历史缺陷修复（2026-11-29）：全仓 168 处 transition 引用这组变量，
+     但它们此前**从未定义**。CSS 里 `var(--未定义)` 会让整条声明失效，
+     于是这 168 处过渡全部静默变成"硬跳变"——这是界面读起来"不够精致"
+     的系统性根因，不是审美问题。
+
+     名字保留（不改那 168 处），按其语义分工补齐：
+       tap   即时反馈：hover / 按下，必须跟手，长了会"粘"
+       state 状态切换：开关、选中、折叠，中等时长
+       in/out 入场稍慢、出场更快（离场拖沓是最常见的廉价感来源）
+     缓动统一用强减速（ease-out），元素"落位即停"，不用回弹。 */
+  --m-tap: 0.12s;
+  --m-state: 0.2s;
+  --m-in: 0.24s;
+  --m-out: 0.16s;
+  --m-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --m-ease-in: cubic-bezier(0.4, 0, 1, 1);
   /* 滑动胶囊专用：比 --dur 更慢、曲线末端带一点减速，
      让胶囊"滑到位"有重量感，而不是匀速平移显得廉价 */
   /* 滑动胶囊专用：比 --dur 稍长，曲线末端减速更充分。
@@ -382,8 +470,8 @@
   --read-max: 640px;
   /* 界面字体缩放：由「设置 → 常规 → 界面字体大小」写入（zoom 作用于整个应用根节点） */
   --ui-zoom: 1;
-  /* 正文阅读字体族：由「设置 → 常规 → 内容字体」写入。
-     默认 inherit = 跟随界面字体（即继承 body 的 --ui-font）。 */
+  /* 正文阅读字体族：固定继承界面字体（--ui-font）。
+     字体族选择已从设置页移除，这里保留变量名供正文区单独覆盖时使用。 */
   --reading-font: inherit;
 
   /* ── 外壳：整个应用唯一的"底"，三栏嵌在其上 ─────────────────────────
@@ -395,7 +483,11 @@
      分区由 --shell-hair 一根发丝线完成，层级从"三个平级对象"变成"一个对象 + 三个区"。 */
   --shell-bg: var(--surface);
   --shell-border: var(--border);
-  --shell-hair: var(--border);
+  /* 栏间分区线：比 --border 深一档（差 1.12:1）。
+     终端骨架靠"硬边界"读结构——原来差 1.05:1 的发丝线在近白面上几乎不可见，
+     三栏读起来是一整块白；加深后才读得出"这是三个区"。 */
+  --hair-strong: #d2d4dc;
+  --shell-hair: var(--hair-strong);
   /* 中性小投影：看得见边界即可。浅色主题下深投影在大面积白底上会显脏。 */
   --shell-shadow: 0 1px 2px rgba(17, 17, 22, 0.04);
   /* 满窗铺满 ⇒ 外壳无圆角。用 0 而不是删掉令牌：三栏的
@@ -432,9 +524,15 @@ html[data-theme="dark"] {
   --bg: #131417;
   --shell-bg: var(--surface);
   --shell-border: var(--border);
-  --shell-hair: var(--border);
+  /* 深色下边界要往"亮"走才可见（暗底加深等于消失） */
+  --hair-strong: #34363e;
+  --shell-hair: var(--hair-strong);
   /* 暗色下深度靠面板台阶与发丝线，不靠投影（暗底上投影几乎不可见，只留噪点） */
   --shell-shadow: none;
+
+  /* 深底上涨跌色必须提亮：#d92d20 压 #1b1c20 只有 3.1:1，红绿都会糊成暗块 */
+  --up: #f97066;
+  --down: #47cd89;
 
   --danger: #ff6369;
   /* 暗底上 #ff6369 本身就是"亮字"（压 12% 红底 5.45:1），直接沿用；
@@ -514,8 +612,15 @@ html[data-theme="dark"] {
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.26);
   --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.28);
+  --shadow-row: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 10px rgba(0, 0, 0, 0.3);
   --shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.34), 0 10px 24px rgba(0, 0, 0, 0.4);
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.5);
+  /* 暗色下"受光面"依然存在但极弱：白 6% 的顶缘比浅色主题的 90% 收敛得多，
+     否则深色面板顶上会出现一道刺眼的亮边。 */
+  --hi-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  /* 暗色按钮：顶亮底暗的反向也要成立——深色下"上方受光"同样是更亮的那端，
+     但跨度必须更小（4 → 5 个灰阶），否则在暗面板上会浮出层次断层。 */
+  --btn-bg: linear-gradient(180deg, #25262c, #1f2025);
 }
 
 /* 暗黑主题下的滚动条：thumb 底色 --border 已是暗色取值，无需覆盖；
@@ -525,15 +630,26 @@ html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 }
 
 body {
-  /* 界面字体族：由 --ui-font 提供（默认 var(--font)，即系统默认栈）。
+  /* 界面字体族：由 --ui-font 提供（默认 var(--font)，即内置的 Inter + Noto Sans SC）。
      正文阅读区另由 --reading-font 覆盖，两者互不影响。 */
   font-family: var(--ui-font);
   font-size: var(--fs-md);
+  /* 全局字距基准（--ls-base）：Inter 在 12~17px 区间的默认字距偏松，
+     不收一点会让每个词看起来都各自为政。大字号另行收紧（--ls-tight）。 */
+  letter-spacing: var(--ls-base);
+  /* Inter 的三个选择性字形替换，是"专业工具感"最省成本的开关：
+     cv05 = 带尾的小写 l（与数字 1 区分）、cv11 = 单层 a（更像几何无衬线），
+     ss03 = 圆角引号与逗号（去掉方括号感的直角标点）。
+     缺少这些 feature 的字体（系统回退时）会直接忽略，无副作用。 */
+  font-feature-settings: 'cv05' 1, 'cv11' 1, 'ss03' 1;
   color: var(--text-primary);
   background: var(--bg);
   overflow: hidden;
   height: 100vh;
   -webkit-font-smoothing: antialiased;
+  /* 关闭 subpixel：Inter 在灰阶抗锯齿下的字重一致性远好于次像素渲染，
+     否则 WebKitGTK 上 500/600 字重会忽粗忽细。 */
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .app {
@@ -715,14 +831,15 @@ body {
 .type-dragon_tiger { color: var(--tone-fg); background: var(--entity-dragon_tiger); }
 
 /* Scrollbar（全应用统一风格）
-   以订阅列表 / 文章列表长期使用的"细条"形态为准：4px 宽、--border 浅灰、
-   全圆角胶囊，安静地贴在面板右缘，不与内容抢注意力。
+   6px 宽、tertiary 42% 的半透灰、全圆角胶囊，安静地贴在面板右缘。
+   2026-11-29 从 4px 加宽：终端风界面里滚动条承担"读位置"的职责，
+   4px 在长列表上几乎看不见，无法判断当前处于列表的哪一段。
    此前各组件曾各自重写过一套更粗的样式，导致正文栏、弹窗、代码块与两个列表
    风格不一致，现已统一收敛到这一处——组件内不再出现 ::-webkit-scrollbar。
    注意 --sb-w 必须与此处的 width 同步，供容器做左侧配重。 */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -734,8 +851,10 @@ body {
    掺 12% 主色后它仍是中性色（不抢注意力），但归属到界面色系里。
    hover 才转主色：滚动条是"要用时才注意到"的元素，常态不该有颜色。 */
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-tertiary) 34%, transparent);
-  border-radius: 4px;
+  /* 6px 宽下 34% 太淡（读不出位置），提到 42%：滚动条在终端风里是"读位置"的标尺，
+     允许它有存在感；hover 才转主色这一条不变。 */
+  background: color-mix(in srgb, var(--text-tertiary) 42%, transparent);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -764,8 +883,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
    写法与仓内既有的 4 处手写焦点环保持一致（AppSwitch / AppTooltip / FeedListItem / ToastHost）。 */
 button:focus-visible,
 [role='button']:focus-visible {
+  /* 实线环保留（无障碍需要可判定的硬边界，纯光晕在浅底上可能不足 3:1），
+     但把它从"贴边的 2px 硬框"改成"offset 3px + 外层 12% 主色光晕"：
+     现代产品里焦点态读作"这块被点亮"，而不是"这块被框住"。 */
   outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 12%, transparent);
   /* 焦点环是状态指示，不是装饰：加过渡会让"按 Tab 之后才慢慢出现"，
      键盘用户会以为没生效而连按两次。所以这里刻意无过渡。 */
   transition: none;
@@ -774,7 +897,7 @@ button:focus-visible,
    与组件内各自的 border-color 焦点态叠加成"边框变色 + 外圈光环"，不要互相覆盖。 */
 
 /* 文本输入类控件默认不继承字体（浏览器按控件自带字体渲染），统一显式继承，
-   这样「设置 → 常规 → 界面字体」才能全局生效；组件内更具体的规则仍可覆盖。 */
+   这样才能跟随界面字体（内置 Inter + Noto Sans SC）；组件内更具体的规则仍可覆盖。 */
 input,
 textarea,
 select {
@@ -813,7 +936,7 @@ select {
   padding: 0 var(--sp-35);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--btn-bg);
   color: var(--text-secondary);
   font-family: inherit;
   font-size: var(--fs-sm);
@@ -868,7 +991,11 @@ select {
    注意 hover 必须把 `border-color` / `color` 写全——`.btn:hover:not(:disabled)`
    的特异性 (0,3,0) 高于 `.btn-primary` (0,1,0)，漏写会被它抢回主色文字。 */
 .btn-primary {
-  background: var(--primary-solid);
+  /* 双层背景：上层白色渐变（顶 14% → 58% 处归零），下层实色主色。
+     只叠光、不混色——混白会得到第二个色相（偏灰的紫），在深色主题尤其明显。 */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 58%),
+    var(--primary-solid);
   border-color: transparent;
   color: var(--tone-fg);
   box-shadow: var(--shadow-xs);
@@ -876,7 +1003,9 @@ select {
 .btn-primary:hover:not(:disabled) {
   /* 只换档加深，不动色相。用 --primary-solid-hover 而不是 --primary-hover：
      后者是为"浅底上的紫字"调的档，在暗色下偏亮，白字会掉到 4.5 以下。 */
-  background: var(--primary-solid-hover);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 58%),
+    var(--primary-solid-hover);
   border-color: transparent;
   color: var(--tone-fg);
 }
@@ -1145,13 +1274,250 @@ select:focus-visible {
   to { transform: rotate(360deg); }
 }
 
+/* ─── 设置面板 · 行式布局原语（全局工具类）────────────────────────────────────
+   2026-12-01 设置面板改版：从「label 在上 / 满宽控件 / 长 hint 在下」的三段纵排，
+   改为「左侧标题+一句副描述、右侧定宽控件」的水平行 + 分区卡片。
+
+   为什么要重做而不是改旧的 .form-*：三段纵排的根本问题在于**控件与说明共占一个
+   纵向节奏**——一行 100px，说明越长控件被推得越远，面板里真正能操作的区域被
+   文字挤到只剩三分之一。行式布局把「可操作」与「可解释」放进同一行，
+   行高因此恒定（48px），一屏能放下 9~10 项。
+
+   旧的 .form-group / .form-label / .form-input / .form-hint / .setting / .divider
+   仍然保留：自动化 tab 的「新建任务」内联表单是一次性输入再提交，不是设置项，
+   用行式布局反而会把 cron / 阈值这类需要读全的输入压窄。两套并存是有意的分工，
+   不是遗留。
+
+   命名统一 s- 前缀（settings），避免与业务类名撞车。 */
+.s-pane { padding: var(--sp-1) var(--sp-5) var(--sp-6); }
+
+/* 分区：一个 section = 一个小标题 + 一张卡片。用间距而非分割线来分组——
+   分割线只表达"下面还是同一类东西"，而设置页的每个 section 是不同领域。 */
+.s-section { margin-top: var(--sp-5); }
+.s-section:first-child { margin-top: var(--sp-2); }
+.s-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-1) var(--sp-05);
+  font-size: var(--fs-modal-meta);
+  font-weight: 600;
+  /* 中文不适合靠加宽字距做"标签感"（会拆散词），这一档只加 0.02em：
+     section 名多为 2~4 字且比正文小一号，靠字重 + 颜色足以成组。 */
+  letter-spacing: 0.02em;
+  /* 比行描述深一档：section 标题与描述同为 12px，若同色同级，
+     扫读时两者会糊成一片，分组就白分了 */
+  color: var(--text-secondary);
+}
+
+/* 卡片：1px 面板边 + 内嵌分隔线。行与行之间用 border-top 而不是 gap——
+   后者会让卡片变成"一串独立小卡"，而这里语义上是同一组的连续行。
+   外框取 --hair-strong 而非 --panel-border：深色主题下 --panel-border 与 --border
+   是同一个值（#2a2b31），卡片轮廓会和内部行线糊成一样粗；--hair-strong 在两套主题里
+   都比 --border 各偏一档（浅色更深、深色更亮），边界因此能被读出来。 */
+.s-card {
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* 设置行：左信息 + 右控件。min-height 而非固定 height，让副描述折成两行时行能长高 */
+.srow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-3) var(--sp-35);
+  min-height: 48px;
+}
+.srow + .srow { border-top: 1px solid var(--border); }
+/* 信息块必须 min-width:0，否则长描述会顶开右侧控件（flex 子项默认 min-width:auto） */
+.srow-info { flex: 1; min-width: 0; }
+.srow-title {
+  font-size: var(--fs-modal-label);
+  line-height: var(--lh-modal-label);
+  color: var(--text-primary);
+}
+.srow-desc {
+  margin-top: 1px;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-meta);
+  color: var(--text-tertiary);
+}
+/* 控件区：不参与压缩；--w 变体给输入框一个固定宽度，避免一屏里出现
+   三四种宽度各异的输入框（这是"表单堆叠感"的重要来源）。 */
+.srow-ctl {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.srow-ctl--w { width: 236px; }
+/* 长路径 / 长地址用更宽的控件区：Vault 路径、代理地址这类值本身就有 30+ 字符，
+   236px 下只能看到前 20 个，等于没法确认自己填对了 */
+.srow-ctl--wide { width: 340px; }
+
+/* 行标题后的状态徽标（"已配置 / 未配置"）：不占独立一行，
+   它修饰的是这一行设置当前是否生效 */
+.row-status {
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: var(--fs-modal-meta);
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+.row-status.is-set {
+  color: var(--success-text);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+/* 整行内容需要换行堆叠时（事件类型多选、统计网格）：信息在上、内容占满下一行 */
+.srow--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+/* 设置页专用输入框：比 .form-input 矮 6px（36 → 30），与右侧控件区的高度节奏对齐。
+   聚焦态从"只换边框色"改为"边框 + 3px 浅主色外环"——1px 边框变色在浅底上
+   对比不足，键盘操作时看不出焦点在哪。 */
+.s-input {
+  width: 100%;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 0 var(--sp-15);
+  font-size: var(--fs-modal-label);
+  font-family: inherit;
+  background: var(--surface);
+  color: var(--text-primary);
+  outline: none;
+  transition:
+    border-color var(--m-tap) var(--m-ease-out),
+    box-shadow var(--m-tap) var(--m-ease-out);
+}
+.s-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.s-input::placeholder { color: var(--text-tertiary); }
+
+/* 行内操作按钮组（"立即清理""备份"这类一次性动作，跟在对应设置行下方） */
+.s-actions {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-35);
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+/* ─── 分段控件（3~4 个选项的枚举用，不再用下拉）────────────────────────────
+   下拉需要两次点击（展开 + 选中）才能看到并改变当前值，而 3~4 个选项全部平铺
+   的成本只有 120px 宽。取值越少，平铺越划算。 */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--fill);
+  border-radius: var(--r-md);
+}
+.seg-item {
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: none;
+  background: none;
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--m-tap) var(--m-ease-out),
+    color var(--m-tap) var(--m-ease-out);
+}
+.seg-item:hover { color: var(--text-primary); }
+.seg-item.active {
+  background: var(--surface);
+  color: var(--primary-text);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+/* 深色下 --surface 比 --fill 更暗，直接用会让"选中"看起来是凹进去的。
+   改用 --fill-secondary（深色下比 --fill 亮一档），重新变成浮起。 */
+html[data-theme='dark'] .seg-item.active { background: var(--fill-secondary); }
+.seg-item:disabled { cursor: default; opacity: 0.55; }
+
+/* ─── 主题预览卡（浅色 / 深色 / 跟随系统）──────────────────────────────────
+   "跟随系统"必须能一眼看出是"两半"——用文字标签表达不了这层语义，
+   所以三格都用同一套缩略界面，只有底色不同。 */
+.theme-row { display: flex; gap: var(--sp-1); }
+.theme-card {
+  position: relative;
+  width: 52px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--m-tap) var(--m-ease-out),
+    box-shadow var(--m-tap) var(--m-ease-out);
+}
+.theme-card:hover { border-color: var(--text-tertiary); }
+.theme-card.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-tint);
+}
+/* 缩略界面：左窄条（侧栏）+ 右侧两条文字线。用 span 而非伪元素，
+   因为"跟随系统"那格要在内部做左右分色。 */
+.theme-card .tc-side {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 14px;
+}
+.theme-card .tc-line {
+  position: absolute;
+  left: 19px;
+  height: 2px;
+  border-radius: 1px;
+  width: 22px;
+}
+.theme-card .tc-line.l1 { top: 11px; }
+.theme-card .tc-line.l2 { top: 17px; width: 14px; }
+
+/* 保存状态条（底栏左侧）：写入中 / 已保存 / 失败三态共用一行文字，
+   小圆点只做状态色，不写"成功/失败"字样——位置固定、颜色即可读。 */
+.sync-state {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-05);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+.sync-state::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sync-state.is-saving { color: var(--text-tertiary); }
+.sync-state.is-saved { color: var(--success-text); }
+.sync-state.is-error { color: var(--danger-text); }
+
 /* ─── 设置面板表单原语（全局工具类）─────────────────────────────────────────────
    「设置」弹窗的五个 tab 各是独立组件（SettingsGeneralTab / SettingsAiTab /
    SettingsObsidianTab / SettingsAutomationTab / SettingsDataTab），下面这些排版
    原语被其中多个共用；scoped 样式跨不过组件边界，故与 .sk-line / .state-block
    同惯例提升为全局类。已核实：这些类名全项目只在「设置」弹窗系列出现，
    提为全局不会波及其它组件（组件内只需保留各自独有的样式）。 */
-.tab-pane { padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+/* 旧版整页内边距（.tab-pane）已随设置面板改版删除：五个 tab 统一用 .s-pane。
+   旧表单原语（.form-group / .form-input / .form-hint）保留——自动化 tab 的
+   「新建任务」内联表单仍是一次性输入再提交，用行式布局会把 cron / 阈值压窄。 */
 
 /* 设置行（开关型） */
 .setting {
@@ -1183,7 +1549,7 @@ select:focus-visible {
   color: var(--text-primary);
   outline: none;
   transition: border-color var(--dur) var(--ease);
-  /* 输入框不继承字体是浏览器默认行为，显式 inherit 才能跟随「界面字体」设置 */
+  /* 输入框不继承字体是浏览器默认行为，显式 inherit 才能跟随界面字体 */
   font-family: inherit;
 }
 .form-input:focus { border-color: var(--primary); }
@@ -1297,6 +1663,9 @@ select:focus-visible {
   padding: 1px var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--fill-secondary);
+  /* 等宽数字：同一侧栏里 9 / 42 / 128 三种长度的角标右边缘对齐，
+     扫读时不会因为数字宽度不同而"跳动" */
+  font-family: var(--font-num);
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-tertiary);
