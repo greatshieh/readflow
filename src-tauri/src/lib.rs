@@ -556,6 +556,7 @@ pub fn run() {
             market_list_linked_entities,
             market_sync,
             market_get_quote,
+            market_get_index_ticker,
             market_list_quotes,
             market_get_fundamentals,
             market_list_calendar,
@@ -4475,6 +4476,16 @@ async fn market_sync(entity_id: i64) -> Result<market::SyncSummary, String> {
 #[tauri::command]
 async fn market_get_quote(symbol: String) -> Result<Option<market::Quote>, String> {
     Ok(market::sina::fetch_snapshot(&symbol).await)
+}
+
+/// 拉取标题栏指数 ticker（新浪一次请求三大 A 股指数）
+///
+/// 纯展示数据、不落库：现价与涨跌幅直接来自快照的现价 / 昨收两字段。
+/// 失败返回 `None`，前端据此整条隐藏 ticker，不显示占位骨架——
+/// 标题栏是常驻 UI，网络不可达时保持安静比展示错误更合适。
+#[tauri::command]
+async fn market_get_index_ticker() -> Result<Option<Vec<market::sina::IndexTick>>, String> {
+    Ok(market::sina::fetch_index_ticker().await)
 }
 
 /// 取最近 N 条日线（来自本地库；需先经 `market_sync` 用 Tushare 拉取）

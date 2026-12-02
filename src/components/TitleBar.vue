@@ -41,12 +41,26 @@
         {{ currentView }}
       </span>
     </div>
-    <!-- 数据 ticker 已迁至底部 StatusBar（2026-12-01）。
+    <!-- 数据口径（未读/今日）已迁至底部 StatusBar（2026-12-01）；
+         指数 ticker 现驻右侧（与窗口操作区同侧），拉取失败整条隐藏。
          拆分的依据是语义层级：窗口控制与"我在看什么"属于窗口级，留在顶部；
          全库口径的未读/今日、同步状态、快捷键入口属于应用级，收进底栏。
          同一组数字此前在顶栏与列表栏概览各说一遍，本轮去重：
          顶栏不再报数据，列表栏讲的"待读/待处理"是当前筛选范围口径，两者不冲突。 -->
     <div class="titlebar-spacer"></div>
+    <!-- 指数 ticker：标题栏右侧的常驻行情条。
+         数据来自 market_get_index_ticker（新浪三大 A 股指数，5 分钟一轮）；
+         拉取失败 / 无网络时整条隐藏（v-if），标题栏保持安静，不显示占位骨架。
+         窄窗口优先级低于页签与操作按钮，1120px 以下收起。 -->
+    <div v-if="ticks.length" class="tb-ticker" aria-label="指数行情">
+      <span class="tk" v-for="t in ticks" :key="t.name">
+        <span class="tk-name">{{ t.name }}</span>
+        <span class="tk-price">{{ fmt(t.price) }}</span>
+        <span class="tk-chg" :class="t.changePct > 0 ? 'up' : t.changePct < 0 ? 'down' : ''">
+          {{ fmtPct(t.changePct) }}
+        </span>
+      </span>
+    </div>
     <!-- 右侧业务操作区：主题切换 / 刷新订阅源 / 打开设置 -->
     <div class="titlebar-actions">
       <button class="tb-btn" @click="toggleTheme" :title="isDark ? '切换浅色主题' : '切换深色主题'">
@@ -123,6 +137,7 @@
 
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import AppLogo from '@/components/AppLogo.vue'
+import { invoke } from '@tauri-apps/api/core'
 import { useSettingsStore } from '@/stores/settings'
 import { useFeedsStore } from '@/stores/feeds'
 import { useUiStore, type MainView, type Space } from '@/stores/ui'
@@ -187,6 +202,92 @@ const subTabs = computed<SubTab[]>(() => {
 /* 数据口径（未读 / 今日 / 待读）与同步状态已整体迁至 StatusBar.vue，
    本组件不再持有 today_stats 缓存与闪动逻辑，只保留窗口控制与当前视图名。 */
 
+/* ─── 指数 ticker ────────────────────────────────────────────────────────
+   标题栏右侧的常驻行情条：三大 A 股指数（上证 / 深成 / 创业板）。
+   后端一次新浪请求拿三条快照（现价 / 昨收 → 涨跌幅），5 分钟轮询一次；
+   失败静默清空，整条隐藏——标题栏不因网络问题展示错误或占位。 */
+interface IndexTick {
+  /** 指数名（新浪原样返回，如「上证指数」） */
+  name: string
+  /** 现价 */
+  price: number
+  /** 涨跌幅（百分比，正涨负跌） */
+  changePct: number
+}
+
+/** 当前 ticker 数据；空数组时整条隐藏 */
+const ticks = ref<IndexTick[]>([])
+
+/** 轮询定时器句柄（onUnmounted 清理，防止窗口级组件泄漏后仍发请求） */
+let tickerTimer: ReturnType<typeof setInterval> | null = null
+
+/** 后端原始行：字段名以 camelCase 为准，同时容忍 snake_case（旧二进制 / 回滚场景） */
+interface RawIndexTick {
+  name?: unknown
+  price?: unknown
+  changePct?: unknown
+  change_pct?: unknown
+}
+
+/**
+ * 把一行后端数据规整成可渲染的 IndexTick
+ *
+ * 字段名做过一次踩坑：后端 `IndexTick` 漏了 `rename_all = "camelCase"`，
+ * 吐出的 `change_pct` 在前端读成 `changePct` 即 undefined，模板里
+ * `.toFixed()` 抛错直接打断 Vue 的 flush 队列，表现为「点订阅源列表不动」。
+ * 现在后端已修正，这里再兜一层：字段名两种都接、非有限数一律丢弃——
+ * 单行脏数据最多让这一行消失，绝不进入模板做数值运算。
+ *
+ * @param raw - 后端返回的单行原始对象
+ * @returns 规整后的行；缺名 / 价格或涨跌幅非有限数时返回 null（该行丢弃）
+ */
+function normalizeTick(raw: RawIndexTick): IndexTick | null {
+  const name = typeof raw?.name === 'string' ? raw.name : ''
+  const price = Number(raw?.price)
+  const changePct = Number(raw?.changePct ?? raw?.change_pct)
+  if (!name || !Number.isFinite(price) || !Number.isFinite(changePct)) return null
+  return { name, price, changePct }
+}
+
+/**
+ * 拉取指数 ticker
+ *
+ * 后端 `market_get_index_ticker` 一次新浪请求返回三条指数；任何失败
+ * （无网络 / 接口 403 / 非响应格式）都静默清空，不弹错不打断。
+ *
+ * @returns 无返回值；结果写入 ticks
+ */
+async function loadTicker(): Promise<void> {
+  try {
+    const raw = await invoke<RawIndexTick[] | null>('market_get_index_ticker')
+    ticks.value = (raw ?? [])
+      .map(normalizeTick)
+      .filter((t): t is IndexTick => t !== null)
+  } catch {
+    ticks.value = []
+  }
+}
+
+/**
+ * 千分位 + 两位小数的行情价格式化（3094.668 → 3,094.67）
+ * @param n - 指数现价
+ * @returns 格式化后的字符串；非有限数回退为占位符
+ */
+function fmt(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+/**
+ * 涨跌幅格式化（正数带 + 号、保留两位、附 %）
+ * @param n - 涨跌幅百分比
+ * @returns 形如 `+1.23%` 的字符串；非有限数回退为占位符
+ */
+function fmtPct(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
+}
+
 /**
  * 触发订阅源刷新
  *
@@ -234,11 +335,18 @@ onMounted(() => {
   })
   // 只观察 html 根节点自身的属性变化（data-theme 切换正是这种变化）
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  void loadTicker()
+  // 5 分钟一轮：与后端价格预警的定时检查同量级，不再加密——ticker 是余光信息
+  tickerTimer = setInterval(() => void loadTicker(), 300_000)
 })
 
 onUnmounted(() => {
   themeObserver?.disconnect()
   themeObserver = null
+  if (tickerTimer) {
+    clearInterval(tickerTimer)
+    tickerTimer = null
+  }
 })
 
 /**
@@ -432,6 +540,41 @@ async function closeApp() {
   flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
+}
+
+/* ── 指数 ticker：金融终端的身份信号 ────────────────────────────────
+   只用字形与颜色，不加底色不加描边——它必须比页签与按钮安静，
+   是"余光里知道大盘在哪一档"，不是"盯着看的仪表盘"。 */
+.tb-ticker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-shrink: 0;
+}
+.tk {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.tk-name {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+/* 价格与涨跌幅走等宽数字：三个指数并排时数字必须纵向成列 */
+.tk-price,
+.tk-chg {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.tk-price { color: var(--text-secondary); }
+/* 涨跌色：--up/--down 语义令牌（中国习惯红涨绿跌），与行情面板同源 */
+.tk-chg.up { color: var(--up); }
+.tk-chg.down { color: var(--down); }
+/* 窄窗口先收 ticker（与 .tb-context 同一断点、同一优先级逻辑） */
+@media (max-width: 1120px) {
+  .tb-ticker { display: none; }
 }
 
 .titlebar-actions { display: flex; gap: var(--sp-1); align-items: center; margin-left: auto; }

@@ -78,3 +78,82 @@ pub async fn fetch_snapshot(symbol: &str) -> Option<Quote> {
         source: "sina".into(),
     })
 }
+
+/// 指数 ticker 单行数据（标题栏行情条专用）
+///
+/// 不复用 [`Quote`]：Quote 不含昨收，算不出涨跌幅；且 ticker 是纯展示、
+/// 不落库，独立小结构更干净。字段经 serde 以 camelCase 暴露给前端。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexTick {
+    /// 指数名（新浪原样返回，如「上证指数」）
+    pub name: String,
+    /// 现价
+    pub price: f64,
+    /// 涨跌幅（百分比，正涨负跌，已按中国习惯由前端上色）
+    pub change_pct: f64,
+}
+
+/// 一次拉取三大 A 股指数的实时涨跌（标题栏 ticker 专用）
+///
+/// 新浪支持一次请求多只标的（`list=sh000001,sz399001,sz399006`），
+/// 指数与个股共用同一套全量字段布局：0=名称 2=昨收 3=现价，
+/// 涨跌幅 = (现价 − 昨收) / 昨收 × 100。
+///
+/// 单只解析失败只跳过该只、不阻塞其余；全部失败返回 `None`——
+/// 前端据此整条隐藏 ticker（无网络 / 接口不可达时标题栏保持安静，不占位）。
+///
+/// # 返回
+/// 最多三条 [`IndexTick`]（上证指数 / 深证成指 / 创业板指，按请求顺序）
+pub async fn fetch_index_ticker() -> Option<Vec<IndexTick>> {
+    let url = "https://hq.sinajs.cn/list=sh000001,sz399001,sz399006";
+    let client = market_client();
+    let resp = client
+        .get(url)
+        .header("Referer", "https://finance.sina.com.cn")
+        .header("User-Agent", "Mozilla/5.0")
+        .send()
+        .await
+        .ok()?;
+    let text = resp.text().await.ok()?;
+    // 多标的响应形如 `var hq_str_sh000001="...";\nvar hq_str_sz399001="...";`
+    // 以分号切段，每段独立解析——一只失败不影响其余
+    let mut out = Vec::new();
+    for seg in text.split(';') {
+        let seg = seg.trim();
+        let start = match seg.find('"') {
+            Some(i) => i,
+            None => continue,
+        };
+        let end = match seg.rfind('"') {
+            Some(i) => i,
+            None => continue,
+        };
+        if end <= start + 1 {
+            continue;
+        }
+        let body = &seg[start + 1..end];
+        if body.is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = body.split(',').collect();
+        if f.len() < 32 {
+            continue;
+        }
+        let name = f[0].trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let price: f64 = f[3].trim().parse().unwrap_or(0.0);
+        let prev: f64 = f[2].trim().parse().unwrap_or(0.0);
+        if price <= 0.0 || prev <= 0.0 {
+            continue;
+        }
+        out.push(IndexTick {
+            name,
+            price,
+            change_pct: (price - prev) / prev * 100.0,
+        });
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
