@@ -43,6 +43,19 @@ export const useEventTypesStore = defineStore('eventTypes', () => {
   )
 
   /**
+   * 事件类型取值 → 中文标签
+   *
+   * 自定义类型由用户录入，标签只能从 `effectiveTypes` 里查，不能写死映射表。
+   * 此前时间线与事件悬浮窗各写一份同样的 find，新增类型时两处都要改。
+   *
+   * @param value - 事件类型枚举值（如 `ma`）
+   * @returns 中文标签；未收录时回退为原值（保证界面不出现空白）
+   */
+  function labelOf(value: string): string {
+    return effectiveTypes.value.find((t) => t.value === value)?.label ?? value
+  }
+
+  /**
    * 从 settings 读取并解析启用的预设领域
    *
    * @returns 无返回值；解析失败（非法 JSON）时退化为空列表
@@ -133,6 +146,7 @@ export const useEventTypesStore = defineStore('eventTypes', () => {
     customTypes,
     loading,
     effectiveTypes,
+    labelOf,
     loadAll,
     loadEnabledDomains,
     loadCustomTypes,

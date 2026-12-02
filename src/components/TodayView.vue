@@ -14,7 +14,7 @@
       <section class="tv-kpi" v-if="stats" aria-label="今日读数">
         <div class="kpi-card" v-for="k in kpis" :key="k.key">
           <span class="kpi-k">{{ k.label }}</span>
-          <span class="kpi-v" :class="k.tone">{{ formatNum(k.value) }}</span>
+          <span class="kpi-v" :class="k.tone">{{ formatInt(k.value) }}</span>
           <span class="kpi-sub">{{ k.sub }}</span>
         </div>
       </section>
@@ -50,7 +50,7 @@
             <header class="spark-head">
               <span class="spark-title">近 7 日新增</span>
               <span class="spark-stat">
-                合计 <b>{{ formatNum(weekTotal) }}</b>
+                合计 <b>{{ formatInt(weekTotal) }}</b>
                 <span class="spark-dot" aria-hidden="true"></span>
                 日均 <b>{{ weekAvg }}</b>
               </span>
@@ -110,6 +110,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useUiStore } from '@/stores/ui'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { DailyCount, TodayStats } from '@/types'
+import { formatInt } from '@/utils/format'
 import TodayOverview from './TodayOverview.vue'
 import TodayBar from './TodayBar.vue'
 
@@ -120,11 +121,6 @@ const workbenchStore = useWorkbenchStore()
 const stats = ref<TodayStats | null>(null)
 /** 近 7 日每日新增（`daily_counts` 返回：连续日期、升序、缺失日已由 SQL 补 0） */
 const daily = ref<DailyCount[]>([])
-
-/** 千分位：KPI 数字要能一眼数位，1284 与 1,284 的读速差很远 */
-function formatNum(n: number): string {
-  return n.toLocaleString('zh-CN')
-}
 
 /**
  * 三张 KPI 卡
@@ -427,7 +423,7 @@ function gotoReview() {
   height: 8px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--tone-ok, var(--primary));
+  background: var(--tone-green);
 }
 .tv-hint {
   margin: 0;

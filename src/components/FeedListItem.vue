@@ -228,8 +228,8 @@ function hideBrokenIcon(e: Event) {
 .feed-item.unread .feed-item-title { font-weight: 600; color: var(--text-primary); }
 /* 选中态：底色与左侧指示条已移除，改由 FeedPanel 里的滑动胶囊统一表达
    （竖条与胶囊会重叠成两道标记，且竖条只对源有效、对标签行无效）。
-   文字取 --cap-active-fg：与胶囊底配套——浅色下胶囊是实色紫罗兰
-   （--cap-solid-bg = --brand-to）、文字纯白；深色下胶囊是淡底、文字保持 --text-primary。 */
+   文字取 --cap-active-fg：与胶囊淡底配套（--cap-solid-bg = --primary-soft），
+   浅色是加深一档的主色、深色是提亮后的主色，两套都在 styles.css 里定义。 */
 .feed-item.active .feed-item-title { color: var(--cap-active-fg); font-weight: 600; }
 
 .feed-item-avatar {

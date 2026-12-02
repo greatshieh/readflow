@@ -125,6 +125,7 @@ import { groupByDate, groupByTag, type ArticleGroup } from '@/utils/articleGroup
 import { clearThumbnailCache } from '@/utils/articleThumb'
 import ArticleListItem from './ArticleListItem.vue'
 import ArticleListSkeleton from './ArticleListSkeleton.vue'
+import { useScopedTimers } from '@/composables/useScopedTimers'
 import ArticleListToolbar from './ArticleListToolbar.vue'
 import TodayBar from './TodayBar.vue'
 import TodayOverview from './TodayOverview.vue'
@@ -144,31 +145,12 @@ const toast = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 /**
- * 组件内在途定时器的句柄
+ * 提示复位与搜索防抖的定时器句柄
  *
- * 提示与搜索防抖都靠 `setTimeout` 到期复位 / 触发，统一登记以便卸载时一次性清空
- * ——尤其是搜索防抖：组件销毁后仍可能补发一次后端检索请求。
+ * 统一登记以便卸载时一次性清空——尤其是搜索防抖：组件销毁后
+ * 仍可能补发一次后端检索请求（见 useScopedTimers）。
  */
-const timers: ReturnType<typeof setTimeout>[] = []
-
-/**
- * 登记一个延时回调并返回句柄
- *
- * @param fn - 到期执行的回调
- * @param delay - 延迟毫秒数
- * @returns 定时器句柄（需要提前取消时交给 `clearTimeout`）
- */
-function schedule(fn: () => void, delay: number) {
-  const id = setTimeout(fn, delay)
-  timers.push(id)
-  return id
-}
-
-// 卸载时清空全部在途定时器：既防状态写入已销毁组件，也避免防抖补发无意义的后端请求
-onUnmounted(() => {
-  timers.forEach(clearTimeout)
-  timers.length = 0
-})
+const { schedule } = useScopedTimers()
 
 /**
  * 显示一条短暂的操作反馈
@@ -827,7 +809,7 @@ onUnmounted(() => {
 }
 
 /* 日期分组头：小号灰字 + 浅底，扫读时快速定位时间段，吸顶在列表滚动区。
-   面板已是半透明玻璃，故底色必须用**不透明**色：半透明色会让下方条目从分组头里透出来，
+   面板表面接近纸色，故底色必须用**不透明**色：半透明色会让下方条目从分组头里透出来，
    滚动时形成一片糊影。 */
 .date-group-header {
   /* 左内边距 16px = 卡片外边距 4 + 卡片左内边距 12，

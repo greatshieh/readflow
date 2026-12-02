@@ -22,7 +22,7 @@
       <template v-else>
         <!-- 实时快照（新浪免 token 默认源） -->
         <div class="mp-snapshot">
-          <div class="mp-price" :class="priceClass">{{ snapshot ? fmt(snapshot.close) : '—' }}</div>
+          <div class="mp-price" :class="priceClass">{{ snapshot ? formatPrice(snapshot.close) : '—' }}</div>
           <div class="mp-sub" v-if="snapshot">更新于 {{ snapshot.tradeDate }}</div>
           <div class="mp-sub mp-warn" v-else>实时快照暂不可达（需联网且新浪可访问）</div>
         </div>
@@ -37,9 +37,9 @@
           <div class="mp-section">
             <div class="mp-h">财务快照</div>
             <div v-if="fundamental" class="mp-fund">
-              <span>PE(TTM) {{ fmt(fundamental.peTtm) }}</span>
-              <span>PB {{ fmt(fundamental.pb) }}</span>
-              <span>总市值 {{ fmt(fundamental.totalMv) }} 万</span>
+              <span>PE(TTM) {{ formatPrice(fundamental.peTtm) }}</span>
+              <span>PB {{ formatPrice(fundamental.pb) }}</span>
+              <span>总市值 {{ formatPrice(fundamental.totalMv) }} 万</span>
             </div>
             <div v-else class="mp-sub">暂无（请先「同步行情」）</div>
             <button class="btn" @click="sync">同步行情</button>
@@ -61,7 +61,7 @@
             </svg>
             <ul v-if="quotes.length" class="mp-quotes">
               <li v-for="q in quotes" :key="q.tradeDate">
-                <span>{{ q.tradeDate }}</span><span class="mp-num">{{ fmt(q.close) }}</span>
+                <span>{{ q.tradeDate }}</span><span class="mp-num">{{ formatPrice(q.close) }}</span>
               </li>
             </ul>
             <div v-else class="mp-sub">暂无（请先「同步行情」）</div>
@@ -106,7 +106,7 @@
           </div>
           <ul v-if="alerts.length" class="mp-alerts">
             <li v-for="a in alerts" :key="a.id">
-              <span class="mp-alert-rule">{{ a.symbol }} {{ a.op }} {{ fmt(a.price) }}</span>
+              <span class="mp-alert-rule">{{ a.symbol }} {{ a.op }} {{ formatPrice(a.price) }}</span>
               <!-- 上次触发时间：一条永远不触发的规则与一个坏掉的功能，
                    用户从界面上是分不出来的，这里补上这个信号 -->
               <span class="mp-alert-time" :title="a.lastTriggered ? '上次触发时间' : '规则尚未触发过'">
@@ -127,6 +127,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { formatPrice } from '@/utils/format'
 
 const props = defineProps<{
   /** 实体 ID（来自实体仪表盘） */
@@ -203,11 +204,6 @@ const alertOp = ref('>')
 const alertPrice = ref<number>(0)
 /** 「立即检查」进行中：防连点（一次检查会发网络请求） */
 const checking = ref(false)
-
-/** 数值格式化：0/NaN 显示 — */
-function fmt(n: number): string {
-  return n && !Number.isNaN(n) ? n.toFixed(2) : '—'
-}
 
 /**
  * 把后端返回的 UTC 时间串格式化为「MM-DD HH:mm」本地时间

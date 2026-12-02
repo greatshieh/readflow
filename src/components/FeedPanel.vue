@@ -129,7 +129,7 @@
         />
         <span class="sel-count">{{ selectedIds.size }} 已选</span>
         <span class="tool-spacer"></span>
-        <!-- 移动到文件夹：浮层复用「更多」菜单的玻璃面板样式，目标列表按文件夹动态生成 -->
+        <!-- 移动到文件夹：浮层复用「更多」菜单的面板样式，目标列表按文件夹动态生成 -->
         <div class="more-menu-wrap" ref="moveMenuRef">
           <button
             class="tool-btn"
@@ -1073,7 +1073,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => {
  * @returns 无返回值
  */
 function onFeedContextMenu(feed: Feed, e: MouseEvent | KeyboardEvent) {
-  // 两个浮层互斥：底部「更多」菜单留着的话，会与本菜单同屏出现两个玻璃面板
+  // 两个浮层互斥：底部「更多」菜单留着的话，会与本菜单同屏出现两个浮层面板
   showMoreMenu.value = false
   const viaKeyboard = !(e instanceof MouseEvent)
   let x: number
@@ -1112,7 +1112,7 @@ function closeCtxMenu() {
  * 执行右键菜单里的一项
  *
  * 先关菜单再执行：动作可能打开弹窗（编辑订阅）或弹确认框，
- * 菜单留到那时才关会在弹窗之上残留一层玻璃面板。
+ * 菜单留到那时才关会在弹窗之上残留一层浮层面板。
  *
  * @param key - 菜单项 key；「移动到文件夹」的子项形如 `move:<folderId>`
  * @returns 无返回值；Promise 在动作完成后 resolve
@@ -1591,8 +1591,8 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 .tag-row.active .tag-row-name { color: var(--cap-active-fg); font-weight: 600; }
-/* 选中态未读点取品牌紫罗兰，与订阅源条目的选中文字同源 */
-.tag-row.active .tag-row-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-from) 28%, transparent); }
+/* 选中态未读点取品牌色，与订阅源条目的选中文字同源 */
+.tag-row.active .tag-row-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 28%, transparent); }
 
 /* ─── 底部工具条（单行图标） ─────────────────────────────────────────────────
    替代原先 4 个整行按钮（~170px）：一行 ~46px，列表区多出约 130px 纵向空间。
@@ -1602,10 +1602,10 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3);
-  border-top: 1px solid var(--glass-hair);
-  /* 透明：面板已是玻璃，实色底会把玻璃截断成上下两段。
+  border-top: 1px solid var(--float-edge);
+  /* 透明：面板已是统一表面，实色底会把表面截断成上下两段。
      上边缘补一道内高光，代替原先靠 --surface 拉开的那层关系。 */
-  box-shadow: inset 0 1px 0 var(--glass-hi);
+  box-shadow: inset 0 1px 0 var(--float-hi);
   background: transparent;
 }
 .tool-btn {
@@ -1705,13 +1705,11 @@ onUnmounted(() => {
   position: fixed;
   transform: translateY(calc(-100% - 8px));
   min-width: 160px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-lg);
   box-shadow:
-    inset 0 1px 0 var(--glass-hi),
+    inset 0 1px 0 var(--float-hi),
     var(--shadow-pop);
   padding: var(--sp-05);
   display: flex;
@@ -1739,7 +1737,7 @@ onUnmounted(() => {
   width: 100%;
 }
 .dropdown-item:hover {
-  /* 主题色淡底而非中性灰：菜单底是玻璃，中性灰叠在上面显脏；
+  /* 主题色淡底而非中性灰：菜单底是浮层表面，中性灰叠在上面显脏；
      且与选中胶囊共用 --cap-hover-bg，两处 hover 是同一套语言。 */
   background: var(--cap-hover-bg);
   color: var(--primary);

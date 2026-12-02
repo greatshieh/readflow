@@ -333,7 +333,9 @@ onBeforeUnmount(deactivate)
   align-items: center;
   justify-content: center;
   background: var(--overlay-scrim);
-  /* 遮罩也要压暗 + 模糊，才能让弹窗"浮起来"；4px 太浅、玻璃感出不来 */
+  /* 遮罩是半透明的，模糊在它上面**有效**：把底下的界面糊成纹理，
+     弹窗才真正"浮起来"（4px 太浅，出不来退后感）。浮层本身是实心，
+     不需要模糊——见 --float-bg 处的说明。 */
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   opacity: 0;
@@ -401,25 +403,23 @@ onBeforeUnmount(deactivate)
   /* 除 zoom：面板的宽高上限是相对视口的，缩放后要按同一比例反算才不会越界 */
   max-width: calc(92vw / var(--ui-zoom, 1));
   max-height: calc(86vh / var(--ui-zoom, 1));
-  /* 玻璃化：比面板玻璃更实（--glass-strong），因为弹窗是**浮在最上层**的聚焦层，
-     需要比下层玻璃更明确边界；模糊半径也更大（28 vs 20px），视觉上"更靠近眼睛"。 */
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  /* 比面板更亮一档（--float-bg）：弹窗是**浮在最上层**的聚焦层，
+     边界必须比下层更明确；投影也加重一档，视觉上"更靠近眼睛"。 */
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   /* 弹窗圆角 16px（--r-panel）。**不要用 --shell-r**：外壳满窗后那个令牌是 0，
      用了会让弹窗变直角。 */
   border-radius: var(--r-panel);
-  /* 与其余浮层同一套口径：外圈 --glass-hair 定形，顶边一道 --glass-hi 内高光
+  /* 与其余浮层同一套口径：外圈 --float-edge 定形，顶边一道 --float-hi 内高光
      给"厚度"，最外层 --shadow-pop 负责浮起。命令面板、右键菜单、tooltip、
      订阅栏的「更多」菜单都是这两层。
 
      此前这里是 `border` + `inset 0 0 0 1px var(--shell-border)`：内外两道 1px
      线紧挨着画，2px 宽的边上出现两种颜色；而且 --shell-border 是**外壳**的
      发丝线（= var(--border)），它不该出现在浮层上——浮层浮在内容之上，
-     边界要读成"玻璃的边缘"，不是"窗口的分隔线"。 */
+     边界要读成"浮层的边缘"，不是"窗口的分隔线"。 */
   box-shadow:
-    inset 0 1px 0 var(--glass-hi),
+    inset 0 1px 0 var(--float-hi),
     var(--shadow-pop);
   overflow: hidden;
   outline: none;

@@ -2,9 +2,9 @@
   <!--
     命令面板：Ctrl/⌘+K 全局唤起的搜索与跳转。
 
-    遮罩与面板是**两级不同的玻璃**——遮罩 blur(10px)+降饱和+压暗，让整窗退到后面；
-    面板自身 blur(16px)+提饱和，是画面里最"厚"的一层玻璃，从而成为唯一清晰物。
-    两级模糊量必须拉开，否则面板会和背景一样糊，读不出层级。
+    遮罩与面板承担**两级不同的退后**——遮罩 blur(8px) + 压暗，让整窗退到后面；
+    面板是实心浮层表面（不叠模糊），靠亮度与描边成为画面里唯一清晰物。
+    模糊只留在遮罩上：浮层底不透明，再叠 blur 既看不见效果，又白白多一层合成。
   -->
   <Teleport to="body">
     <transition name="pal">
@@ -842,15 +842,15 @@ onUnmounted(() => {
   padding-top: 12vh;              /* 面板落在视觉中线偏上，符合命令面板惯例 */
   /* 用 --overlay-scrim（0.4 黑）而非 --scrim-heavy（0.82）：
      后者是给**全屏灯箱**（图片预览）设计的，那种场景画面只有一个主体、
-     必须彻底压暗环境。而玻璃面板自身就是视觉主角，若底下压 0.82 黑，
-     面板的白色玻璃（--glass-strong 74% 白）叠上去也只有约 #e4e4e4 的灰，
-     深色标题压在上面虽仍可读，但整块玻璃失去"亮"的质感、看起来像脏灰塑料。 */
+     必须彻底压暗环境。而命令面板自身就是视觉主角，若底下压 0.82 黑，
+     近白的面板会失去"亮"的质感、看起来像一块脏灰塑料。 */
   background: var(--overlay-scrim);
+  /* 遮罩半透明，模糊有效；面板本身是实心表面，不再叠模糊 */
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
-/* ── 面板：比遮罩更模糊、更饱和 = 画面里最"厚"的一层玻璃 ────────── */
+/* ── 面板：浮层最厚的一层，实心表面 + 精密描边，靠加光表达边缘厚度 ── */
 .pal {
   width: 620px;
   max-width: calc(100vw - 48px);
@@ -859,18 +859,15 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--r-panel);
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  /* 命令面板是浮在最上层、承载全局搜索的聚焦层，玻璃要比普通弹窗更实一档 */
-  -webkit-backdrop-filter: blur(16px);
-  /* 外框用 --glass-hair（冷蓝灰）而非 --glass-hi（白）：
-     浅色主题下面板底已是 #f6f7f7，白描边落上去**完全看不见**，
-     面板与背后界面糊成一片，正是"输入框边框是白色的、没有区分"的来源。
-     玻璃厚度改由上下两道的inset 高光承担（暗色下仍主要靠 --glass-hi）。 */
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  /* 外框用 --float-edge（冷蓝灰）而非 --float-hi（白）：
+     浮层底已是纯白，白描边落上去**完全看不见**，面板与背后界面糊成一片，
+     正是"输入框边框是白色的、没有区分"的来源。
+     边缘厚度改由上下两道的 inset 加光承担。 */
+  border: 1px solid var(--float-edge);
   box-shadow:
-    inset 0 1px 0 var(--glass-hi),
-    inset 0 -1px 0 var(--glass-lo),
+    inset 0 1px 0 var(--float-hi),
+    inset 0 -1px 0 var(--float-lo),
     var(--shadow-pop);
 }
 
@@ -883,8 +880,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--sp-15);
   padding: var(--sp-4) var(--sp-5);
-  background: var(--glass-head-bg);
-  border-bottom: 1px solid var(--glass-divider);
+  background: var(--float-head-bg);
+  border-bottom: 1px solid var(--float-divider);
   flex-shrink: 0;
 }
 /* secondary 而非 tertiary：面板底近白，tertiary 在上面只有 2.7:1 */
@@ -903,7 +900,7 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 .pal-head input::placeholder { color: var(--text-secondary); opacity: 0.75; }
-/* 检索模式标签：标题段用中性色，全文段用品牌紫罗兰（与文章列表的胶囊描边同源） */
+/* 检索模式标签：标题段用中性色，全文段用品牌色（与文章列表的胶囊描边同源） */
 .pal-mode {
   flex-shrink: 0;
   font-size: var(--fs-xs);
@@ -916,7 +913,7 @@ onUnmounted(() => {
 .pal-mode.full { background: var(--cap-accent-bg); color: var(--cap-accent-line); }
 
 /* ── 结果区 ───────────────────────────────────────────── */
-/* 结果区：比面板底**压深**一档（--glass-body-bg），使"输入区/ 结果区"
+/* 结果区：比面板底**压深**一档（--float-body-bg），使"输入区/ 结果区"
    除了分隔线之外还有底色差。浅色主题下靠加深而非加白——面板已接近白，
    加白等于没加。 */
 .pal-body {
@@ -924,7 +921,7 @@ onUnmounted(() => {
   min-height: 0;
   overflow-y: auto;
   padding: var(--sp-2);
-  background: var(--glass-body-bg);
+  background: var(--float-body-bg);
   /* 必须是结果行的 offsetParent：ensureVisible 用 offsetTop 量行相对滚动容器的位置。
      不加这句，offsetTop 会以 .pal-scrim 为基准、把头部高度也算进去，滚动量就偏了。
      与 FeedPanel 的 .feed-list 是同一个约定（胶囊测距也靠它）。 */
@@ -947,7 +944,7 @@ onUnmounted(() => {
 }
 
 .pal-list { list-style: none; }
-/* 高亮项：比 .pal-row 再实一档的白，让"当前选中"在玻璃上有明确落点 */
+/* 高亮项：比 .pal-row 再实一档的底，让"当前选中"在浮层上有明确落点 */
 .pal-row {
   display: flex;
   align-items: flex-start;
@@ -958,18 +955,18 @@ onUnmounted(() => {
   transition: background var(--dur) var(--ease);
 }
 /* 两态都用**半透明**色，不要用 --surface（不透明纯白）：
-   面板底已是 74% 白玻璃，再叠不透明白块会把它"挖穿"一块，
+   浮层底已是纯白，再叠一块不透明的白会把它"挖穿"，
    高亮行反而比周围更亮、显得脏，且下方文字对比度骤降。 */
 .pal-row:hover { background: var(--pal-row-hover); }
 .pal-row.on {
-  /* 用 --cap-accent-bg 而非 --cap-solid-bg：后者在浅色主题下是**实色紫罗兰**
-     （--brand-to），面板里的深色标题压上去会读不清。命令面板是浮层、
-     不需要"实体色块"那种强锚定，描边 + 淡底已足够表达选中。 */
+  /* 用 --cap-accent-bg 而非 --cap-solid-bg：后者是主色淡底偏实，
+     压在浮层里会与标题争夺注意力。命令面板不需要"实体色块"那种强锚定，
+     描边 + 淡底已足够表达选中。 */
   /* 20% 品牌色底 + 58% 描边：面板底已是近白，用列表里的 12%/42% 会弱到看不见。 */
-  background: color-mix(in srgb, var(--brand-from) 20%, transparent);
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--brand-from) 58%, transparent),
-    inset 0 1px 0 var(--glass-hi);
+    inset 0 0 0 1px color-mix(in srgb, var(--brand) 58%, transparent),
+    inset 0 1px 0 var(--float-hi);
 }
 
 .pal-av {
@@ -1011,20 +1008,20 @@ onUnmounted(() => {
 .pal-snippet {
   font-size: var(--fs-xs);
   line-height: 1.5;
-  /* 用 secondary 而非 tertiary：面板底是浅色玻璃，tertiary 在上面余光一扫
+  /* 用 secondary 而非 tertiary：浮层底接近纯白，tertiary 在上面余光一扫
      几乎读不出来（不是对比度不达标，而是字太小、颜色太淡）。 */
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 命中高亮：与品牌紫罗兰同源，是画面里仅有的两处饱和色之一 */
+/* 命中高亮：与品牌色同源，是画面里仅有的两处饱和色之一 */
 .pal-snippet :deep(mark), .pal-title :deep(mark) {
-  /* 实色品牌紫罗兰底 + --cap-active-fg 文字（浅色为纯白、深色为主题文字色），
+  /* 实色品牌底 + --cap-active-fg 文字（浅色为加深主色、深色为提亮主色），
      而不是 --cap-accent-bg（淡底）：
      面板已是近白色，12% 品牌色落在上面几乎看不出"命中"，
      搜索结果里最该被一眼看到的位置反而最弱。 */
-  background: var(--brand-from);
+  background: var(--brand);
   color: var(--cap-active-fg);
   border-radius: 2px;
   box-shadow: inset 0 -1px 0 var(--cap-accent-line);
@@ -1052,8 +1049,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--sp-4);
   padding: var(--sp-15) var(--sp-5);
-  border-top: 1px solid var(--glass-divider);
-  background: var(--glass-head-bg);
+  border-top: 1px solid var(--float-divider);
+  background: var(--float-head-bg);
   font-size: var(--fs-xs);
   color: var(--text-secondary);
   flex-shrink: 0;

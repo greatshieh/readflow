@@ -431,7 +431,7 @@ watch(
 
 .cv-add {
   padding: var(--sp-3);
-  border: 1px solid var(--glass-hair);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-md);
   background: var(--fill);
 }
@@ -488,7 +488,7 @@ watch(
 }
 .cv-item {
   padding: var(--sp-3);
-  border: 1px solid var(--glass-hair);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-md);
   background: var(--fill);
 }
@@ -559,7 +559,7 @@ watch(
 .cv-edit {
   margin-top: var(--sp-3);
   padding-top: var(--sp-3);
-  border-top: 1px dashed var(--glass-hair);
+  border-top: 1px dashed var(--float-edge);
 }
 .cv-edit-grid {
   display: grid;

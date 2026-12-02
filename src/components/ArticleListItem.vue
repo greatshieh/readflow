@@ -233,7 +233,7 @@ function onPreferenceClick(preference: 'like' | 'skip') {
 /* hover 底色已移除：改由 ArticleColumn 里的 hover 胶囊表达（与选中胶囊同几何）。
    连带移除原先的 translateY(-1px) 抬升：条目一旦位移，就与静止的胶囊错开，
    抬升表达的那点"质感"不值得换来 hover 与 active 不对齐。
-   选中态的浮起卡面与左侧竖条也已移除，统一由紫罗兰胶囊表达。 */
+   选中态的浮起卡面与左侧竖条也已移除，统一由主色胶囊表达。 */
 .article-item:active { transform: scale(0.985); }
 /* 未读标题 600 / 已读 400 + 次级色：字重差是"这条读没读过"的第一线索，
    也是唯一的非颜色线索（色弱用户靠它）；标题色是第二条。 */

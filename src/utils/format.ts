@@ -2,15 +2,19 @@
  * 展示层格式化工具
  *
  * # 职责
- * 提供纯函数式的展示格式化能力：相对时间、完整日期时间。
- * 对外导出 `formatDistance` / `formatFullDate`，
- * 主要被 `components/ArticleColumn.vue`（文章列表）与 `components/ContentColumn.vue`（正文）等界面消费。
+ * 提供纯函数式的展示格式化能力：相对时间、完整日期时间、千分位整数、两位小数价格、带符号百分比。
+ * 主要被列表、正文、状态栏、行情面板与标题栏 ticker 消费。
  *
  * # 设计意图
  * - **纯函数、无副作用**：不依赖 Pinia、不触后端、不读全局状态，
  *   因此可以安全地在模板、computed 中被高频调用。
  * - **本地化写死为 zh-CN**：ReadFlow 面向中文阅读场景，文案与日期格式统一使用
  *   中文习惯（"3 分钟前"、"2024/01/15 14:30"），不随浏览器语言漂移。
+ *   千分位例外——数字分组用 en-US 的 `1,284` 写法，与中文语境的阅读习惯一致，
+ *   且不受运行环境 locale 影响（`toLocaleString('zh-CN')` 的归组符号随 ICU 版本漂移，
+ *   曾出现同一界面里同时存在 `1,284` 与 `1284`）。
+ * - **数值格式化只有这一处出口**：涨跌、报价、计数此前在 5 个组件里各写一份，
+ *   同一屏上出现过 `+1.2%` / `+1.20%` 两种精度。新增数值展示请复用本文件。
  * - **只做"必要的数据处理"**：这些转换属于展示层必需，
  *   符合"前端只做展示 + 必要数据处理"的架构规则，不涉及任何业务数据获取。
  *
@@ -19,6 +23,8 @@
  *   本地时区解析，因此展示结果为本地时间，这是预期行为。
  * - `formatDistance` 以 `now - date` 计算差值：若传入未来时间会得到负数，
  *   从而落到"刚刚"分支，属于既有实现的边界行为。
+ * - 三个数值格式化函数对非有限数（`NaN` / `Infinity` / `undefined` 强转结果）一律返回 `—`，
+ *   不做静默补零：缺数据与真值 0 在金融语境里是两回事。
  */
 
 /**
@@ -83,4 +89,48 @@ export function formatFullDate(dateStr: string): string {
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
   return `${shortDate(date)} ${hh}:${mm}`
+}
+
+/**
+ * 千分位整数（1284 → 1,284）
+ *
+ * 用于计数类展示：未读数、今日新增、字数。千分位让四位数以上能一眼数位，
+ * `1284` 与 `1,284` 的读速差很远，状态栏与 KPI 卡的刷新感知依赖它。
+ *
+ * @param n - 原始数值
+ * @returns 带千分位的整数字符串；非有限数返回 `—`
+ */
+export function formatInt(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  return n.toLocaleString('en-US')
+}
+
+/**
+ * 两位小数价格（3094.668 → 3,094.67）
+ *
+ * # 为什么 0 也返回 `—`
+ * 行情接口缺快照时后端给的是 `0` 而不是 `null`（新浪解析失败、节假日未开盘）。
+ * 若照常渲染成 `0.00`，界面会声称"这只股票价格是零"——比留白更糟。
+ * 真实证券价格不存在 0，因此这里把 0 与缺数据视为同一件事。
+ *
+ * @param n - 价格 / 指数点位 / 收盘价
+ * @returns 千分位 + 两位小数；非有限数或 0 返回 `—`
+ */
+export function formatPrice(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return '—'
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+/**
+ * 带符号百分比（1.234 → +1.23%）
+ *
+ * 正数显式补 `+`、负数由 `toFixed` 自带 `-`。两位小数是全应用统一的涨跌精度：
+ * 精度混用（`+1.2%` 与 `+1.20%` 并排）会让同一块面板读起来像两个数据源。
+ *
+ * @param n - 百分比数值（已 ×100，如 1.23 表示 1.23%）
+ * @returns 形如 `+1.23%` / `-0.45%`；非有限数返回 `—`
+ */
+export function formatPct(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
 }

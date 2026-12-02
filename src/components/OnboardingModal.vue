@@ -130,7 +130,7 @@ function jump(event: string): void {
   /* 面板是 max-height:86vh + overflow:hidden，自己并不滚。引导文案在 1366×768 或
      系统缩放 150% 下会超出，超出部分直接消失且滚不到。整块成为滚动容器即可滚到底
      （导航按钮随之滚入视野、可见可点）。
-     没有做成"只滚动中间、导航吸底"：那需要 position:sticky + 玻璃底色覆盖，
+     没有做成"只滚动中间、导航吸底"：那需要 position:sticky + 实心底色覆盖，
      在这个短内容场景里收益不抵风险。 */
   flex: 1 1 auto;
   min-height: 0;
@@ -147,7 +147,7 @@ function jump(event: string): void {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--glass-hair);
+  background: var(--float-edge);
   /* 步骤切换属于 T2「状态」档，不是 T1 悬停档 */
   transition: background var(--m-state) var(--m-ease-out);
 }

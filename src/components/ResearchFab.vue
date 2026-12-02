@@ -19,7 +19,7 @@
       <p class="rp-msg" :class="{ err: extractError }" v-if="extractMsg">{{ extractMsg }}</p>
       <div class="rp-body" v-if="events.length > 0">
         <div v-for="ev in events" :key="ev.id" class="rp-event">
-          <span class="rp-dot" :class="`et-${ev.event_type}`" :title="eventTypeLabel(ev.event_type)"></span>
+          <span class="rp-dot" :class="`et-${ev.event_type}`" :title="eventTypesStore.labelOf(ev.event_type)"></span>
           <span class="rp-fact">{{ ev.fact }}</span>
         </div>
       </div>
@@ -150,10 +150,6 @@ const extractEmptyHint = computed(() =>
  * @param type - 事件类型枚举值
  * @returns 中文标签；未知类型原样返回
  */
-function eventTypeLabel(type: string): string {
-  return eventTypesStore.effectiveTypes.find((t) => t.value === type)?.label ?? type
-}
-
 /**
  * 加载指定文章的事件列表
  *

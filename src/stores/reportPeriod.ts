@@ -129,29 +129,6 @@ export function compactPeriodSpan(kind: string, periodStart: string): string {
   return `${start.getMonth() + 1}月${start.getDate()}日`
 }
 
-/**
- * 上下文栏用的紧凑期号标签（跨度 + 类别词）
- *
- * # 为什么不复用 `periodLabel`
- * 后者输出「2026年10月30日 周五」（11 个字）。上下文栏只有 36px 高，还要同时放
- * AI 标题，期号多占的每个字都是从标题里抢来的（DESIGN §5.4）。
- *
- * # 与 `compactPeriodSpan` 的关系
- * 就是"跨度 + 空格 + 类别词"的组合，**三档输出与拆分前逐字一致**
- * （`10月30日 日报` / `10.26 – 11.01 周报` / `2026年10月 月报`）。
- * 栏本身不再用它（它要两段分开控制收缩），保留下来的原因是它是这份格式的
- * 公共出口：导出 / 文档 / 将来的列表卡片引用的是"一整句期号"这件事。
- *
- * @param kind - 周期粒度（`PeriodSummary.kind` 原样传入，后端是字符串）
- * @param periodStart - 该期起点（按**本地时区**取日期）
- * @returns 见上；日期无法解析时只返回类别词（如「日报」）
- */
-export function compactPeriodLabel(kind: string, periodStart: string): string {
-  const span = compactPeriodSpan(kind, periodStart)
-  const word = periodKindLabel(normalizePeriodKind(kind))
-  return span ? `${span} ${word}` : word
-}
-
 /** `focusReport` 失败的两种类别 */
 type FocusReportFailure = 'missing' | 'list'
 

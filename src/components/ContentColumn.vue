@@ -1034,7 +1034,7 @@ onUnmounted(() => {
   overflow: hidden;
   /* 正文区用 --read-bg 而非 --surface：深色下必须比侧栏更暗一档，
      让阅读区"沉"到界面之下。正文面积是侧栏三倍，与侧栏同色会显得整块贴脸。
-     这里也刻意**不做玻璃化**——玻璃的背景光斑干扰会被正文面积放大三倍，
+     这里也刻意**不叠浮层表面**——任何透光与装饰在正文面积上都会放大三倍，
      长文阅读时文字底下有明暗在动。 */
   background: var(--read-bg);
   color: var(--read-fg);
@@ -1090,17 +1090,12 @@ onUnmounted(() => {
   padding: var(--sp-4) 0;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  /* 与 .content-column 同一底色：正文区不再是玻璃，这层若留 --surface 会在
+  /* 与 .content-column 同一底色：正文区是纸面而非浮层，这层若留 --surface 会在
      深色下与容器不同色，凭空多出一条分界 */
   background: var(--read-bg);
   max-width: var(--read-max);
   margin: 0 auto;
   width: 100%;
-  transition: box-shadow var(--dur) var(--ease);
-}
-/* 正文离开顶端时浮起一条向下投影：头部像「压在内容之上」而不是平铺，层次更分明 */
-.content-head.head-elevated {
-  box-shadow: 0 1px 0 var(--border), 0 10px 18px -12px rgba(0, 0, 0, 0.22);
 }
 .content-title {
   font-size: calc(24px * var(--reading-scale, 1));

@@ -117,9 +117,9 @@
             <span
               class="event-type"
               :class="`type-${ev.event_type}`"
-              :title="typeLabel(ev.event_type)"
+              :title="eventTypesStore.labelOf(ev.event_type)"
             >
-              {{ typeLabel(ev.event_type) }}
+              {{ eventTypesStore.labelOf(ev.event_type) }}
             </span>
             <span class="expand-arrow">{{ expandedEventId === ev.id ? '▾' : '▸' }}</span>
             <button
@@ -256,6 +256,7 @@ import { useOriginTrailStore, type OriginRestore, type OriginRestoreResult } fro
 import { useThesesStore, type EvidenceStance } from '@/stores/theses'
 import { useToastStore } from '@/stores/toast'
 import { timelineLabel } from '@/utils/originLabel'
+import { formatPct } from '@/utils/format'
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import { restoreScrollTop } from '@/utils/scrollRestore'
 import { showConfirm } from '@/stores/modal'
@@ -467,10 +468,6 @@ const SENTIMENT_CLASSES: Record<string, string> = {
 /**
  * 获取事件类型的中文标签
  */
-function typeLabel(type: string): string {
-  return eventTypesStore.effectiveTypes.find((t) => t.value === type)?.label ?? type
-}
-
 /**
  * 获取情感的中文标签
  */
@@ -507,16 +504,14 @@ function hasMarket(id: number): boolean {
  * 把后者显示成前者会让用户以为"这条新闻市场毫无反应"。
  */
 function marketText(id: number): string {
-  const v = reactionOf(id)?.dayChange
-  if (v === null || v === undefined) return '—'
-  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+  return formatPct(reactionOf(id)?.dayChange ?? NaN)
 }
 
 /** 5 日累计文案 */
 function winText(id: number): string {
   const v = reactionOf(id)?.window5d
   if (v === null || v === undefined) return '数据不足 5 天'
-  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+  return formatPct(v)
 }
 
 /**

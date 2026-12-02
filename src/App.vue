@@ -373,18 +373,6 @@ function focusSearchBox() {
   document.querySelector<HTMLInputElement>('.tb-search input')?.focus()
 }
 
-/** 切换书签视图（`b` 的对称动作见 toggleUnreadView） */
-function toggleBookmarkedView() {
-  articlesStore.setViewFilter(
-    articlesStore.viewFilter === 'bookmarked' ? 'all' : 'bookmarked'
-  )
-}
-
-/** 切换未读视图（ViewFilter 现含 'unread'，与书签视图同为正反开关） */
-function toggleUnreadView() {
-  articlesStore.setViewFilter(articlesStore.viewFilter === 'unread' ? 'all' : 'unread')
-}
-
 /**
  * 回到全部文章视图
  *
@@ -495,8 +483,8 @@ const ACTIONS: Record<string, () => void> = {
   m: markAllReadCurrent,
   // ---- 视图 ----
   '/': focusSearchBox,
-  b: toggleBookmarkedView,
-  u: toggleUnreadView,
+  b: () => articlesStore.toggleViewFilter('bookmarked'),
+  u: () => articlesStore.toggleViewFilter('unread'),
   g: gotoAllArticles,
   f: () => uiStore.toggleFocusMode(),
   d: () => uiStore.toggleGraphView(),

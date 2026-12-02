@@ -243,7 +243,7 @@ watch(
   margin-bottom: var(--sp-2);
 }
 
-/* 重算提示条：半透明胶囊悬浮在画布顶部居中，玻璃质感与面板一致 */
+/* 重算提示条：半透明胶囊悬浮在画布顶部居中，与浮层同一套视觉语言 */
 .graph-reloading-chip {
   position: absolute;
   top: var(--sp-3);

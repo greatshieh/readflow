@@ -55,9 +55,9 @@
     <div v-if="ticks.length" class="tb-ticker" aria-label="指数行情">
       <span class="tk" v-for="t in ticks" :key="t.name">
         <span class="tk-name">{{ t.name }}</span>
-        <span class="tk-price">{{ fmt(t.price) }}</span>
+        <span class="tk-price">{{ formatPrice(t.price) }}</span>
         <span class="tk-chg" :class="t.changePct > 0 ? 'up' : t.changePct < 0 ? 'down' : ''">
-          {{ fmtPct(t.changePct) }}
+          {{ formatPct(t.changePct) }}
         </span>
       </span>
     </div>
@@ -142,6 +142,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useFeedsStore } from '@/stores/feeds'
 import { useUiStore, type MainView, type Space } from '@/stores/ui'
 import { applyAppearance } from '@/utils/appearance'
+import { formatPrice, formatPct } from '@/utils/format'
 
 /**
  * 订阅源 store 实例（标题栏中部的数据来源）
@@ -221,34 +222,6 @@ const ticks = ref<IndexTick[]>([])
 /** 轮询定时器句柄（onUnmounted 清理，防止窗口级组件泄漏后仍发请求） */
 let tickerTimer: ReturnType<typeof setInterval> | null = null
 
-/** 后端原始行：字段名以 camelCase 为准，同时容忍 snake_case（旧二进制 / 回滚场景） */
-interface RawIndexTick {
-  name?: unknown
-  price?: unknown
-  changePct?: unknown
-  change_pct?: unknown
-}
-
-/**
- * 把一行后端数据规整成可渲染的 IndexTick
- *
- * 字段名做过一次踩坑：后端 `IndexTick` 漏了 `rename_all = "camelCase"`，
- * 吐出的 `change_pct` 在前端读成 `changePct` 即 undefined，模板里
- * `.toFixed()` 抛错直接打断 Vue 的 flush 队列，表现为「点订阅源列表不动」。
- * 现在后端已修正，这里再兜一层：字段名两种都接、非有限数一律丢弃——
- * 单行脏数据最多让这一行消失，绝不进入模板做数值运算。
- *
- * @param raw - 后端返回的单行原始对象
- * @returns 规整后的行；缺名 / 价格或涨跌幅非有限数时返回 null（该行丢弃）
- */
-function normalizeTick(raw: RawIndexTick): IndexTick | null {
-  const name = typeof raw?.name === 'string' ? raw.name : ''
-  const price = Number(raw?.price)
-  const changePct = Number(raw?.changePct ?? raw?.change_pct)
-  if (!name || !Number.isFinite(price) || !Number.isFinite(changePct)) return null
-  return { name, price, changePct }
-}
-
 /**
  * 拉取指数 ticker
  *
@@ -259,33 +232,10 @@ function normalizeTick(raw: RawIndexTick): IndexTick | null {
  */
 async function loadTicker(): Promise<void> {
   try {
-    const raw = await invoke<RawIndexTick[] | null>('market_get_index_ticker')
-    ticks.value = (raw ?? [])
-      .map(normalizeTick)
-      .filter((t): t is IndexTick => t !== null)
+    ticks.value = (await invoke<IndexTick[] | null>('market_get_index_ticker')) ?? []
   } catch {
     ticks.value = []
   }
-}
-
-/**
- * 千分位 + 两位小数的行情价格式化（3094.668 → 3,094.67）
- * @param n - 指数现价
- * @returns 格式化后的字符串；非有限数回退为占位符
- */
-function fmt(n: number): string {
-  if (!Number.isFinite(n)) return '—'
-  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-/**
- * 涨跌幅格式化（正数带 + 号、保留两位、附 %）
- * @param n - 涨跌幅百分比
- * @returns 形如 `+1.23%` 的字符串；非有限数回退为占位符
- */
-function fmtPct(n: number): string {
-  if (!Number.isFinite(n)) return '—'
-  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
 }
 
 /**
@@ -422,9 +372,9 @@ async function closeApp() {
 
 <style scoped>
 /* 外框：与外壳同一片实底，满宽、无圆角、只留底边一道发丝线。
-   ── 为什么不再玻璃化 ──
+   ── 为什么不用半透明顶栏 ──
    标题栏底下没有可被折射的内容（它压着的是外壳本身），模糊它等于模糊一块纯色；
-   之前靠「上边缘内白高光 + 左右内描边」做出玻璃厚度，代价是顶栏与下方之间
+   之前靠「上边缘内白高光 + 左右内描边」做出厚度，代价是顶栏与下方之间
    出现一条 1px 的亮线，在深色主题下尤其像一条接缝。
    现在它就是一条普通的条：底色同外壳，底边一根线把它和内容分开。 */
 .titlebar {

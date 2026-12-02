@@ -120,8 +120,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useReportPeriodStore } from '@/stores/reportPeriod'
 import {
   REPORT_CHANNEL_KEY,
-  VAULT_PATH_KEY,
-  resolveReportChannel,
+  readReportChannel,
   isReportChannel,
   type ReportChannel
 } from '@/utils/reportChannel'
@@ -218,7 +217,7 @@ const genKind = ref<'daily' | 'weekly'>('daily')
 /** 手动生成的覆盖天数 */
 const genDays = ref(1)
 /** 手动生成的输出通道（both = 应用内 + Obsidian 双写）
- *  真实取值在弹窗打开时由 preferredChannel() 覆写，此处只是兜底初值 */
+ *  真实取值在弹窗打开时由 readReportChannel 覆写，此处只是兜底初值 */
 const genChannel = ref<ReportChannel>('app')
 /** 生成进行中（按钮禁用 + 文案切换） */
 const generating = ref(false)
@@ -249,20 +248,6 @@ const genChannelOptions: SelectOption[] = [
   { value: 'both', label: '应用内 + Obsidian' }
 ]
 
-/**
- * 本次该用哪个通道：上次选择优先，其次按 Vault 是否配置决定
- *
- * 取值规则集中在 `resolveReportChannel`，与「设置 → 自动化」的报告任务表单
- * 共用同一份判断。设置项在 App 启动时已全量缓存，这里同步读取即可。
- *
- * @returns 合法的通道取值
- */
-function preferredChannel(): ReportChannel {
-  return resolveReportChannel(
-    settingsStore.getSetting(REPORT_CHANNEL_KEY),
-    settingsStore.getSetting(VAULT_PATH_KEY)
-  )
-}
 
 /**
  * 记住用户选择的通道
@@ -382,7 +367,7 @@ watch(
   () => props.open,
   val => {
     if (!val) return
-    genChannel.value = preferredChannel()
+    genChannel.value = readReportChannel(settingsStore.getSetting)
     genMsg.value = ''
     genError.value = false
   },

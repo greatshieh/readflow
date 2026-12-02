@@ -68,7 +68,7 @@ const groups = SHORTCUT_GROUPS
   align-items: center;
   justify-content: space-between;
   padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--glass-divider);
+  border-bottom: 1px solid var(--float-divider);
   /* 字号不再挂在容器上：原先标题 span 靠继承取容器的 14/500 —— 500 在中文里
      常常回落 400，于是它看起来和正文一模一样。 */
   flex: 0 0 auto;
@@ -142,7 +142,7 @@ const groups = SHORTCUT_GROUPS
   flex-direction: column;
   gap: var(--sp-05);
   padding: var(--sp-2) var(--sp-4) var(--sp-3);
-  border-top: 1px solid var(--glass-divider);
+  border-top: 1px solid var(--float-divider);
   font-size: var(--fs-modal-meta);
   line-height: var(--lh-modal-meta);
   color: var(--text-secondary);

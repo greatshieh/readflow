@@ -262,7 +262,7 @@ async function handleSave() {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
-  /* 原来一处内边距都没有，内容直接贴玻璃边；成为滚动容器后右侧滚动条还会压住文字。
+  /* 原来一处内边距都没有，内容直接贴浮层边缘；成为滚动容器后右侧滚动条还会压住文字。
      padding 既是补齐原本缺失的留白，也是滚动容器可用的前提。 */
   padding: var(--sp-4);
   /* 面板是 max-height:86vh + overflow:hidden，自己并不滚，超出部分直接消失且滚不到。

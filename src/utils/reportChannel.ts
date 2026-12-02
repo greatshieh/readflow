@@ -52,3 +52,19 @@ export function resolveReportChannel(
   if (isReportChannel(stored)) return stored
   return vaultPath && vaultPath.trim() ? 'obsidian' : 'app'
 }
+
+/**
+ * 从设置里读出「当前应当使用的报告通道」
+ *
+ * 设置页的自动化面板与报告生成弹窗都要回答同一个问题（"这份报告往哪写"），
+ * 此前各自写了一份「取两个键 → 交给 resolveReportChannel」的三行包装，
+ * 一旦键名或兜底规则变化就得改两处。收成一处，调用方只传 getter。
+ *
+ * @param getSetting - 设置读取器（通常直接传 `settingsStore.getSetting`）
+ * @returns 合法偏好优先；否则按 Vault 是否配置决定
+ */
+export function readReportChannel(
+  getSetting: (key: string) => string | undefined
+): ReportChannel {
+  return resolveReportChannel(getSetting(REPORT_CHANNEL_KEY), getSetting(VAULT_PATH_KEY))
+}

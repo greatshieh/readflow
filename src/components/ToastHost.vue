@@ -72,11 +72,9 @@ const toastStore = useToastStore()
   max-width: min(560px, 80vw);
   padding: 10px 10px 10px var(--sp-4);
   border-radius: var(--r-pill);
-  background: var(--glass-strong);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
 }
 .toast-text {
   /* 长源名会撑破胶囊：单行截断，完整内容靠 title 兜底 */

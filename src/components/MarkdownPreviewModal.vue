@@ -160,7 +160,7 @@ async function saveAs() {
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-4) var(--sp-5);
-  border-bottom: 1px solid var(--glass-hair);
+  border-bottom: 1px solid var(--float-edge);
   flex-shrink: 0;
 }
 .pv-bar .spacer {

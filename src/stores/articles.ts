@@ -204,6 +204,20 @@ export const useArticlesStore = defineStore('articles', () => {
   }
 
   /**
+   * 在「全部 ↔ 指定筛选」之间切换
+   *
+   * 书签按钮、未读按钮与快捷键做的都是同一件事：当前已是该筛选就回全部，
+   * 否则切过去。此前这段三元判断在 App.vue 与 ArticleListToolbar.vue 里
+   * 各写了一份（四个函数两两重复），改判定条件必然漏改其一。
+   *
+   * @param filter - 目标筛选值（'unread' / 'bookmarked' 等）
+   * @returns 无返回值；副作用为更新 `viewFilter`
+   */
+  function toggleViewFilter(filter: ViewFilter) {
+    viewFilter.value = viewFilter.value === filter ? 'all' : filter
+  }
+
+  /**
    * 设置文章搜索关键字
    *
    * @param q - 搜索串
@@ -821,6 +835,7 @@ export const useArticlesStore = defineStore('articles', () => {
     tagFilterId,
     displayArticles,
     setViewFilter,
+    toggleViewFilter,
     setSearch,
     setSortMode,
     setTagFilter,

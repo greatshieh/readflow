@@ -42,7 +42,7 @@
  *
  * # 与主题色的关系
  * 走 `currentColor` + `--primary`：标志不再单独持有一套品牌色变量
- * （原 `--brand-from` / `--brand-to` 已随之退化为同值，保留仅为兼容引用）。
+ * （标志不另立一套品牌色变量，全应用只有 `--brand` 一个品牌锚点）。
  */
 
 import { computed } from 'vue'

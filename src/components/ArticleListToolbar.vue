@@ -51,14 +51,14 @@
       </button>
       <!-- 仅显示未读：在 全部 / 未读 间切换（active 表示该筛选已开启）。
            只写 store，重载由父组件的范围键 watcher 兜住 -->
-      <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'unread' }" @click="toggleUnread" title="仅显示未读">
+      <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'unread' }" @click="articlesStore.toggleViewFilter('unread')" title="仅显示未读">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
       </button>
       <!-- 仅显示书签（Folo 的 Starred 视图入口，附加在"仅未读"旁不破坏三个主按钮的语义） -->
-      <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'bookmarked' }" @click="toggleStarred" title="仅显示书签">
+      <button class="tb-icon" :class="{ active: articlesStore.viewFilter === 'bookmarked' }" @click="articlesStore.toggleViewFilter('bookmarked')" title="仅显示书签">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
         </svg>
@@ -176,16 +176,6 @@ function onSortChange(value: string | number) {
 function onGroupChange(value: string | number) {
   emit('update:groupMode', value as 'tag' | 'time')
 }
-
-/** 在 全部 / 未读 视图间切换（仅未读按钮） */
-function toggleUnread() {
-  articlesStore.setViewFilter(articlesStore.viewFilter === 'unread' ? 'all' : 'unread')
-}
-
-/** 在 全部 / 书签 视图间切换（书签按钮） */
-function toggleStarred() {
-  articlesStore.setViewFilter(articlesStore.viewFilter === 'bookmarked' ? 'all' : 'bookmarked')
-}
 </script>
 
 <style scoped>
@@ -199,8 +189,8 @@ function toggleStarred() {
   padding: var(--sp-15) var(--sp-3);
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  /* 透明：面板已是玻璃，这里若铺 --surface 实色会在顶部形成一条不透明横带，
-     把玻璃"截断"成上下两段。只需要一条分隔线表达边界。 */
+  /* 透明：面板已是统一表面，这里若铺 --surface 会在顶部形成一条不透明横带，
+     把表面"截断"成上下两段。只需要一条分隔线表达边界。 */
   background: transparent;
 }
 .tb-actions {

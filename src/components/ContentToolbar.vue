@@ -167,6 +167,7 @@ import { useArticlesStore } from '@/stores/articles'
 import { useTagsStore } from '@/stores/tags'
 import { useUiStore } from '@/stores/ui'
 import { MIN_TOC_ITEMS, type TocItem } from '@/utils/articleToc'
+import { useScopedTimers } from '@/composables/useScopedTimers'
 import type { Article } from '@/types'
 
 const props = defineProps<{
@@ -233,21 +234,8 @@ const exportMsgError = ref(false)
 /** 复制反馈 */
 const copyMsg = ref('')
 
-/** 组件内在途定时器句柄（卸载时统一清空） */
-const timers: ReturnType<typeof setTimeout>[] = []
-
-/**
- * 登记一个延时回调并返回句柄
- *
- * @param fn - 到期执行的回调
- * @param delay - 延迟毫秒数
- * @returns 定时器句柄
- */
-function schedule(fn: () => void, delay: number) {
-  const id = setTimeout(fn, delay)
-  timers.push(id)
-  return id
-}
+/** 复制反馈等延时复位：句柄随组件卸载统一清理（见 useScopedTimers） */
+const { schedule } = useScopedTimers()
 
 /** 切换当前文章已读/未读 */
 async function toggleRead() {
@@ -396,12 +384,10 @@ onMounted(() => {
   document.addEventListener('keydown', onDocumentKeydown)
 })
 
-// 与上面的注册成对解绑；顺带清空在途定时器，避免它们向已销毁的组件写状态
+// 与上面的注册成对解绑（定时器由 useScopedTimers 负责清理）
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('keydown', onDocumentKeydown)
-  timers.forEach(clearTimeout)
-  timers.length = 0
 })
 </script>
 
@@ -421,7 +407,7 @@ onUnmounted(() => {
      浅色下差一档不明显，深色下 #1b1c20 与 #181614 之间会读成一条缝。
      工具栏属于"这篇文章的表头"，不是独立的一层容器，并入纸面即可；
      分隔改由下面那条发丝线承担。 */
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid var(--border);
   background: var(--read-bg);
   position: relative;
 }

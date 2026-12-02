@@ -163,7 +163,7 @@ async function doExport(format: 'md' | 'html') {
 </script>
 
 <style scoped>
-/* 浮层视觉与 ContextMenu / AppTooltip 同款（--glass-strong + --glass-hair + --shadow-pop）。
+/* 浮层视觉与 ContextMenu / AppTooltip 同款（--float-bg + --float-edge + --shadow-pop）。
    z-index 1060：必须高于弹窗遮罩（1000），低于 Toast（1100）。
    字号别名自成一份：本组件 Teleport 到 body，继承不到 `.base-modal` 上的局部令牌。 */
 .export-menu {
@@ -176,10 +176,8 @@ async function doExport(format: 'md' | 'html') {
   flex-direction: column;
   gap: 1px;
   padding: 5px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   animation: em-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);

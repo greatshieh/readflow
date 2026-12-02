@@ -184,9 +184,7 @@ import { useSettingsStore } from '@/stores/settings'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
 import AppSwitch from './AppSwitch.vue'
 import {
-  REPORT_CHANNEL_KEY,
-  VAULT_PATH_KEY,
-  resolveReportChannel,
+  readReportChannel,
   isReportChannel,
   type ReportChannel
 } from '@/utils/reportChannel'
@@ -255,20 +253,6 @@ const channelOptions: SelectOption[] = [
   { value: 'both', label: '应用内 + Obsidian' },
 ]
 
-/**
- * 报告通道偏好的兜底值
- *
- * 与研究工作台的手动生成工具条同源（`resolveReportChannel`）：新建报告任务时
- * 默认沿用上次选择的通道（未配置 Vault 则退回应用内），省掉每次重选。
- *
- * @returns 合法的通道取值
- */
-function preferredChannel(): ReportChannel {
-  return resolveReportChannel(
-    settingsStore.getSetting(REPORT_CHANNEL_KEY),
-    settingsStore.getSetting(VAULT_PATH_KEY)
-  )
-}
 
 /**
  * 任务类型的中文徽标文案
@@ -446,7 +430,7 @@ function startEdit(t: AutomationTask) {
     formChannel.value =
       typeof cfg.channel === 'string' && isReportChannel(cfg.channel)
         ? cfg.channel
-        : preferredChannel()
+        : readReportChannel(settingsStore.getSetting)
     formDays.value = typeof cfg.days === 'number' ? cfg.days : 1
     // 周期报告的粒度：只认三个合法值，非法时回退日报
     formKind.value =
@@ -470,7 +454,7 @@ function resetForm() {
   formMinScore.value = 40
   formBatchLimit.value = 50
   // 新建报告任务的默认通道沿用上次选择，未配置 Vault 时退回应用内
-  formChannel.value = preferredChannel()
+  formChannel.value = readReportChannel(settingsStore.getSetting)
   formDays.value = 1
   formKind.value = 'daily'
   showTaskForm.value = true

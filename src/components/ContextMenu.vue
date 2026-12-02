@@ -446,7 +446,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 与「更多」下拉同一套视觉语言：玻璃底 + 玻璃描边 + 弹起阴影。
+/* 与「更多」下拉同一套视觉语言：浮层底 + 精密描边 + 弹起阴影。
    z-index 取 950：高于面板光斑等装饰层，低于 BaseModal 的 1000——
    点菜单项打开的弹窗必须盖住菜单，否则菜单会浮在弹窗之上。 */
 .ctx-menu {
@@ -455,13 +455,11 @@ onUnmounted(() => {
   min-width: 172px;
   max-height: 70vh;
   overflow-y: auto;
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-lg);
   box-shadow:
-    inset 0 1px 0 var(--glass-hi),
+    inset 0 1px 0 var(--float-hi),
     var(--shadow-pop);
   padding: var(--sp-05);
   display: flex;
@@ -470,7 +468,7 @@ onUnmounted(() => {
   /* 菜单本体可聚焦（tabindex=-1）：去掉默认焦点环，键盘操作的高亮由 .active 表达 */
   outline: none;
 }
-/* 分隔线：一条极细的玻璃割线，比纯色边框更贴合玻璃底 */
+/* 分隔线：一条极细的割线，比纯色边框更贴合浮层底 */
 .ctx-sep {
   height: 1px;
   margin: var(--sp-05) var(--sp-2);

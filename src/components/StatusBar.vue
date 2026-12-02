@@ -20,11 +20,11 @@
     <div class="sb-group sb-group--right">
       <span class="sb-metric" :class="{ flashing }">
         <span class="sb-k">未读</span>
-        <span class="sb-v">{{ formatNum(unreadTotal) }}</span>
+        <span class="sb-v">{{ formatInt(unreadTotal) }}</span>
       </span>
       <span class="sb-metric" :class="{ flashing }">
         <span class="sb-k">今日</span>
-        <span class="sb-v sb-v--accent">+{{ formatNum(todayNew) }}</span>
+        <span class="sb-v sb-v--accent">+{{ formatInt(todayNew) }}</span>
       </span>
       <span class="sb-div" aria-hidden="true"></span>
       <button class="sb-btn" title="快捷键一览（?）" @click="openShortcuts">
@@ -62,6 +62,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useFeedsStore } from '@/stores/feeds'
 import type { TodayStats } from '@/types'
+import { formatInt } from '@/utils/format'
 
 const feedsStore = useFeedsStore()
 
@@ -75,15 +76,6 @@ const unreadTotal = computed(() =>
 
 /** 今日新增数 */
 const todayNew = computed(() => todayStats.value?.todayNew ?? 0)
-
-/**
- * 千分位格式化
- * @param n - 原始数值
- * @returns 带千分位的字符串（1284 → 1,284）
- */
-function formatNum(n: number): string {
-  return n.toLocaleString('en-US')
-}
 
 /** 数字变化时的短促高亮：让"数字动了"被看见，否则状态栏是一张静态表 */
 const flashing = ref(false)

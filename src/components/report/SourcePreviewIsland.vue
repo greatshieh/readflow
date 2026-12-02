@@ -178,10 +178,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   padding: 12px 12px 10px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   animation: island-in var(--m-in) var(--m-ease-out);

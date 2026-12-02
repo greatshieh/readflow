@@ -58,8 +58,8 @@ const props = withDefaults(
   defineProps<{
     /**
      * 视觉变体
-     * - `solid`：实玻璃底（订阅栏用）——承载"当前在看哪个"这条强信息，需要更实；
-     * - `accent`：紫罗兰描边 + 淡紫罗兰底（文章列表用）——弱信息，品牌色在列表里只此一处。
+     * - `solid`：实底（订阅栏用）——承载"当前在看哪个"这条强信息，需要更实；
+     * - `accent`：主色描边 + 淡主色底（文章列表用）——弱信息，品牌色在列表里只此一处。
      */
     variant?: 'solid' | 'accent'
     /** 宿主容器的 ref，用于观察尺寸变化（折叠 / 缩放后重算位置） */
@@ -629,7 +629,7 @@ defineExpose({ hover, sync, pulse, reposition })
 }
 
 /* ── 选中胶囊：必须明显强于 hover，否则"当前在哪"读不出来 ──
-   浅色走实色紫罗兰（--cap-solid-bg = --brand-to）、深色走淡底 + 描边，
+   两套主题都走主色淡底（--cap-solid-bg = --primary-soft）+ 发丝描边，
    两套取值都在 styles.css 里，这里不感知主题。 */
 .capsule.active.solid,
 .capsule.active.accent {

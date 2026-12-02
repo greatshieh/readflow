@@ -259,20 +259,18 @@ onUnmounted(() => {
   border-radius: var(--r-sm);
 }
 /* Teleport 到 body 后改用 fixed，由 JS 按触发元素的视口坐标定位（见 place()）。
-   视觉语言与 FeedPanel 的「更多」下拉菜单一致：玻璃底 + 描边 + 弹起阴影。 */
+   视觉语言与 FeedPanel 的「更多」下拉菜单一致：浮层底 + 描边 + 弹起阴影。 */
 .app-tooltip {
   position: fixed;
   /* 高于 BaseModal(1000)：提示层需压过任何弹窗 */
   z-index: 1100;
   max-width: 260px;
   padding: var(--sp-2) var(--sp-3);
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-hair);
+  background: var(--float-bg);
+  border: 1px solid var(--float-edge);
   border-radius: var(--r-md);
   box-shadow:
-    inset 0 1px 0 var(--glass-hi),
+    inset 0 1px 0 var(--float-hi),
     var(--shadow-pop);
   color: var(--text-primary);
   font-size: var(--fs-xs);

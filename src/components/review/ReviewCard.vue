@@ -316,7 +316,7 @@ function shortDate(ts: string): string {
   border-left-color: var(--border);
 }
 .rv-hit-rule {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-num);
   margin-right: 6px;
   opacity: 0.75;
 }
