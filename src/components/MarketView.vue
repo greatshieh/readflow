@@ -192,6 +192,8 @@ onMounted(async () => {
 }
 .mv-symbol {
   font-size: var(--fs-modal-meta);
+  /* 证券代码走等宽数字栈：代码是"数据"不是文案，与行情数字同一口径 */
+  font-family: var(--font-num);
   color: var(--text-tertiary);
 }
 

@@ -63,9 +63,12 @@ defineProps<{
      原先的三层里有两层是假的：rgba(255,255,255,.12)→0 是"边缘受光"的错觉
      （白卡上叠白光在浅色主题里根本不可见，只在暗色露出脏边）；而
      linear-gradient(135deg, var(--primary-tint), var(--primary-tint)) 是
-     **从某个色渐变到它自己**——一条被写成渐变的平色。 */
+     **从某个色渐变到它自己**——一条被写成渐变的平色。
+     左侧 3px 主色竖轨：Research Terminal 的"信息轨"语汇——AI 生成的内容
+     在视觉上自成一轨，与正文的纸面材质区分，不靠加投影靠描边。 */
   background: var(--primary-tint), var(--primary-soft);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
   border-radius: var(--r-xl);
   flex-shrink: 0;
   box-shadow: var(--shadow-sm);

@@ -47,6 +47,18 @@
 
           <div class="mp-section">
             <div class="mp-h">近期日线</div>
+            <!-- 迷你走势：近期收盘连成的纯 SVG 折线，零依赖零状态。
+                 涨跌色按时间正序的首尾收盘对比取色（末端 ≥ 首端为涨），
+                 与 --up/--down 涨跌语义令牌同源。 -->
+            <svg
+              v-if="quotes.length >= 2"
+              class="mp-spark"
+              viewBox="0 0 240 48"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <polyline :points="sparkPoints" :stroke="sparkColor" stroke-width="1.5" fill="none" />
+            </svg>
             <ul v-if="quotes.length" class="mp-quotes">
               <li v-for="q in quotes" :key="q.tradeDate">
                 <span>{{ q.tradeDate }}</span><span class="mp-num">{{ fmt(q.close) }}</span>
@@ -113,7 +125,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 const props = defineProps<{
@@ -235,6 +247,43 @@ async function checkAlerts() {
 
 /** 价格涨跌色：仅以是否有快照决定中性，具体涨跌需对比昨收（此处简版取中性） */
 const priceClass = ref('mp-neutral')
+
+/* ─── 迷你走势图（近期日线 → 纯 SVG 折线）────────────────────────────
+   list_quotes 按日期**倒序**返回（最近在前），画走势必须先反转成时间正序。
+   零依赖：240×48 viewBox 上按最小-最大归一化取点，一条 polyline 完成；
+   涨跌色按区间首尾收盘对比，语义与 --up/--down 涨跌令牌一致。 */
+const SPARK_W = 240
+const SPARK_H = 48
+
+/** 时间正序的收盘序列（剔除 0 值脏数据；list_quotes 倒序返回，此处反转） */
+const sparkCloses = computed(() => {
+  const closes = quotes.value.map((q) => q.close).filter((c) => c > 0)
+  return closes.reverse()
+})
+
+/** 归一化后的 polyline points；不足两点返回空串（模板 v-if 兜底） */
+const sparkPoints = computed(() => {
+  const c = sparkCloses.value
+  if (c.length < 2) return ''
+  const min = Math.min(...c)
+  const max = Math.max(...c)
+  const span = max - min || 1
+  const n = c.length
+  return c
+    .map((v, i) => {
+      const x = (i / (n - 1)) * SPARK_W
+      const y = SPARK_H - 2 - ((v - min) / span) * (SPARK_H - 4)
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+})
+
+/** 走势颜色：末端价 ≥ 首端价 = 涨（红），否则跌（绿）；数据不足时中性 */
+const sparkColor = computed(() => {
+  const c = sparkCloses.value
+  if (c.length < 2) return 'var(--text-tertiary)'
+  return c[c.length - 1] >= c[0] ? 'var(--up)' : 'var(--down)'
+})
 
 async function load() {
   if (!props.entityId) return
@@ -437,6 +486,14 @@ watch(() => props.entityId, load)
 }
 .mp-num {
   color: var(--text-primary);
+  /* 行情数字走等宽数字栈：与 --font-num 全站数据口径一致，纵向成列 */
+  font-family: var(--font-num);
+}
+/* 迷你走势：通栏 48px 高，preserveAspectRatio="none" 让折线随宽度拉伸 */
+.mp-spark {
+  display: block;
+  width: 100%;
+  height: 48px;
 }
 /* 预警规则行：左规则右时间。
    规则文本可能较长（含备注），给 flex:1 + min-width:0 让它自己省略，
