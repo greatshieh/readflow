@@ -59,7 +59,7 @@ let tipIdSeed = 0
  * 否则在非 100% 界面缩放下会整体偏移。
  */
 
-import { nextTick, onUnmounted, ref, withDefaults } from 'vue'
+import { nextTick, onUnmounted, ref } from 'vue'
 
 const props = withDefaults(
   defineProps<{
