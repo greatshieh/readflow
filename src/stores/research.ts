@@ -55,6 +55,15 @@ export const useResearchStore = defineStore('research', () => {
   /** 事件加载中 */
   const eventsLoading = ref(false)
 
+  /**
+   * 最近一次拉取事件的失败原因（空串 = 没有失败）
+   *
+   * 单独存而不是只留在 console：界面上必须能区分「查失败」与「确实没有数据」。
+   * 只吞成空数组的话，后端报错会被渲染成「暂无研究事件」，用户会误以为
+   * 之前提取的内容没保存——这正是时间线"每次打开都要重新提取"的错觉来源。
+   */
+  const eventsError = ref('')
+
   // ─── 自动化任务 ────────────────────────────────────────────────────────────
 
   /** 任务列表缓存 */
@@ -90,6 +99,7 @@ export const useResearchStore = defineStore('research', () => {
     filters?: { eventType?: string; sentiment?: string; keyword?: string }
   ) {
     eventsLoading.value = true
+    eventsError.value = ''
     try {
       events.value = await invoke<ResearchEventWithContext[]>('research_events_timeline', {
         days,
@@ -98,6 +108,13 @@ export const useResearchStore = defineStore('research', () => {
         sentiment: filters?.sentiment || null,
         keyword: filters?.keyword || null
       })
+    } catch (e) {
+      // 失败时清空列表：留着上一轮结果会让"有内容"和"出错"同时出现，
+      // 用户看到的是**上一次筛选**的事件，比空着更容易误判。
+      // 不向上抛：调用方（打开 watch / 筛选 watch）都在 UI 事件里，
+      // 抛出只会变成无人处理的 rejection；错误统一由 `eventsError` 呈现。
+      events.value = []
+      eventsError.value = e instanceof Error ? e.message : String(e)
     } finally {
       eventsLoading.value = false
     }
@@ -541,6 +558,7 @@ export const useResearchStore = defineStore('research', () => {
   return {
     events,
     eventsLoading,
+    eventsError,
     tasks,
     tasksLoading,
     runningTaskIds,

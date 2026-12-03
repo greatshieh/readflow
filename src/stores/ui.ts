@@ -32,7 +32,7 @@ import { computed, ref, watch } from 'vue'
  *
  * 桌面化改版（左侧 NavRail 导航）后新增三个工作台视图：
  * - `today` 今日待办（复用 TodayOverview / TodayBar，全宽页面承载）
- * - `research` 研究工作台（ResearchWorkbench 的全屏形态，弹窗形态保留给 FAB）
+ * - `research` 研究工作台（ResearchWorkbench 的全屏视图，NavRail「研究」入口）
  * - `market` 行情（已关联标的列表 + MarketPanel）
  */
 export type MainView =
@@ -43,25 +43,35 @@ export type MainView =
   | 'today'
   | 'research'
   | 'market'
+  | 'notes'
 
 /**
  * 导航一级：空间
  *
  * # 为什么在 MainView 之上再加一层
- * MainView 的七个取值本质上是**内容分类**，但一次点击会改变整个空间骨架：
+ * MainView 各取值本质上是**内容分类**，但一次点击会改变整个空间骨架：
  * 三栏 / 两栏 / 整幅。导航栏回答"我要进入哪种空间"才成立，回答"我要看哪类内容"
  * 就变成了七个并列的按钮——其中推荐与复盘在结构上和阅读完全同构（列表 + 正文），
- * 却各自换了一套骨架，等于把同一件事造了三遍。
+ * 却各自换了一套骨架，等于把同一件事造三遍。
  *
- * 收敛成三个空间后，骨架只剩两档（列表+正文 / 整幅），内容左边界只有两个位置；
+ * 收敛成空间后，骨架只剩两档（列表+正文 / 整幅），内容左边界只有两个位置；
  * 空间内的切换下沉到标题栏的二级页签，切换时骨架不动。
+ *
+ * # 2026-12 新增 home
+ * 「今日」原先挤在工作台里作第一个页签，但它的职责和其他页签不同：它不分内容，
+ * 只回答"今天先做什么"然后把用户送进阅读 / 研究 / 输出。这种跨空间的分流页
+ * 不该藏在某个空间的二级页签里，否则首页永远见不到（默认落在 articles）。
  */
-export type Space = 'read' | 'workbench' | 'graph'
+export type Space = 'home' | 'read' | 'notes' | 'workbench' | 'graph'
 
+/** 首页空间（单视图，无二级页签） */
+export const HOME_VIEWS: readonly MainView[] = ['today']
 /** 阅读空间的三个子视图（结构同构：列表 + 正文） */
 export const READ_VIEWS: readonly MainView[] = ['articles', 'recommend', 'review']
-/** 工作台空间的三个子视图（结构同构：整幅页面） */
-export const WORK_VIEWS: readonly MainView[] = ['today', 'research', 'market']
+/** 资料库空间（列表 + 笔记编辑器 / PDF 查看器，单视图） */
+export const NOTE_VIEWS: readonly MainView[] = ['notes']
+/** 工作台空间的子视图（结构同构：整幅页面）；今日已上提为独立空间 */
+export const WORK_VIEWS: readonly MainView[] = ['research', 'market']
 
 /**
  * 从 MainView 推导所属空间
@@ -70,7 +80,9 @@ export const WORK_VIEWS: readonly MainView[] = ['today', 'research', 'market']
  * @returns 该视图所属空间；graph 是独立的单视图空间
  */
 export function spaceOf(view: MainView): Space {
+  if (HOME_VIEWS.includes(view)) return 'home'
   if (READ_VIEWS.includes(view)) return 'read'
+  if (NOTE_VIEWS.includes(view)) return 'notes'
   if (WORK_VIEWS.includes(view)) return 'workbench'
   return 'graph'
 }
@@ -96,6 +108,30 @@ export const FEED_W_MAX = 340
 export const ARTICLE_W_MIN = 320
 /** 文章列表栏最大宽度（px） */
 export const ARTICLE_W_MAX = 560
+
+/* ─── 阅读参考栏宽度（正文右侧：目录 / 笔记 / 追问）──────────────────────────
+   此前写死在 styles.css 的 `--read-rail-w: 300px`：300 是按"默认列宽下正文正好
+   600"倒推出来的常量，与正文行宽绑定得过于死——目录只有三行时它白占面积，
+   追问面板想并排看两段回答时又太窄。改成可拖拽后 300 仍是默认值，视觉无跳变。
+
+   240 下限：输入区左右各 12px 内边距，剩 216 仍容得下两行中文与发送按钮；
+   420 上限：1580 视口下正文栏 912，扣掉 420 还剩 492，仍高于 460 的可读底线，
+   再宽就只能是"看得见、读不下去"。 */
+/** 参考栏默认宽度（px） */
+export const RAIL_W_DEFAULT = 300
+/** 参考栏最小宽度（px） */
+export const RAIL_W_MIN = 240
+/** 参考栏最大宽度（px） */
+export const RAIL_W_MAX = 420
+
+/**
+ * 正文栏的最小可用宽度（px）
+ *
+ * 这是"能读"的底线：再窄每行不足 30 个汉字，属于能显示但读不下去。
+ * 两处消费，必须是同一份数——App.vue 用它给三栏列宽让位，ContentColumn 用它
+ * 判断参考栏放不放得下；各写一遍的话，调宽参考栏时会出现"栏还在、正文已经挤没了"。
+ */
+export const CONTENT_MIN_W = 460
 
 export const useUiStore = defineStore('ui', () => {
   /**
@@ -150,7 +186,7 @@ export const useUiStore = defineStore('ui', () => {
    * 「图谱」只有一个视图，不需要记忆。
    */
   const lastReadView = ref<MainView>('articles')
-  const lastWorkView = ref<MainView>('today')
+  const lastWorkView = ref<MainView>('research')
 
   watch(mainView, (v) => {
     if (READ_VIEWS.includes(v)) lastReadView.value = v
@@ -167,13 +203,68 @@ export const useUiStore = defineStore('ui', () => {
    */
   function setSpace(target: Space) {
     if (target === space.value) {
-      mainView.value = target === 'workbench' ? 'today' : 'articles'
+      mainView.value =
+        target === 'workbench'
+          ? 'research'
+          : target === 'home'
+            ? 'today'
+            : target === 'notes'
+              ? 'notes'
+              : 'articles'
       return
     }
     if (target === 'read') mainView.value = lastReadView.value
+    else if (target === 'notes') mainView.value = 'notes'
     else if (target === 'workbench') mainView.value = lastWorkView.value
+    else if (target === 'home') mainView.value = 'today'
     else mainView.value = 'graph'
   }
+
+  /* ─── 启动落点 ────────────────────────────────────────────────────────────
+     规则（定稿 2026-12-02）：跨天首次启动进首页，同一天回来恢复上次视图。
+     判定用本地日历日而非固定小时窗——首页的价值是"每天重新规划一次"，
+     日历日边界正好对应这个节律；8 小时窗会让午休、晚上回来都跳首页，打断连续阅读。
+     偏好存 settings 表（startup_page），会话痕迹存 localStorage（属于界面状态）。 */
+  const LAST_VIEW_KEY = 'readflow:lastView'
+  const LAST_SESSION_KEY = 'readflow:lastSessionDate'
+
+  /** 本地日期键（YYYY-MM-DD），只用于同日判定 */
+  function localDateKey(d = new Date()): string {
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${d.getFullYear()}-${m}-${day}`
+  }
+
+  /** 视图合法性：localStorage 里可能留有已删除视图的旧值 */
+  const ALL_VIEWS: readonly MainView[] = ['articles', 'graph', 'recommend', 'review', 'today', 'research', 'market', 'notes']
+
+  /**
+   * 按启动偏好决定首屏视图
+   *
+   * @param startupPage - 'auto'（跨天进首页）/ 'home'（每次进首页）/ 'last'（每次恢复上次）
+   * @returns 无返回值；副作用为覆盖 mainView 并写入本次会话日期
+   */
+  function applyStartup(startupPage: string) {
+    const today = localDateKey()
+    const lastDate = localStorage.getItem(LAST_SESSION_KEY)
+    const lastView = localStorage.getItem(LAST_VIEW_KEY) as MainView | null
+    const sameDay = lastDate === today
+    localStorage.setItem(LAST_SESSION_KEY, today)
+
+    const canRestore = lastView && ALL_VIEWS.includes(lastView) && lastView !== 'market'
+    if (startupPage === 'last' && canRestore) {
+      mainView.value = lastView
+      return
+    }
+    if (startupPage === 'home' || !sameDay || !canRestore) {
+      mainView.value = 'today'
+      return
+    }
+    mainView.value = lastView
+  }
+
+  /** 每次视图变化落盘，供「同日恢复上次」使用 */
+  watch(mainView, (v) => localStorage.setItem(LAST_VIEW_KEY, v))
 
   /** 实体仪表盘弹窗当前展示的实体 ID（null = 未指定；弹窗关闭时一并清空） */
   const entityDashboardId = ref<number | null>(null)
@@ -271,9 +362,12 @@ export const useUiStore = defineStore('ui', () => {
 
   /* ─── 三栏列宽（持久化到 localStorage，对齐 Folo 的 feedColWidth / entryColWidth）───
      订阅栏与文章列表栏的宽度可由分隔条拖拽调整，会话间保持；正文栏始终 flex:1 自适应。
+     阅读参考栏（正文右侧）的宽度同样可拖，但它不参与三栏的宽度分配（浮在正文之上、
+     正文用 padding 让位），因此单独一个键，上下限见本文件顶部的 RAIL_W_*。
      这类纯布局偏好不属于业务数据，故仅存 localStorage，不入 SQLite settings 表。 */
   const FEED_W_KEY = 'readflow:feedColWidth'
   const ARTICLE_W_KEY = 'readflow:articleColWidth'
+  const RAIL_W_KEY = 'readflow:railWidth'
 
   /**
    * 读取并夹紧持久化的列宽
@@ -300,6 +394,8 @@ export const useUiStore = defineStore('ui', () => {
   const articleColWidth = ref(
     readColWidth(ARTICLE_W_KEY, ARTICLE_W_DEFAULT, ARTICLE_W_MIN, ARTICLE_W_MAX),
   )
+  /** 阅读参考栏宽度，默认 300px */
+  const railWidth = ref(readColWidth(RAIL_W_KEY, RAIL_W_DEFAULT, RAIL_W_MIN, RAIL_W_MAX))
 
   /** 设置并持久化订阅栏宽度，拖拽分隔条时实时调用 */
   function setFeedColWidth(w: number) {
@@ -311,8 +407,13 @@ export const useUiStore = defineStore('ui', () => {
     articleColWidth.value = w
     localStorage.setItem(ARTICLE_W_KEY, String(w))
   }
+  /** 设置并持久化参考栏宽度，拖拽其左缘分隔条时实时调用 */
+  function setRailWidth(w: number) {
+    railWidth.value = w
+    localStorage.setItem(RAIL_W_KEY, String(w))
+  }
 
-  return { focusMode, toggleFocusMode, setFocusMode, mainView, setMainView, space, setSpace, lastReadView, lastWorkView, toggleGraphView, toggleRecommendView, toggleReviewView, entityDashboardOpen, entityDashboardId, openEntityDashboard, closeEntityDashboard, feedColWidth, articleColWidth, setFeedColWidth, setArticleColWidth }
+  return { focusMode, toggleFocusMode, setFocusMode, mainView, setMainView, space, setSpace, applyStartup, localDateKey, lastReadView, lastWorkView, toggleGraphView, toggleRecommendView, toggleReviewView, entityDashboardOpen, entityDashboardId, openEntityDashboard, closeEntityDashboard, feedColWidth, articleColWidth, railWidth, setFeedColWidth, setArticleColWidth, setRailWidth }
 })
 
 // 开发期热更新：用新定义重建 Pinia 实例。

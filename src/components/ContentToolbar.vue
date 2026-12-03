@@ -2,6 +2,21 @@
   <!-- 顶部固定工具条：对齐 Folo 的 Entry ActionBar（主栏按钮 + 更多菜单）。
        标签浮层与目录浮层各自"按钮 + 面板"整体算一个容器，点击其外部收起。 -->
   <div class="content-toolbar">
+    <!-- 返回入口：从首页「今日要闻」速览跳进来时才有（见 stores/readerReturn）。
+         放在最左、与阅读操作之间加一条分组线：它属于"这是从哪来的"，
+         不属于"要对这篇文章做什么"。样式上也不套 .tb-btn（那套是动作按钮的
+         方底 + 边框语汇），这里只有箭头带主色，读作导航而不是操作。 -->
+    <template v-if="returnRecord">
+      <button class="tb-back" type="button" :title="returnTitle" @click.stop="readerReturn.back()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        <span class="tbr-label">今日要闻</span>
+        <span class="tbr-count">{{ returnRecord.index + 1 }} / {{ returnRecord.total }}</span>
+      </button>
+      <span class="ct-sep" aria-hidden="true"></span>
+    </template>
     <button
       class="tb-btn"
       :class="{ on: article.is_read }"
@@ -164,6 +179,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ArticleToc from '@/components/ArticleToc.vue'
 import { useArticlesStore } from '@/stores/articles'
+import { useReaderReturnStore } from '@/stores/readerReturn'
 import { useTagsStore } from '@/stores/tags'
 import { useUiStore } from '@/stores/ui'
 import { MIN_TOC_ITEMS, type TocItem } from '@/utils/articleToc'
@@ -195,6 +211,29 @@ const emit = defineEmits<{
 const articlesStore = useArticlesStore()
 const tagsStore = useTagsStore()
 const uiStore = useUiStore()
+const readerReturn = useReaderReturnStore()
+
+/**
+ * 首页跳转落点（null = 这篇文章不是从首页要闻跳进来的）
+ *
+ * 有它才渲染最左侧那个返回入口。放在工具条而不是另起一条横栏，是因为
+ * 正文栏顶部已经有一条「来源上下文栏」（研究工作台跳原文时用），
+ * 两条 36px 的栏叠在一起会读成"同一件事的两个版本"。
+ */
+const returnRecord = computed(() => readerReturn.current)
+
+/**
+ * 返回入口的悬停提示
+ *
+ * 窄栏里标签会藏起来只剩箭头（见样式里的容器查询），那时这里是唯一能读到
+ * "回到哪、第几条、还能按什么键"的地方，所以三样都必须写全。
+ */
+const returnTitle = computed(() => {
+  const r = returnRecord.value
+  if (!r) return ''
+  const kbd = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘[' : 'Alt+←'
+  return `回到今日要闻 · 第 ${r.index + 1} 条 / 共 ${r.total} 条（${kbd}）`
+})
 
 /** 更多菜单展开态 */
 const showMore = ref(false)
@@ -396,8 +435,7 @@ onUnmounted(() => {
 .content-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
-  /* 与订阅栏搜索区、列表栏今日概览首行统一（--colhead-h）：
+  gap: var(--sp-1);  /* 与订阅栏搜索区、列表栏今日概览首行统一（--colhead-h）：
      原来靠 8px 上下 padding 撑出 49px，与右侧两栏差 1~8px。 */
   height: var(--colhead-h);
   padding: 0 var(--sp-4);
@@ -410,6 +448,14 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   background: var(--read-bg);
   position: relative;
+  /* 容器查询的锚点：返回入口的标签要在"工具条自己变窄"时让位，
+     而这个宽度由左侧两栏的拖拽分隔条决定，与视口无关——按视口断点写，
+     1280 窗口把列表栏拖宽之后，工具条已经挤了但视口没变。
+     ⚠ 只挂在本条上，不往上挂到 .content-column：`container-type` 附带
+     `contain: layout`，那会让正文栏成为 fixed 子孙的包含块，
+     图片灯箱（.lightbox，position: fixed; inset: 0）会从"铺满窗口"
+     退化成"铺满正文栏并被裁掉"——OriginBar 上有同一处教训。 */
+  container-type: inline-size;
 }
 /* 深色下并入"纸"：--surface(#1b1c20) 与 --read-bg(#181614) 之间是一道硬边，
    顶栏因此读作"压在正文上的一条深色带"。纸色本身够暗，并入后层次由
@@ -444,6 +490,72 @@ html[data-theme='dark'] .content-toolbar {
 .tb-btn.on { background: var(--primary-tint); border-color: var(--primary); color: var(--primary-text); }
 .tb-btn:disabled { opacity: 0.5; cursor: default; }
 .tb-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+/* ── 返回今日要闻 ───────────────────────────────────────────────────────
+   不套 .tb-btn：那套是"对这篇文章做什么"的动作按钮（方底 + 边框 + 选中态），
+   而这条是"从哪来的"。给它同一套外观会把导航读成第八个操作。
+   只让箭头带主色，文字用正文色、计数用三级色——一眼能分出"回哪 / 第几条"。
+   命中区靠 padding 撑到 28px，与 .tb-btn 同高。 */
+.tb-back {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  /* 上限 200px：文章标题很长时它也不会挤掉右侧那些操作，
+     超出部分由 .tbr-label 的 ellipsis 吃下 */
+  max-width: 200px;
+  padding: 5px var(--sp-1);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.tb-back:hover {
+  background: var(--fill);
+  color: var(--text-primary);
+}
+.tb-back:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+.tb-back svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  /* 整条入口唯一的主题色：箭头说"往回走"，其余全是中性字 */
+  color: var(--primary);
+}
+.tbr-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.tbr-count {
+  flex-shrink: 0;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+/* 窄工具条只留箭头：标签与计数是"锦上添花"，箭头才是入口本身。
+   560 是实测阈值——再窄时"未读/已读 + 收藏 + 标签 + 目录 + 译文 + 专注 +
+   导出 + 更多"已经挤到贴边，返回入口再占 90px 会把最后的"更多"推出可视区。 */
+@container (max-width: 560px) {
+  .tbr-label,
+  .tbr-count {
+    display: none;
+  }
+  .tb-back {
+    padding: 5px;
+  }
+}
 
 /* 标签浮层：与"更多"菜单同一套锚定方式（相对按钮定位、浮在工具条下方）。
    宽度交给 TagPicker 自身（260px），这里只管定位与层级。 */

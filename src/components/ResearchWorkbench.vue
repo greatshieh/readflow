@@ -1,16 +1,14 @@
 <template>
   <!-- 研究工作台内核：五个页签（时间线 / 报告 / 实体 / 覆盖 / 论点）的容器与切换。
-       本组件是 ResearchModal 与 ResearchView（主屏全屏形态）共用的唯一实现——
-       页签内容、跨页签协调、返回来源恢复逻辑只写一遍。
+       这是工作台唯一的完整实现——页签内容、跨页签协调、返回来源恢复只写一遍；
+       宿主只有一个：`ResearchView`（主屏全屏视图，NavRail「研究」入口）。
 
-       根元素 .workbench 在两种宿主里都占满可用空间：
-       - 弹窗宿主（BaseModal layout="side"）：面板体本身即舞台；
-       - 主屏宿主（ResearchView）：.app-body 去掉订阅栏后的剩余区域。
-       close-on-overlay=false：这是长会话工作台，误关要重新点入口才回得来（无快捷键），
-       而遮罩点击只是"点偏了"，不是意图——出口只留 Esc 与右上角 ✕（见 BaseModal 注释）。
-       关系图不在此处——弹窗画布太小，只保留主屏全宽展示（入口见 NavRail 与 D 键）。 -->
+       根元素 .workbench 占满宿主给的区域（`.app-body` 去掉订阅栏后的剩余空间）。
+       退出走 NavRail 切走或全局 Esc：这是长会话工作台，误关要重新点入口才回得来
+       （无快捷键），所以不提供"点面板外一点就关"这类位置信号出口。
+       关系图不在此处——它只在主屏全宽展示（入口见 NavRail 与 D 键）。 -->
   <div class="workbench" :style="{ '--wb-nav-w': navWidth + 'px' }">
-    <!-- 左列：标题 + 纵排页签。关闭钮由宿主决定是否渲染（弹窗右上角有，全屏没有） -->
+    <!-- 左列：标题 + 纵排页签 -->
     <aside class="side-nav">
       <div class="side-head">
         <h3>研究工作台</h3>
@@ -70,21 +68,11 @@
 
     <!-- 右列：固定标题栏 + 滚动内容区 -->
     <div class="side-main">
-      <!-- 固定标题栏：页签名称居中，关闭按钮在右侧（仅弹窗宿主渲染），不随内容滚动 -->
+      <!-- 固定标题栏：只显示当前页签名称，不随内容滚动。
+           工作台没有关闭钮：退出靠 NavRail 切走或全局 Esc（长会话视图，
+           误关要重新点入口才回得来，不提供"点一下就走"的出口）。 -->
       <div class="m-titlebar">
         <span class="m-titlebar-title">{{ tabTitle }}</span>
-        <button
-          v-if="closable"
-          class="btn btn-icon btn-quiet"
-          @click="close"
-          aria-label="关闭"
-          title="关闭"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
       </div>
 
       <!-- 报告页签内的两段式分段控件。
@@ -98,28 +86,27 @@
       <!-- 五个页签一律 v-show 常驻挂载（不是 v-if）：各页签的筛选参数
            （时间窗 / 实体筛选 / 报告类型与天数）在拆分前的单组件里
            天然跨页签、跨开关持久，v-if 会在每次切换时把这些状态连同 DOM 一起丢掉。
-           页签各自的加载时机由它们 watch `active` / `open` 自行驱动，见各组件文件头。
+           页签各自的加载时机由它们自己驱动（挂载即加载 / 切入时重拉），见各组件文件头。
            注：覆盖内部曾用 `v-if` 而不是 `v-show`，理由是"没打开过就不该白跑一次查询"。
            现在它自己就是一个页签，这个取舍由它自己的 watch 承担（见 CoveragePanel 文件头）。 -->
       <ResearchTimelineTab
         ref="timelineTabRef"
         v-show="tab === 'timeline'"
-        :open="active"
         @close="close"
         @goto-entity="onGotoEntity"
       />
       <ResearchReportsTab
         v-show="tab === 'reports'"
         :active="tab === 'reports'"
-        :open="active"
         @close="close"
       />
       <ResearchEntitiesTab
         v-show="tab === 'entities'"
         :focus="focusEntity"
         @entities-changed="onEntitiesChanged"
+        @goto-coverage="tab = 'coverage'"
       />
-      <!-- 覆盖：与实体管理平级的页签。根节点套 `.m-body` 是本弹窗的约定——
+      <!-- 覆盖：与实体管理平级的页签。根节点套 `.m-body` 是本工作台的约定——
            外壳的 scoped 规则按这个类名给内边距与滚动，页签组件自身的根元素
            通常直接带它；CoveragePanel 的根是 `.cv`（它还要能被单独复用），
            所以这里由外壳补一层容器 -->
@@ -158,31 +145,31 @@
  * # 职责
  * 只负责页签切换与跨页签编排：tab 条、五个页签组件（`ResearchTimelineTab` /
  * `ResearchReportsTab` / `ResearchEntitiesTab` / `CoveragePanel` / `ThesisPanel`）
- * 的挂载与协调。不关心自己被装在弹窗里还是主屏里——那是宿主（`ResearchModal` /
- * `ResearchView`）的事，本组件只通过 `active` 知道"我现在可见吗"。
+ * 的挂载与协调。不关心自己被谁挂载（当前宿主是 `ResearchView`，
+ * 随主屏视图 `v-if` 挂载），也不需要知道"我现在可见吗"——组件存在即可见。
  * 页签内部的表单状态、数据加载与临时提示都在各页签组件里（见各文件头的"挂载语义"一节）。
  *
- * # 为什么要从 ResearchModal 拆出来
- * 桌面化改版把研究工作台提升为主屏一等公民（NavRail「研究」），但文章页的
- * ResearchFab 仍以弹窗形态承载"边读边抽取"的就近入口。两种宿主要的是
- * 同一个工作台，实现必须只有一份——复制一份外壳必然漂移（这个文件的前身
- * 已经在别处演示过四版反复返工的教训，见覆盖页签的注释）。
+ * # 为什么内核要独立成一个组件
+ * 桌面化改版把研究工作台从弹窗提升为主屏一等公民（NavRail「研究」），
+ * 而文章页的近工作台入口（研究事件 FAB、命令面板、来源回跳等）继续存在——
+ * 它们最终都落到这同一个视图。入口多、实现只有一份：复制一份外壳必然漂移
+ * （这个文件的前身已经在别处演示过四版反复返工的教训，见覆盖页签的注释）。
  *
  * # 关系图为何不在这里
  * 画布太小看不出长程结构，故关系图只在主屏全宽展示（`GraphView`，
  * 由 `uiStore.mainView === 'graph'` 驱动）；入口是 NavRail 与全局 `D` 键。
  *
  * # 跨页签协调（内核仅有的几处编排逻辑）
- * 1. 变为可见时确保实体列表已加载——时间线的筛选下拉与实体页签共用这份数据；
+ * 1. 进入工作台时确保实体列表已加载——时间线的筛选下拉与实体页签共用这份数据；
  * 2. 实体页签的增删/启停/评分会让已加载的关系图过期：实体页签 emit
  *    `entities-changed`，内核据当前主屏视图决定"立即重算"还是"作废待重算"
  *    （见 {@link onEntitiesChanged}）；
  * 3. **返回来源**：消费 `originTrail` 的返回凭据，把页签切到快照记的那一个，
  *    数据就绪后调该页签的 `restoreFrom`，成功才收掉来源记录（见 {@link settleReturn}）。
  *    之所以由内核做：它是唯一同时看得见"返回意图"与"页签实例"的地方，
- *    而且"页签必须先变可见、再谈 scrollTop"这个顺序只有它能保证（见 active watch 的 ①）。
+ *    而且"页签必须先可见、再谈 scrollTop"这个顺序只有它能保证（见"进入工作台"一节）。
  */
-import { ref, watch, computed, onBeforeUnmount } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import ResearchTimelineTab from './ResearchTimelineTab.vue'
 import ResearchReportsTab from './ResearchReportsTab.vue'
 import ResearchEntitiesTab from './ResearchEntitiesTab.vue'
@@ -201,17 +188,8 @@ import { originStaleText, thesisLabel, type ThesisLabelInput } from '@/utils/ori
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import { useToastStore } from '@/stores/toast'
 
-const props = withDefaults(
-  defineProps<{
-    /** 当前是否可见（页签数据加载与返回恢复由它驱动） */
-    active: boolean
-    /** 是否渲染右上角关闭钮：弹窗宿主 true，主屏全屏宿主 false（Esc 退出视图） */
-    closable?: boolean
-  }>(),
-  { closable: true },
-)
-
 const emit = defineEmits<{
+  /** 内核要去别处了（打开原文 / 去复盘）：由宿主决定落到哪个视图 */
   (e: 'close'): void
 }>()
 
@@ -334,98 +312,90 @@ const tabTitle = computed(() => {
   return titles[tab.value] ?? '研究工作台'
 })
 
-// 变为可见时确保实体列表已加载：时间线的实体筛选下拉依赖它（可能尚未加载过）
-// 同时消费"上下文栏点了返回"的待办意图（跨组件跳转）。
-watch(
-  () => props.active,
-  async val => {
-    if (!val) return
-    // ── ① 这几步不依赖任何 IPC，必须排在所有 await 之前 ────────────────
-    // 只要有一次"返回"或"打开报告"的意图，页签就必须在**本轮 flush 内**变成可见。
-    // 一旦排到下面 `loadEntities()` 之后，就会晚一个真 IPC（宏任务量级）。
-    // 而同一次 flush 里，子组件的恢复逻辑已经在等 DOM 了——它这时读到的页签仍是
-    // `v-show=false`（`display: none`）：
-    //   · 滚动容器没有布局盒 → `scrollTop = N` 被钳成 0（空操作）；
-    //   · 两个 rect 全 0 → "是否在视野内"恒为真 → 也不会补滚。
-    // 结果是"回来了，但停在顶部"，且快照已被消费，无从补救。
-    // 触发条件是 `entitiesStore.entities.length === 0`（实体库为空的用户 / 列表加载
-    // 失败过的用户）——少数人 100% 复现，正是最难查的那类。
-    const returning = originTrail.consumePendingReturn()
-    const pending = reportStore.consumePendingOpen()
+/* ── 进入工作台 ───────────────────────────────────────────────────────
+   本组件随主屏视图挂载（`App.vue` 用 `v-if` 切视图），"进入"就是 setup 与
+   `onMounted`，不需要 `active` 这类"我现在可见吗"的 prop。
 
-    if (returning !== null) {
-      // 返回：落点由快照决定，不看任何默认值
-      tab.value = returning.restore.tab
-      if (returning.restore.tab === 'reports') reportStore.setSegment('period')
-    } else if (pending !== null) {
-      tab.value = 'reports'
-      reportStore.setSegment('period')
-    }
+   两段的先后顺序是本文件唯一的硬约束，不要合并回一个 async 函数：
+   · setup 段（同步）：消费待办意图、切好页签，必须在首次渲染之前完成——
+     晚一步用户就会先看到上一个页签再"跳"过去，闪一下；
+   · onMounted 段（异步）：等列表与实体就绪，再做需要页签实例的恢复。父组件的
+     onMounted 晚于子页签的 onMounted，此时 `timelineTabRef` / `thesisPanelRef`
+     才有值，子页签的首次拉取也已发起（`restoreFrom` 要等它落地）。
 
-    // 命令面板点了「判断 / 证据」命中：落到论点页签并打开那一条。
-    // 与上面的报告意图同构，也必须在 await 之前把页签切好——
-    // 晚一步的话用户先看到报告列表再"跳"过去，闪一下。
-    // 与"报告 / 返回"二选一：一次打开只有一个落点，返回与报告优先（它们是显式动作）。
-    const pendingThesis = returning === null && pending === null ? consumeThesisOpen() : null
-    if (pendingThesis !== null) {
-      tab.value = 'theses'
-    }
+   ⚠ 切页签不能挪进 onMounted 段：那时子页签刚以 `v-show` 挂载，先读到的仍是
+   `display: none` —— 滚动容器没有布局盒，`scrollTop = N` 被钳成 0、
+   "是否在视野内"恒为真也不会补滚，结果是"回来了，但停在顶部"，
+   而快照已被消费，无从补救。 */
+const returning = originTrail.consumePendingReturn()
+const pending = reportStore.consumePendingOpen()
+// 命令面板点了「判断 / 证据」命中：落到论点页签并打开那一条。
+// 与"报告 / 返回"二选一：一次打开只有一个落点，返回与报告优先（它们是显式动作）。
+const pendingThesis = returning === null && pending === null ? consumeThesisOpen() : null
 
-    if (entitiesStore.entities.length === 0) {
-      await entitiesStore.loadEntities()
-    }
-    // 论点页签的小红点依赖 stats，而 stats 来自列表 → 变为可见时先拉一次，
-    // 否则用户看不到"有反证要处理"这个信号（列表页签他自己会再拉，成本很小）
-    if (thesesStore.list.length === 0) void thesesStore.loadList()
+if (returning !== null) {
+  // 返回：落点由快照决定，不看任何默认值
+  tab.value = returning.restore.tab
+  if (returning.restore.tab === 'reports') reportStore.setSegment('period')
+} else if (pending !== null) {
+  tab.value = 'reports'
+  reportStore.setSegment('period')
+}
+if (pendingThesis !== null) tab.value = 'theses'
 
-    // ── ② 报告：真正打开（这里才需要列表与实体就绪）──────────────────────
-    if (pending !== null) {
-      try {
-        await reportStore.focusReport(pending)
-        // ── 送达即回收 ──
-        // 一次返回的"清除"只落在成功分支里：清除动作若发生在会失败的转场之前，
-        // 失败就等于用户既没有退回目标、也没有栏可点（`reportPeriod` 旧实现的原文教训）。
-        // 位置快照由报告域自己消费（`PeriodReportReader` 的 watch），这里不碰。
-        if (returning !== null) originTrail.clear()
-      } catch (e) {
-        // 位置快照必须就地消费：这条路径上阅读页没被打开（或已被 `closeReport`
-        // 卸载），没有人会去消费它。留在 store 里会被下一次打开**任意**报告的
-        // `immediate` 恢复命中 → 用户看到"打开报告 9 却被滚到 480、还闪了第 12 条"。
-        reportStore.consumeRestore()
-        // 两类失败必须分开处理，不能一律判死：
-        // · 报告**真的**不存在（被删 / 被覆盖重生成）→ 转终态失效，栏留在原地；
-        // · 列表加载失败等临时故障 → **不标 stale**，栏保留，用户还能再点一次重试。
-        //   `stale` 是终态、只有 ✕ 能收，把"网络抖了"标成终态等于把病根换个形式重演。
-        if (isReportMissing(e)) {
-          originTrail.markStale('report-missing')
-        }
-        // 退回列表：两种失败下都让用户能自己重选一份（报告不在时尤其必要）
-        reportStore.closeReport()
-        toast.show(e instanceof Error ? e.message : '该报告已不存在')
+onMounted(async () => {
+  // 时间线的实体筛选下拉与实体页签共用这份数据，可能尚未加载过
+  if (entitiesStore.entities.length === 0) {
+    await entitiesStore.loadEntities()
+  }
+  // 论点页签的小红点依赖 stats，而 stats 来自列表 → 进入时先拉一次，
+  // 否则用户看不到"有反证要处理"这个信号（列表页签他自己会再拉，成本很小）
+  if (thesesStore.list.length === 0) void thesesStore.loadList()
+
+  // ── ① 报告：真正打开（这里才需要列表与实体就绪）──────────────────────
+  if (pending !== null) {
+    try {
+      await reportStore.focusReport(pending)
+      // ── 送达即回收 ──
+      // 一次返回的"清除"只落在成功分支里：清除动作若发生在会失败的转场之前，
+      // 失败就等于用户既没有退回目标、也没有栏可点（`reportPeriod` 旧实现的原文教训）。
+      // 位置快照由报告域自己消费（`PeriodReportReader` 的 watch），这里不碰。
+      if (returning !== null) originTrail.clear()
+    } catch (e) {
+      // 位置快照必须就地消费：这条路径上阅读页没被打开（或已被 `closeReport`
+      // 卸载），没有人会去消费它。留在 store 里会被下一次打开**任意**报告的
+      // `immediate` 恢复命中 → 用户看到"打开报告 9 却被滚到 480、还闪了第 12 条"。
+      reportStore.consumeRestore()
+      // 两类失败必须分开处理，不能一律判死：
+      // · 报告**真的**不存在（被删 / 被覆盖重生成）→ 转终态失效，栏留在原地；
+      // · 列表加载失败等临时故障 → **不标 stale**，栏保留，用户还能再点一次重试。
+      //   `stale` 是终态、只有 ✕ 能收，把"网络抖了"标成终态等于把病根换个形式重演。
+      if (isReportMissing(e)) {
+        originTrail.markStale('report-missing')
       }
-    } else if (returning !== null && returning.restore.tab === 'reports') {
-      // 报告返回却拿不到目标 ID（`requestOpen` 没被调用 / 快照残缺）：目标不可能打开
-      originTrail.markStale('report-missing')
+      // 退回列表：两种失败下都让用户能自己重选一份（报告不在时尤其必要）
+      reportStore.closeReport()
+      toast.show(e instanceof Error ? e.message : '该报告已不存在')
     }
+  } else if (returning !== null && returning.restore.tab === 'reports') {
+    // 报告返回却拿不到目标 ID（`requestOpen` 没被调用 / 快照残缺）：目标不可能打开
+    originTrail.markStale('report-missing')
+  }
 
-    // ── ③ 其余页签：交给页签自己恢复（展开项 / 详情 / 滚动位置）──
-    // 放在全部 await 之后：列表与实体已就绪，页签也已可见（①），
-    // 此时写 `scrollTop` 才有布局盒可写。
-    if (returning !== null && returning.restore.tab !== 'reports') {
-      await settleReturn(returning)
-    }
+  // ── ② 其余页签：交给页签自己恢复（展开项 / 详情 / 滚动位置）──
+  // 放在各类 await 之后：列表与实体已就绪，页签也已可见（setup 段已切好），
+  // 此时写 `scrollTop` 才有布局盒可写。
+  if (returning !== null && returning.restore.tab !== 'reports') {
+    await settleReturn(returning)
+  }
 
-    // ── ④ 命令面板要落到的判断（页签已在 ① 切好）──
-    // thesisId 为 null 表示"只切页签"（取自一条还没挂到任何论点的高亮），
-    // 此时不打开任何详情——用 0 去打开会打一条查询不存在的记录
-    if (pendingThesis !== null && pendingThesis.thesisId !== null) {
-      void thesesStore.openThesis(pendingThesis.thesisId)
-    }
-  },
-  // immediate：组件若在 `active=true` 的状态下挂载（宿主改成 v-if 就会发生），
-  // 不带 immediate 的 watch 不会为"挂载时已成立的状态"补一次，待打开的意图会丢掉
-  { immediate: true },
-)
+  // ── ③ 命令面板要落到的判断（页签已在 setup 段切好）──
+  // thesisId 为 null 表示"只切页签"（取自一条还没挂到任何论点的高亮），
+  // 此时不打开任何详情——用 0 去打开会打一条查询不存在的记录
+  if (pendingThesis !== null && pendingThesis.thesisId !== null) {
+    void thesesStore.openThesis(pendingThesis.thesisId)
+  }
+})
 
 /**
  * 把一次返回交给对应页签恢复
@@ -566,8 +536,7 @@ async function onOpenThesisArticle(
  * 论点页签里点了「本周复盘」
  *
  * 复盘是独立主屏视图（PRD-05：它有会话状态），所以这里必须**先发 close 意图、
- * 再切视图**。宿主（弹窗或全屏）自行决定 close 的具体含义（关弹窗 / 回文章视图），
- * 本组件不越权。
+ * 再切视图**。close 的去向由宿主决定（当前落回文章视图），本组件不越权。
  *
  * 用 `setMainView('review')` 而非 `toggleReviewView()`：这里表达的是确定意图，
  * 若用户恰好在复盘页打开研究工作台再点这个按钮，toggle 会把他送回文章列表
@@ -629,8 +598,8 @@ async function openCompose(thesisId?: number) {
 </script>
 
 <style scoped>
-/* 根容器：占满宿主给的空间。弹窗宿主（layout-side）与主屏宿主（.app-body 剩余区）
-   都把本组件当唯一的 flex 子项，width/height 100% 即可双向适配。 */
+/* 根容器：占满宿主给的空间。宿主（`ResearchView`，`.app-body` 剩余区）
+   把本组件当唯一的 flex 子项，width/height 100% 即可。 */
 .workbench {
   width: 100%;
   height: 100%;
@@ -640,8 +609,7 @@ async function openCompose(thesisId?: number) {
   overflow: hidden;
 
   /* 排版尺度别名：与 BaseModal 的同名定义逐字一致。
-     弹窗宿主里这些变量由 .base-modal 提供并继承下来；全屏宿主没有那层
-     弹窗外壳，变量会落到 undefined——在这里重定义一份，两种宿主同一套字号。 */
+     本工作台是全屏视图、没有弹窗外壳，这组变量在这里是唯一来源。 */
   --fs-modal-title: var(--fs-xl);
   --fs-modal-section: var(--fs-lg);
   --fs-modal-body: var(--fs-md);
@@ -763,13 +731,12 @@ async function openCompose(thesisId?: number) {
   display: flex;
   flex-direction: column;
 }
-/* 固定标题栏：不随内容滚动，关闭按钮在右侧（仅弹窗宿主渲染） */
+/* 固定标题栏：不随内容滚动 */
 .m-titlebar {
   height: 40px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 0 var(--sp-5);
   border-bottom: 1px solid var(--border);
 }
@@ -782,9 +749,8 @@ async function openCompose(thesisId?: number) {
   color: var(--text-primary);
 }
 .m-body {
-  /* 弹窗宿主下顶部额外预留 BaseModal side 布局右上角关闭钮的高度（--side-close-reserve），
-     参数条 / 工具条等首行内容不再顶进按钮区被遮挡；
-     全屏宿主没有关闭钮，多余 padding 只是一点呼吸感，无害 */
+  /* 页签根元素（class="m-body"）由外壳统一给内边距与滚动，
+     参数条 / 工具条等首行内容因此不会贴到标题栏下沿 */
   padding: var(--sp-2) var(--sp-5) var(--sp-4);
   display: flex;
   flex-direction: column;

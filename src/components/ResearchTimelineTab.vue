@@ -45,6 +45,14 @@
       <p>正在加载事件...</p>
     </div>
 
+    <!-- 查询失败：必须与"确实没数据"分开说。合并成一句"暂无研究事件"，
+         会让人以为之前提取的事件没保存，从而反复重跑提取 -->
+    <div v-else-if="researchStore.eventsError" class="empty-state">
+      <p>事件没能加载出来</p>
+      <p class="hint">{{ researchStore.eventsError }}</p>
+      <button class="btn btn-sm btn-quiet tl-retry" type="button" @click="reload()">重试</button>
+    </div>
+
     <!-- 空状态：给出下一步引导 -->
     <div v-else-if="researchStore.events.length === 0" class="empty-state">
       <p>暂无研究事件</p>
@@ -93,6 +101,7 @@
           class="event-item"
           :class="{ expanded: expandedEventId === ev.id }"
           @click="toggleExpand(ev.id)"
+          @contextmenu.prevent="onEventContextMenu(ev, $event)"
         >
           <!-- 行的左边缘只放「宽度恒定」的两样东西：情感徽标（永远两字）与日期
                （YYYY-MM-DD，tabular-nums）。这样每一行的正文都起于同一条竖线，
@@ -229,7 +238,7 @@
  * 研究工作台 · 事件时间线页签
  *
  * 按实体分组展示结构化事件，支持时间窗与实体筛选；每条事件可展开查看
- * 原文证据与来源文章（点击跳转阅读并关闭弹窗），也可删除抽错/过期的
+ * 原文证据与来源文章（点击跳转阅读并离开工作台），也可删除抽错/过期的
  * 单条事件（二次确认后物理删除），并提供手动批量提取的补跑入口。
  *
  * # 分组头的两个出口
@@ -239,11 +248,10 @@
  * 而且"未知实体"那一组根本反查不到 ID（旧实现的"点了没反应"就是这个原因）。
  *
  * # 挂载语义（与外壳的契约）
- * 本页签经 `v-show` 常驻挂载（外壳四页签共用此模式，为的是筛选参数跨页签
- * 与跨开关持久），因此**不能用 `onMounted` 当"进入页签"信号**：
- * - 弹窗打开（`open` 翻真）→ 重置临时态并拉取时间线——对应拆分前外壳
- *   `watch(props.open)` 里的 `loadEvents` 分支；
- * - 筛选变化 → 重新查询（守卫 `open`，与拆分前一致）。
+ * 本页签经 `v-show` 常驻挂载（外壳五个页签共用此模式，为的是筛选参数跨页签
+ * 与跨开关持久），因此**不能用"每次切入本页签"当加载信号**：
+ * - 进入工作台（本组件 setup，见 {@link initialLoad}）→ 重置临时态并拉取时间线；
+ * - 筛选变化 → 重新查询。
  * 事件数据来自 research store（后端 JOIN 好实体名与文章标题，前端零拼装）。
  */
 import { ref, computed, watch, nextTick } from 'vue'
@@ -260,15 +268,12 @@ import { formatPct } from '@/utils/format'
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import { restoreScrollTop } from '@/utils/scrollRestore'
 import { showConfirm } from '@/stores/modal'
+import { useContextMenuStore } from '@/stores/contextMenu'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 import type { ResearchEventWithContext } from '@/types'
 
-const props = defineProps<{
-  /** 弹窗是否打开：打开即重置临时态并（重新）加载时间线 */
-  open: boolean
-}>()
-
 const emit = defineEmits<{
-  /** 跳转来源文章前先请外壳关闭弹窗（阅读视图在弹窗底下） */
+  /** 跳转来源文章前先请外壳离开工作台（阅读视图在工作台之外） */
   (e: 'close'): void
   /** 点分组头：请在实体管理页签里定位到这个实体（由外壳切页签并传入 focus） */
   (e: 'goto-entity', entityId: number): void
@@ -280,12 +285,13 @@ const eventTypesStore = useEventTypesStore()
 const originTrail = useOriginTrailStore()
 const thesesStore = useThesesStore()
 const toast = useToastStore()
+const ctxMenu = useContextMenuStore()
 
 /**
  * 页签根元素（`.m-body`）：本页签的**滚动容器**
  *
- * 不是 window——弹窗固定高度、右列自己滚。跳原文前读它的 `scrollTop`，
- * 返回时再写回去；写成 window 会让"回到原处"永远落在顶部。
+ * 不是 window——右列自己滚（工作台占满主屏，页面本身不滚）。跳原文前读它的
+ * `scrollTop`，返回时再写回去；写成 window 会让"回到原处"永远落在顶部。
  */
 const bodyRef = ref<HTMLElement | null>(null)
 
@@ -303,7 +309,7 @@ const dayOptions: SelectOption[] = [
 const filterEntityId = ref<number>(0)
 
 /** 实体下拉选项：首项是"全部实体"，其余来自实体表（动态，故用 computed）。
-    实体列表的加载由外壳在弹窗打开时统一保证（时间线筛选与实体页签共用）。 */
+    实体列表的加载由外壳在进入工作台时统一保证（时间线筛选与实体页签共用）。 */
 // 列表现在含**禁用**实体：禁用只让它退出评分口径，它的事件照常入库，
 // 所以这里必须能筛到它。加后缀是为了让人一眼看出"筛到了却没有新东西"的原因。
 const entityOptions = computed<SelectOption[]>(() => [
@@ -586,7 +592,7 @@ interface EventGroup {
   events: ResearchEventWithContext[]
 }
 
-/** 实体 ID → 实体（组头查上级用；列表由外壳在弹窗打开时保证加载） */
+/** 实体 ID → 实体（组头查上级用；列表由外壳在进入工作台时保证加载） */
 const entityById = computed(() => new Map(entitiesStore.entities.map(e => [e.id, e])))
 
 /**
@@ -725,6 +731,59 @@ function gotoEntity(group: EventGroup) {
 }
 
 /**
+ * 事件行右键：弹出事件菜单
+ *
+ * # 四条项的取舍
+ * 「打开来源」与「按实体筛选」是这一行最常见的两个去向——前者回答"出处是哪篇"，
+ * 后者回答"这家公司还发生了什么"。复制要点给的是**日期 + 事实**而不是整段证据：
+ * 研究笔记里引用事件时，需要的是可核对的一句话，不是原文一整段。
+ * 删除放在最后一段且常态红色——它是这里唯一不可逆的动作。
+ *
+ * @param ev - 被右键的事件
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
+  ctxMenu.open({
+    scope: 'event',
+    x: e.clientX,
+    y: e.clientY,
+    anchor: e.currentTarget as HTMLElement,
+    items: [
+      {
+        key: 'openSource',
+        label: '打开来源文章',
+        icon: CTX_ICONS.link,
+        // 文章可能已被保留策略清理，此时没有可跳的目标
+        disabled: !ev.article_id,
+      },
+      {
+        key: 'filterEntity',
+        label: '只看该实体',
+        icon: CTX_ICONS.filter,
+        disabled: !ev.entity_id,
+      },
+      { key: 'sep-1', separator: true },
+      { key: 'copy', label: '复制事件要点', icon: CTX_ICONS.copy },
+      { key: 'sep-2', separator: true },
+      { key: 'delete', label: '删除事件', icon: CTX_ICONS.trash, danger: true },
+    ],
+    actions: {
+      openSource: () => openSourceArticle(ev),
+      // 写筛选值即可：`watch([filterDays, filterEntityId, ...])` 会触发重载
+      filterEntity: () => {
+        filterEntityId.value = ev.entity_id
+      },
+      copy: async () => {
+        await navigator.clipboard.writeText(`${ev.event_date || '日期未知'} ${ev.fact}`)
+        toast.show('已复制事件要点')
+      },
+      delete: () => handleDeleteEvent(ev),
+    },
+  })
+}
+
+/**
  * 手动批量提取（补跑入口）
  */
 async function handleExtractBatch() {
@@ -797,18 +856,16 @@ async function runReload(resetExpanded: boolean): Promise<void> {
 let reloading: Promise<void> = Promise.resolve()
 
 /**
- * 从快照恢复页签（外壳在弹窗打开、数据就绪后调用）
+ * 从快照恢复页签（外壳在进入工作台、数据就绪后调用）
  *
- * # 为什么要先等 `reloading`
- * 弹窗打开时会先 `reload` 一轮。若不等它，这里看到的是**上一轮**的事件列表——
+ * # 为什么要先等 `initialLoad`
+ * 进入时 `initialLoad` 会先拉一轮。若不等它，这里看到的是**上一轮**的事件列表——
  * 返回前刚被删掉的事件还在、刚新增的不在，于是"展开项"会被判成"不存在"，
  * 用户拿到一条失效提示，而他其实什么都没做错。
- * ⚠ 读 `reloading` 之前必须先进 `nextTick`：外壳的 watch 排在子组件之前，
- * 本函数可能比"打开 watch 里那次 reload"更早继续执行，直接读会拿到上一轮
- * 已 resolve 的旧 Promise（等待等于没等）。
+ * `initialLoad` 是 setup 就发出的 Promise，直接等即可，不需要靠 `nextTick` 猜时序。
  *
  * # 为什么不在这里再拉一次
- * 打开 watch 已经拉过一轮；再拉一次会让同一次打开产生两次后端查询，
+ * `initialLoad` 已经拉过一轮；再拉一次会让同一次打开产生两次后端查询，
  * 并且两次结果到达的先后无法保证（后到的覆盖先到的）。
  *
  * # 恢复顺序
@@ -819,10 +876,8 @@ let reloading: Promise<void> = Promise.resolve()
  * @returns `ok` 表示已恢复；`missing` 表示那条事件已经不在了（调用方转失效态）
  */
 async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult> {
-  // 先等一帧再读 `reloading`：本函数可能比"打开 watch 里那次 reload"更早继续执行
-  // （外壳的 watch 先于子组件 watch 跑），此时直接读会拿到**上一轮**已 resolve 的
-  // 旧 Promise。`nextTick` 之后那次 reload 已经把新 Promise 写进去了
-  await nextTick()
+  // 等首次加载落地：它可能还在取类型枚举 / 事件列表
+  await initialLoad
   await reloading
   const target = restore.expandedEventId
   if (target !== undefined && target >= 0) {
@@ -841,40 +896,39 @@ async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult>
 defineExpose({ restoreFrom })
 
 /**
- * 监听打开状态：打开即重置临时态（拆分前由外壳 close() 手工清零）并加载时间线
+ * 进入工作台时的一次性加载：类型枚举 + 时间线
+ *
+ * 工作台随主屏视图挂载（`App.vue` 用 `v-if`），页签经 `v-show` 常驻，
+ * 所以"进入"就是本组件的 setup——不需要可见性 prop，也不必等 `onMounted`。
+ * 结果留成 Promise：`restoreFrom` 必须等它落地，才知道"那条事件还在不在"。
  *
  * # 为什么"收起展开项"要看有没有待返回意图
- * 手动关掉弹窗再打开，期望是干净的（全收起、全重拉）；而"从原文返回"期望回到
- * 刚才的位置，包括那条展开的事件。两者在同一个 watch 里，靠
- * `originTrail.returnsTo('timeline')` 区分——它同时回答"这次打开是一次返回"与
- * "这次返回落在我这里"（返回报告时本页签也会收到 open，但那不是冲它来的）。
+ * 关掉工作台再进来，期望是干净的（全收起、全重拉）；而"从原文返回"期望回到
+ * 刚才的位置，包括那条展开的事件。两者在这里靠
+ * `originTrail.returnsTo('timeline')` 区分——它同时回答"这次进入是一次返回"与
+ * "这次返回落在我这里"（返回报告时本页签也会挂载，但那不是冲它来的）。
  * 写成"总是收起"会让返回后的 `restoreFrom` 与这里的重置抢同一个变量（谁后跑谁赢）。
  */
-watch(
-  () => props.open,
-  async val => {
-    if (!val) return
-    const returning = originTrail.returnsTo('timeline')
-    if (!returning) expandedEventId.value = -1
-    extractMsg.value = ''
-    extractError.value = false
-    // 同步加载生效事件类型枚举（启用预设领域 + 自定义类型），供类型筛选与标签渲染
-    await eventTypesStore.loadAll()
-    await reload(!returning)
-  }
-)
+const initialLoad = (async (): Promise<void> => {
+  const returning = originTrail.returnsTo('timeline')
+  if (!returning) expandedEventId.value = -1
+  extractMsg.value = ''
+  extractError.value = false
+  // 同步加载生效事件类型枚举（启用预设领域 + 自定义类型），供类型筛选与标签渲染
+  await eventTypesStore.loadAll()
+  await reload(!returning)
+})()
 
 /** 关键词输入防抖：停止输入 350ms 后才重新查询，避免逐字符触发后端 */
 let kwTimer: ReturnType<typeof setTimeout> | undefined
 watch(keyword, () => {
-  if (!props.open) return
   if (kwTimer) clearTimeout(kwTimer)
   kwTimer = setTimeout(() => reload(), 350)
 })
 
 /** 其余筛选（时间窗 / 实体 / 类型 / 情感）立即生效；排序是前端计算，不触发后端 */
 watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () => {
-  if (props.open) await reload()
+  await reload()
 })
 </script>
 
@@ -882,7 +936,7 @@ watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () =
 /* 筛选条里的下拉由 AppSelect 渲染（自绘浮层），宽度由组件 width prop 控制；
    .filter-bar 本体是被多页签共用的全局类（styles.css）。
    本页签元素最多（4 下拉 + 关键词 + 排序 + 计数共 7 项），窄窗时允许换行兜底：
-   不加这条时整行装不下，全部项都会被压缩，末位计数被压成竖排细条并被弹窗右缘裁切。
+   不加这条时整行装不下，全部项都会被压缩，末位计数被压成竖排细条并被右缘裁切。
    scoped 规则特异性高于全局 .filter-bar，故不会波及关系图那条同名的参数条。 */
 .filter-bar {
   flex-wrap: wrap;
@@ -916,7 +970,7 @@ watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () =
 
 /* 事件计数：margin-left:auto 把它推到筛选条最右端。
    flex-shrink:0 + nowrap 让它永不参与收缩（此前缺这两条，行超宽时被压到最小内容宽度，
-   文字折成「7/条/事件」三竖行并被弹窗右缘裁掉，即用户看到的"看不清"）；
+   文字折成「7/条/事件」三竖行并被右缘裁掉，即用户看到的"看不清"）；
    颜色由三级文字提升到二级，白底对比度约 3:1 → 7:1，小字也清晰可读。 */
 /* 计数是元信息档（11），不需要与被计数内容争层级 */
 .event-count {
@@ -932,6 +986,12 @@ watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () =
   text-align: center;
   padding: var(--sp-10) 0;
   color: var(--text-tertiary);
+}
+
+/* 查询失败态的重试钮：全局 .empty-state 只给文字留了间距，
+   按钮需要额外上间隔才能和原因文案分开 */
+.tl-retry {
+  margin-top: var(--sp-3);
 }
 .loading-state p {
   margin: 0 0 var(--sp-2);
@@ -984,7 +1044,7 @@ watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () =
 .group-dash {
   flex-shrink: 0;
 }
-/* 分组头 = 弹窗内的区块标题（16/600）。原先 14/600，与下面 14 的事件正文同字号，
+/* 分组头 = 工作台内的区块标题（16/600）。原先 14/600，与下面 14 的事件正文同字号，
    只靠字重分辨（中文只有 400/700 两档，字重形不成层级）→ 提到 16。 */
 .entity-tag {
   font-size: var(--fs-modal-section);

@@ -408,7 +408,7 @@ onUnmounted(() => {
   line-height: 1.6;
   color: var(--text-tertiary);
 }
-/* 事件类型配色：与 ResearchModal 的时间线语义一致 */
+/* 事件类型配色：研究工作台时间线的同一套语义色 */
 .et-product { background: var(--entity-product); }
 .et-executive { background: var(--entity-executive); }
 .et-ma { background: var(--entity-ma); }

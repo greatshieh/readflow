@@ -12,7 +12,7 @@
     <div
       ref="panelRef"
       class="base-modal"
-      :class="[`size-${size}`, layout === 'side' ? 'layout-side' : '', { global, 'side-wide': sideWide }]"
+      :class="[`size-${size}`, layout === 'side' ? 'layout-side' : '', { global }]"
       role="dialog"
       aria-modal="true"
       :aria-label="title"
@@ -46,13 +46,13 @@
  * 这是**迟滞**而不是禁用——过了窗口行为与原来完全一致；Esc 与 ✕ 从不迟滞，
  * 它们是明确意图，给它们加延迟只会让人觉得卡。
  *
- * # 长会话工作台根本不认遮罩点击（`closeOnOverlay=false`）
- * 迟滞只能挡住"刚打开那一瞬"，挡不住**落点误差**：`side-wide` 面板是
- * min(1000px, 92vw) × min(86vh, 720px)，在 1280×800 的屏上，面板上下**各只留 56px**
- * 遮罩。想点右上角的 ✕ 或顶部页签时手指偏上十几像素，落点就已经在遮罩上——那不是手滑，
+ * # 长会话弹窗根本不认遮罩点击（`closeOnOverlay=false`）
+ * 迟滞只能挡住"刚打开那一瞬"，挡不住**落点误差**：`layout="side"` 的面板是
+ * min(880px, 92vw) × min(80vh, 720px)，屏高偏小时面板几乎顶到上下边缘，遮罩只剩一条窄带。
+ * 想点右上角的 ✕ 或左侧页签时手指偏上十几像素，落点就已经在遮罩上——那不是手滑，
  * 是正常误差。而遮罩点击表达的是"点在面板外面一点点"这个**位置信号**，不是意图；
  * Esc 是按下一个键、✕ 是点中一个控件，那才是意图。
- * 故长会话弹窗（研究工作台 / 设置）只保留 Esc 与 ✕ 两个出口。短弹窗（选标签、确认、
+ * 故长会话弹窗（设置）只保留 Esc 与 ✕ 两个出口。短弹窗（选标签、确认、
  * 导出菜单）仍保留遮罩关闭——对它们那是便利，禁掉只会变笨。
  *
  * # 与全局确认框的优先级
@@ -66,15 +66,11 @@
  * * `size` - 面板宽度档位：sm 460px / md 520px / lg 560px / xl 680px / 2xl 820px
  * * `layout` - 布局档位：`default`（默认）高度随内容自适应；
  *   `side` 固定高度（min(80vh, 720px)）+ 宽面板，供 tab 较多的弹窗
- *   （设置 / 研究工作台）把 tab 竖排在左侧——弹窗高度不再随切 tab 跳变。
+ *   （设置）把 tab 竖排在左侧——弹窗高度不再随切 tab 跳变。
  *   side 布局下宽度由本变体定（min(880px, 92vw)），size 档位不再参与。
- *   **本组件不渲染关闭钮**：模板只有 `<slot />`，关闭钮在各宿主的标题栏里
- *   （`SettingsModal` / `ResearchModal` 的 `.btn-icon`）；`--side-close-reserve`
- *   只是给宿主对齐用的占位高度参考。要"收进外壳"属功能改动，须单独排期。
- * * `sideWide` - 仅在 `layout="side"` 下生效：把面板从 880 加宽到 1000。
- *   给研究工作台的报告页用（正文 + 引用源右栏需要两列），设置弹窗保持 880。
- *   **不要直接改 `.layout-side` 的宽度**——那是两个宿主共用的，改一处会连带改另一处。
- * * `closeOnOverlay` - 点遮罩空白处是否关闭，默认 `true`。两个 `layout="side"` 宿主
+ *   **本组件不渲染关闭钮**：模板只有 `<slot />`，关闭钮在宿主的标题栏里
+ *   （`SettingsModal` 的 `.btn-icon`）。要"收进外壳"属功能改动，须单独排期。
+ * * `closeOnOverlay` - 点遮罩空白处是否关闭，默认 `true`。长会话弹窗（设置）
  *   传 `false`（见上）。
  *
  * # 事件
@@ -95,19 +91,17 @@ const props = withDefaults(
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl'
     /** 布局：default 高度随内容自适应；side 固定高度 + 宽面板，宿主内部排「左 tab 列 + 右内容列」 */
     layout?: 'default' | 'side'
-    /** side 布局下的加宽档位（880 → 1000），只有研究工作台传 */
-    sideWide?: boolean
     /** 全局确认框变体（GlobalModal 专用）：z-index 压过普通弹窗，且键盘事件不向 activeModal 让路 */
     global?: boolean
     /**
      * 点击遮罩空白处是否关闭（默认 true）
      *
-     * 长会话型弹窗（`layout="side"` 的研究工作台 / 设置）传 false：它们被误关的代价是
+     * 长会话型弹窗（`layout="side"` 的设置）传 false：被误关的代价是
      * 「回到主屏、还得重新进来一次」，而遮罩点击本身不是明确意图。短弹窗保持 true。
      */
     closeOnOverlay?: boolean
   }>(),
-  { size: 'lg', layout: 'default', sideWide: false, closeOnOverlay: true },
+  { size: 'lg', layout: 'default', closeOnOverlay: true },
 )
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -476,26 +470,13 @@ onBeforeUnmount(deactivate)
 }
 
 /* 侧栏 tab 布局：固定高度 + 宽面板。高度固定是本变体的核心诉求——
-   tab 多的弹窗（设置 / 研究工作台）此前高度随内容变化，切一次 tab 跳一次。
+   tab 多的弹窗（设置）此前高度随内容变化，切一次 tab 跳一次。
    宽度同样在这里定死（size 档位是按"内容单列"设计的，对双列布局太窄）；
    写在 size-* 之后，靠同特异性后来居上的规则覆盖宽度。
    flex 方向改为 row：宿主在默认插槽里放「aside 左列 + 主区列」两个直接子元素。 */
 .base-modal.layout-side {
-  /* 关闭钮占位高度：由宿主（SettingsModal / ResearchModal）的标题栏高度决定。
-     宿主的内容滚动区须把这个变量加进 padding-top，否则首行内容会被标题栏遮挡。 */
-  --side-close-reserve: 48px;
   width: min(880px, 92vw);
   height: min(80vh, 720px);
   flex-direction: row;
-}
-/* 加宽档位：研究工作台的报告页要放「正文 + 引用源右栏」两列，
-   880 下正文只剩 486px（含右栏就挤没了）。1000 给正文留出 600+，
-   仍落在中文舒适行宽（420–630px）内；再宽只是留白，不加。
-   高度同步提到 86vh：报告比设置项长，垂直空间比宽度更值钱。 */
-.base-modal.layout-side.side-wide {
-  /* 上界用 92vw 而不是 94vw：`.base-modal` 的 max-width 就是 92vw（按 zoom 反算），
-     写更大的值只会被裁掉，看起来像"设了没用"。 */
-  width: min(1000px, 92vw);
-  height: min(86vh, 720px);
 }
 </style>

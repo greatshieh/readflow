@@ -2,7 +2,7 @@
   <!-- ═══ Tab：实体管理 ═══
        只做一件事：系统要盯谁（增删 / 启停 / 重评分 / 告警规则）。
        「覆盖」曾是本页签内的第二个视图，已拆成平级页签——两个任务是不同的心智
-       （这里是**配置**，覆盖是**台账/决策记录**），理由见 `ResearchModal` 侧栏注释。 -->
+       （这里是**配置**，覆盖是**台账/决策记录**），理由见 `ResearchWorkbench` 页签条注释。 -->
   <div class="m-body" ref="bodyRef">
     <!-- 实体列表：按归属展开成树（公司行 → 旗下产品/子公司/人物缩进一级）。
          顺序仍是后端给的 id 升序，树只是把它重排成"谁属于谁"，
@@ -15,6 +15,7 @@
         :class="{ 'is-disabled': !row.entity.enabled, 'is-child': row.depth > 0, 'is-focus': focusRowId === row.entity.id, 'is-selected': selectedIds.has(row.entity.id) }"
         :data-entity-id="row.entity.id"
         :style="row.depth > 0 ? { paddingLeft: `calc(var(--sp-3) + ${row.depth * 14}px)` } : undefined"
+        @contextmenu.prevent="onEntityContextMenu(row.entity, $event)"
       >
         <!-- 批量模式下的勾选框：插在信息区之前，行内操作按钮同时隐藏
              （见下方 v-if），整行的语义从"看仪表盘"变成"勾选" -->
@@ -268,10 +269,10 @@
  * 那一行并做一次短暂高亮——只有它知道行在哪、滚动容器是谁。
  *
  * # 与外壳/其它页签的契约
- * - 实体列表的加载由外壳在弹窗打开时统一保证（时间线筛选下拉、覆盖页签共用）；
+ * - 实体列表的加载由外壳在进入工作台时统一保证（时间线筛选下拉、覆盖页签共用）；
  * - 评分/增删/启停会让已加载的关系图过期：本页签只 emit `entities-changed`
  *   通知外壳，由外壳据当前主屏视图决定「立即重算」还是「作废待重算」
- *   （见 `ResearchModal.onEntitiesChanged`），省掉一次看不见的全库扫描。
+ *   （见 `ResearchWorkbench` 的 `onEntitiesChanged`），省掉一次看不见的全库扫描。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
@@ -280,6 +281,9 @@ import EntityIdentityModal from './EntityIdentityModal.vue'
 import SelectionBox from './SelectionBox.vue'
 import { useEntitiesStore } from '@/stores/entities'
 import { showConfirm } from '@/stores/modal'
+import { useToastStore } from '@/stores/toast'
+import { useContextMenuStore } from '@/stores/contextMenu'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 import { ENTITY_TYPE_LABELS, entityTypeLabel } from '@/utils/entityLabels'
 import type { Entity, EntityBlock, EntityImpact, MergeCandidate } from '@/types'
 
@@ -296,9 +300,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 实体集合或评分已变化，已加载的关系图随之过期（外壳转交失效处理） */
   (e: 'entities-changed'): void
+  /** 请在覆盖页签里查看覆盖清单（右键菜单的出口，由外壳切页签） */
+  (e: 'goto-coverage'): void
 }>()
 
 const entitiesStore = useEntitiesStore()
+const toast = useToastStore()
+const ctxMenu = useContextMenuStore()
 
 /** 页签根元素：滚动的容器，定位到某个实体时用它查行 */
 const bodyRef = ref<HTMLElement | null>(null)
@@ -580,8 +588,8 @@ async function batchDelete() {
  * 只在全局确认 / 提示框没开时生效：用户按 Esc 的意图多半是"取消删除"，
  * 若同时退出模式，取消动作会连带清掉刚勾好的选择。
  *
- * 不用 `anyDialogOpen` 判断：本页签自己常驻在 ResearchModal 里，那个计数恒为真，
- * Esc 就永远退不出模式了。这里只让全局弹窗（删除确认）优先。
+ * 不用 `anyDialogOpen` 判断：它统计全部 `BaseModal`，而这里要判定的只有全局确认框
+ * （删除确认），按 `.base-modal.global` 直查更精确。
  *
  * @param e - 键盘事件
  */
@@ -822,6 +830,43 @@ function openDashboard(entity: typeof entitiesStore.entities[0]) {
 }
 
 /**
+ * 实体行右键：弹出实体菜单
+ *
+ * # 为什么是「在覆盖清单中查看」而不是「加入覆盖」
+ * 覆盖条目的写入要填档位 / 理由 / 退出条件三个字段，那是一张表单，不是一个菜单项。
+ * 菜单负责把人送到那张表单前，替他在后台填一半再提交，等于给了他一条
+ * 自己没读过内容的覆盖记录。跳转不改变数据，回来时表单项还在原地。
+ *
+ * @param entity - 被右键的实体
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onEntityContextMenu(entity: Entity, e: MouseEvent) {
+  ctxMenu.open({
+    scope: 'entity',
+    x: e.clientX,
+    y: e.clientY,
+    anchor: e.currentTarget as HTMLElement,
+    items: [
+      { key: 'dashboard', label: '打开仪表盘', icon: CTX_ICONS.dashboard },
+      { key: 'identity', label: '编辑别名与归属…', icon: CTX_ICONS.user },
+      { key: 'coverage', label: '在覆盖清单中查看', icon: CTX_ICONS.target },
+      { key: 'sep-1', separator: true },
+      { key: 'copy', label: '复制名称', icon: CTX_ICONS.copy },
+    ],
+    actions: {
+      dashboard: () => openDashboard(entity),
+      identity: () => openIdentity(entity),
+      coverage: () => emit('goto-coverage'),
+      copy: async () => {
+        await navigator.clipboard.writeText(entity.name)
+        toast.show('已复制名称')
+      },
+    },
+  })
+}
+
+/**
  * 打开「实体告警规则」编辑弹窗（P1-F）
  *
  * 把被点击实体透传给弹窗；弹窗内部自行加载并保存该实体的 `alert_rules`，
@@ -1004,7 +1049,7 @@ onMounted(() => {
 }
 
 /* 选择条：与日常批量区共用同一行位置与内边距，模式切换时页签不跳。
-   窄弹窗（ResearchModal）下按钮较多，允许换行——宁可多占一行，也不要横向溢出 */
+   窗口较窄时按钮较多，允许换行——宁可多占一行，也不要横向溢出 */
 .batch-actions.is-selecting {
   justify-content: flex-start;
   flex-wrap: wrap;

@@ -1401,28 +1401,6 @@ impl Entity {
         Ok(r.flatten())
     }
 
-    /// 按名称模糊搜索实体（支持部分匹配）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `query` - 搜索关键词
-    ///
-    /// # 返回值
-    /// 匹配的实体列表
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
-    pub async fn search_by_name(pool: &SqlitePool, query: &str) -> Result<Vec<Entity>, String> {
-        let like_pattern = format!("%{}%", query);
-        sqlx::query_as::<_, Entity>(
-            "SELECT id, name, entity_type, aliases, enabled, parent_id, created_at FROM entities WHERE name LIKE ? ORDER BY id ASC",
-        )
-        .bind(&like_pattern)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| e.to_string())
-    }
-
     /// 构建实体共现图（关系图的唯一数据来源）
     ///
     /// **边的定义**：两个实体只要「同时出现在同一篇文章的标题或摘要里」就连一条边，
@@ -1969,23 +1947,6 @@ impl EventSentiment {
         .map_err(|e| e.to_string())
     }
 
-    /// 批量查询多条事件的情感数据
-    pub async fn get_by_event_ids(pool: &SqlitePool, event_ids: &[i64]) -> Result<Vec<Self>, String> {
-        if event_ids.is_empty() {
-            return Ok(vec![]);
-        }
-        let placeholders: Vec<&str> = std::iter::repeat("?").take(event_ids.len()).collect();
-        let sql = format!(
-            "SELECT id, event_id, sentiment, confidence, created_at FROM event_sentiments WHERE event_id IN ({})",
-            placeholders.join(",")
-        );
-        let mut query = sqlx::query_as::<_, Self>(&sql);
-        for id in event_ids {
-            query = query.bind(id);
-        }
-        query.fetch_all(pool).await.map_err(|e| e.to_string())
-    }
-
     /// 写入或更新情感数据（UPSERT）
     pub async fn upsert(pool: &SqlitePool, event_id: i64, sentiment: &str, confidence: f64) -> Result<i64, String> {
         let result = sqlx::query(
@@ -2071,37 +2032,6 @@ impl FinancialData {
         .map_err(|e| e.to_string())
     }
 
-    /// 批量写入财务数据（UPSERT）
-    ///
-    /// 根据 (article_id, entity_id, metric_key) 唯一键去重
-    pub async fn upsert_batch(pool: &SqlitePool, data: &[(i64, i64, &str, &str, f64, &str, &str, &str)]) -> Result<usize, String> {
-        let mut count = 0usize;
-        for &(article_id, entity_id, key, value, numeric, currency, period, evidence) in data {
-            let result = sqlx::query(
-                "INSERT INTO financial_data (article_id, entity_id, metric_key, metric_value, metric_numeric, currency, period, evidence)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(article_id, entity_id, metric_key) DO UPDATE SET
-                 metric_value = excluded.metric_value,
-                 metric_numeric = excluded.metric_numeric,
-                 currency = excluded.currency,
-                 period = excluded.period,
-                 evidence = excluded.evidence"
-            )
-            .bind(article_id)
-            .bind(entity_id)
-            .bind(key)
-            .bind(value)
-            .bind(numeric)
-            .bind(currency)
-            .bind(period)
-            .bind(evidence)
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-            count += result.rows_affected() as usize;
-        }
-        Ok(count)
-    }
 }
 
 /// 实体名称 + 别名（供文本匹配文章时取关键词，不加载整行实体）
@@ -2668,6 +2598,11 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
         eprintln!("种子化默认自动化任务失败（不影响启动）: {}", e);
     }
 
+    // 存量库的一次性数据修正：停用旧的 08:00 周期日报（理由见函数文档）
+    if let Err(e) = disable_period_daily_once(&pool).await {
+        eprintln!("停用旧的周期日报定时任务失败（不影响启动）: {}", e);
+    }
+
     eprintln!("数据库初始化成功: {}", db_path);
 
     Ok(pool)
@@ -2739,7 +2674,8 @@ async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
 ///
 /// 种子化五个默认任务：
 /// - 智能提取（启用）：夜间批量提取，执行器 Phase A 已就绪；
-/// - 周期日报（启用）：每天 08:00 汇总**全部文章**生成日报，开箱即用；
+/// - 周期日报（**停用**）：窗口锚在昨天整日，由用户早上手动生成后自行发布；
+///   08:00 定时会在图已经发出去之后再改一遍内容，因此默认不跑（理由见下方插入处）；
 /// - 每日研究报告（**停用**）：事件驱动的旧格式日报，与新周期日报撞车，
 ///   默认关掉但**不删除**——旧链路「原来的研究报告不动」，用户随时可在设置里重新启用；
 /// - 周报（默认停用，channel=obsidian）：需用户先配置 Vault 路径再启用；
@@ -2783,12 +2719,19 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    // 周期日报：每天 08:00 汇总窗口内**全部文章**生成日报（不区分研究实体）。
+    // 周期日报：**默认停用**。
+    //
+    // 它的使用场景是"早上手动生成一份，发到朋友圈"：用户往往 7 点前就发出去了，
+    // 8 点再自动跑一次既晚了、又会覆盖掉他刚看过的那一版。日报窗口锚在
+    // **昨天整日**（见 period::natural_window），与执行时刻无关，所以随时手动生成
+    // 都得到同一份；定时反而变成"在已经发出去之后再改一次内容"。
+    //
+    // 任务行保留、cron 保留：想要每天定时汇总的用户可以在「设置 → 自动化」里自行启用。
     // 正文只入库、不落盘，导出由用户在阅读时手动触发，因此没有任何 channel 配置。
     let period_daily_config = crate::research::period::default_daily_config();
     sqlx::query(
         "INSERT INTO automation_tasks (name, task_type, cron_expr, config, enabled) \
-         VALUES (?, ?, ?, ?, 1)",
+         VALUES (?, ?, ?, ?, 0)",
     )
     .bind("周期日报")
     .bind("period_report")
@@ -2853,6 +2796,55 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
+    Ok(())
+}
+
+/// 存量库：把「周期日报」的定时任务停用一次
+///
+/// [`seed_default_tasks`] 只在任务表为空时写入，已经跑过旧版本的库不会补种——
+/// 那条 08:00 的周期日报仍会每天自动生成。日报改为"早上手动生成、窗口锚在昨天"
+/// 之后，定时反而是在用户已经把图发出去之后再改一遍内容，所以这里关掉它。
+///
+/// # 为什么带标记
+/// 不带标记就得每次启动都 UPDATE：用户在「设置 → 自动化」里重新启用了定时汇总，
+/// 下次启动又被悄悄关掉。标记存在 settings 里，只在第一次执行。
+/// 这不是 schema 迁移（不改任何表结构），只是一次性的数据修正。
+///
+/// # 只关这一条
+/// 按 `task_type + name` 精确定位：用户自建的其它周期报告任务不该被波及。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+///
+/// # 错误
+/// 读写失败时返回错误信息（调用方仅告警，不阻断启动）
+async fn disable_period_daily_once(pool: &SqlitePool) -> Result<(), String> {
+    const KEY: &str = "migration.period_daily_manual";
+    let done: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(KEY)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    if done.is_some() {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE automation_tasks SET enabled = 0 \
+         WHERE task_type = 'period_report' AND name = '周期日报'",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES (?, '1') \
+         ON CONFLICT(key) DO UPDATE SET value = '1'",
+    )
+    .bind(KEY)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -3748,6 +3740,33 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
+    // ─── 待办静默（首页就地处理用） ──────────────────────────────────────────
+    //
+    // 为什么需要它：待办里有两类"看见了但今天不打算动"的条目——静默标的、
+    // 覆盖待定。它们既不该被永久屏蔽（那可是一条真信号），也不该每次开机
+    // 都顶在最前面。会话内忽略（workbench store 里的 dismiss）解决不了跨天，
+    // 所以需要一个带到期日的落库静默。
+    //
+    // 主键是 (kind, target_id) 而不是自增 id：静默的语义是"这一类这件事",
+    // 再次点「知道了」应当**顺延**而不是堆第二行。
+    //
+    // 为什么不复用 settings 表存 JSON：settings 是 KV 字符串，按实体查询要么
+    // 全表读回来在内存里筛，要么正则；一张表反而更简单。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS todo_snooze (
+            kind TEXT NOT NULL,                     -- silence / coverage_exit / ...
+            target_id INTEGER NOT NULL,             -- 该条目的 target_id（实体 ID）
+            until_at DATETIME NOT NULL,             -- 静默到这一刻为止（本地日末）
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (kind, target_id)
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_todo_snooze_until ON todo_snooze(until_at)")
+        .execute(pool)
+        .await?;
+
     // ─── 周期报告「本期值得跟进」（P4） ─────────────────────────────────────
     //
     // 为什么不给 report_periods 加一列存 JSON：
@@ -3907,6 +3926,314 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     )
     .execute(pool)
     .await?;
+
+    // ─── 分类体系（首页「来源分布」按行业合并，速览图降级提纲也用它）───────────
+    //
+    // 三张新表而不是给 feeds / entities 补列：本项目的约定是「建表语句即完整真相」，
+    // 直接改老表会让已有本地库因缺列而报错、只能重置。新表用 IF NOT EXISTS，
+    // 老库打开时自动补齐，数据无损——这是加分类能力唯一不伤用户的路径。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS industries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            sort INTEGER NOT NULL DEFAULT 0,
+            builtin INTEGER NOT NULL DEFAULT 0,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 内置行业种子：只负责「开箱可用」，不假设用户行业。用户可停用或新增，
+    // 已经改过名字的行不会被 OR IGNORE 覆盖。
+    sqlx::query(
+        r#"
+        INSERT OR IGNORE INTO industries (name, sort, builtin) VALUES
+            ('半导体与设备', 10, 1),
+            ('消费电子', 20, 1),
+            ('新能源车', 30, 1),
+            ('光伏储能', 40, 1),
+            ('固态电池', 50, 1),
+            ('医药生物', 60, 1),
+            ('化工材料', 70, 1),
+            ('机械制造', 80, 1),
+            ('军工航天', 90, 1),
+            ('AI 与算力', 100, 1),
+            ('宏观政策', 110, 1),
+            ('金融地产', 120, 1)
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 订阅源 ↔ 行业：多对多。综合媒体（36氪 / 财联社）天然跨行业，
+    // 做成单选会逼用户二选一，分类图当场失真。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS feed_industries (
+            feed_id INTEGER NOT NULL,
+            industry_id INTEGER NOT NULL,
+            PRIMARY KEY (feed_id, industry_id),
+            FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE,
+            FOREIGN KEY (industry_id) REFERENCES industries(id) ON DELETE CASCADE
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_feed_industries_ind ON feed_industries(industry_id, feed_id)",
+    )
+    .execute(pool)
+    .await?;
+
+    // 实体 → 地区：一实体一地区，取值为固定枚举（中国 / 美国 / 欧洲 / 日韩 / 东南亚 / 其他）。
+    // 单列主键即「一实体最多一行」，改地区用 UPSERT，不会留下历史脏行。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS entity_regions (
+            entity_id INTEGER PRIMARY KEY,
+            region TEXT NOT NULL,
+            FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 笔记索引：**文件是真源，这张表只是缓存**。
+    //
+    // # 为什么笔记不存进数据库
+    // 笔记落在用户自选的目录里，要能用 Obsidian / Typora / VS Code 打开、用 Git 管、
+    // 扔云盘同步。一旦把正文搬进 SQLite，"保存路径可自定义"就退化成了"导出"，
+    // 而且同一篇观点会存在在两个地方——那是最难收拾的状态。
+    //
+    // # rel_path 而不是绝对路径
+    // 用户改笔记根目录（换 Vault、换盘）之后，旧索引的绝对路径全部失效。
+    // 存相对路径，换根目录只需重扫，不必重建索引表。
+    //
+    // # mtime 是"外部改动"的唯一判据
+    // 不做常驻文件监听（inotify 有配额，且"我正在打字被外部覆盖"不可接受）。
+    // 打开时记下 mtime，保存时带上它；磁盘上的值变了就拒绝写入并要求用户选择。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rel_path TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'note',
+            article_id INTEGER DEFAULT 0,
+            excerpt TEXT DEFAULT '',
+            words INTEGER NOT NULL DEFAULT 0,
+            mtime INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 列表默认按最近编辑排，索引必须覆盖排序键；kind 是列表分组条件
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at DESC)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_notes_kind ON notes(kind, updated_at DESC)")
+        .execute(pool)
+        .await?;
+
+    // 笔记的出边：正文里解析出的引用（readflow://article/N?h=M 与 [[双链]]）。
+    //
+    // # excerpt 是引文快照，不是冗余字段
+    // 文章被保留策略清理时 highlights 会级联删除，note_links 里的边随之悬空。
+    // 但笔记正文里的引文是写死在 md 里的——**引用的耐久性来自快照，不来自外键**。
+    // 所以 ref_id 只用来"可回跳"，断了不影响笔记还能读。
+    //
+    // # 不做外键约束
+    // kind 有三态（article / highlight / note），SQLite 无法按 kind 指向三张表；
+    // 而且被引用的笔记可能被用户在文件管理器里删掉，外键会阻止这种正当操作。
+    //
+    // # 为什么 UNIQUE 里带上 excerpt
+    // 双链 `[[标题]]` 的身份是**标题文本**而不是 id：标题改了链接就该失效（Obsidian 的
+    // 行为），所以 note 类型的 ref_id 恒为 0、真正区分目标的是 excerpt。少带这一列，
+    // 同一篇笔记里链两个不同标题会被误判成重复。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS note_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref_id INTEGER NOT NULL,
+            excerpt TEXT DEFAULT '',
+            UNIQUE(note_id, kind, ref_id, excerpt)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 反链方向：从被引对象查回笔记（"有哪几篇笔记引用了这篇文章"）
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_note_links_ref ON note_links(kind, ref_id)",
+    )
+    .execute(pool)
+    .await?;
+
+    // ─── 要闻速览图存档 ──────────────────────────────────────────────────────
+    //
+    // # 为什么要存档
+    // 图的内容由模型生成（temperature 采样 + 当日素材），同样的操作两次结果不同。
+    // 一天之内反复打开同一个速览图，看到的应该是同一张——发出去的是它，晚上回来
+    // 核对也应该是它。所以生成一次就落库，之后按覆盖日期直接读回，不再调模型。
+    //
+    // # 为什么以 coverage_date 为主键
+    // 图的身份是"讲的是哪一天的事"，不是"什么时候生成的"。12-03 早上和 12-03 深夜
+    // 打开，讲的都该是 12-02；过了零点才是新的一期。用生成时刻做主键，等于每次打开
+    // 都是一期新的。
+    //
+    // # payload 存整份 JSON
+    // Canvas 是纯函数：同一份 payload → 同一组像素。存结构化的 ShareCard 而不是存
+    // PNG（一张长图动辄几 MB，而 payload 只有几 KB），导出时现画即可。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS share_cards (
+            coverage_date TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            article_count INTEGER NOT NULL DEFAULT 0,
+            feed_count INTEGER NOT NULL DEFAULT 0,
+            model TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // ─── PDF 文档（资料库里的研报、公告）──────────────────────────────────────
+    //
+    // # 原文件是唯一真源
+    // 导入即把文件复制进应用数据目录的 documents/ 子目录，数据库只存元数据与
+    // 抽取出的全文。删除文档 = 删副本 + 删库行，用户的原始文件永远不受影响。
+    //
+    // # 只有 PDF，没有 ext 列
+    // Markdown 资料导入即变成笔记，落在笔记目录里，不进这张表；Word / Excel
+    // 不支持。表里因此只有一种格式，类型不需要成列。
+    //
+    // # body_text 直接放本表而不是另开一张表
+    // 全文检索（documents_fts）用 FTS5 external-content 模式，content 表必须
+    // 持有被索引列。title 也进索引——很多研报文件名本身就带标的与主题，
+    // "只搜标题"是高频场景，分列放才能按列加权（rank 对 title 命中给更高相关度）。
+    //
+    // # indexed 的语义
+    // 0 = 尚未抽取或抽取失败（能打开、搜不到）；1 = body_text 已入库。
+    // PDF 在前端 pdf.js 渲染时才抽文本（documents::save_pdf_text 回传），
+    // 导入后第一次打开才抽取，没打开过的文档一直是 0。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            rel_path TEXT NOT NULL UNIQUE,
+            size INTEGER NOT NULL DEFAULT 0,
+            pages INTEGER NOT NULL DEFAULT 0,
+            indexed INTEGER NOT NULL DEFAULT 0,
+            body_text TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC)")
+        .execute(pool)
+        .await?;
+
+    sqlx::query(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(\
+         title, body_text, content='documents', content_rowid='id', tokenize='trigram')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN \
+         INSERT INTO documents_fts(rowid, title, body_text) \
+         VALUES (new.id, new.title, new.body_text); END;",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN \
+         INSERT INTO documents_fts(documents_fts, rowid, title, body_text) \
+         VALUES ('delete', old.id, old.title, old.body_text); END;",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS documents_fts_au AFTER UPDATE OF title, body_text ON documents BEGIN \
+         INSERT INTO documents_fts(documents_fts, rowid, title, body_text) \
+         VALUES ('delete', old.id, old.title, old.body_text); \
+         INSERT INTO documents_fts(rowid, title, body_text) \
+         VALUES (new.id, new.title, new.body_text); END;",
+    )
+    .execute(pool)
+    .await?;
+
+    // 高亮批注（PDF 与笔记共用一张表）：**原文件永远不被回写**。
+    //
+    // # PDF（doc_id）：rects 存归一化坐标的 JSON
+    // 批注的几何信息必须随页面缩放自适应：存渲染像素，换一次缩放或窗口宽度
+    // 就全部错位；归一化（0~1）在渲染时乘回当前页面尺寸，任何缩放下都准。
+    // 一个选区跨多行时会有多个矩形，列是 JSON 数组而不是拆行——批注读写
+    // 都是整条进出的，没有"按矩形查询"的需求。
+    //
+    // # 笔记（note_id）：引文锚点（text + prefix / suffix）
+    // 笔记可编辑，位置会漂，所以不存几何、存文字：`text` 是选中的原文，
+    // `prefix` / `suffix` 是紧邻的前后文（各取 32 字符），渲染后按文字重新定位。
+    // 全文里同一句话出现多次时靠前后文区分。此时 `doc_id` = 0、`page` = 0、`rects` = []。
+    //
+    // # 一条批注只属于一方，两列都留
+    // `doc_id` 与 `note_id` 恰有一个非 0。不拆成两张表：读写流程（调色板、
+    // 列表、改批注文字、删除）完全一样，只是定位方式不同。
+    //
+    // # 级联删除由代码显式做，不用外键
+    // `notes` 是"文件为真源"的索引缓存，文件在 Obsidian 里一移动，索引行就
+    // 被删掉重建（id 会变）。外键 CASCADE 只对有 FK 的那一列生效，两列的删除
+    // 语义会不一致；统一由 documents::delete 与 notes 的扫描/删除流程显式清理，
+    // 与 highlights 挂在 articles 下同一条约定：批注离开原文没有独立存在的意义。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS doc_annotations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            doc_id INTEGER NOT NULL DEFAULT 0,
+            note_id INTEGER NOT NULL DEFAULT 0,
+            page INTEGER NOT NULL DEFAULT 0,
+            rects TEXT NOT NULL DEFAULT '[]',
+            prefix TEXT NOT NULL DEFAULT '',
+            suffix TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT 'yellow',
+            text TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_doc_annotations_doc ON doc_annotations(doc_id, page)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_doc_annotations_note ON doc_annotations(note_id)")
+        .execute(pool)
+        .await?;
 
     // 全部表结构与索引已在上方按最终形态一次性定义完毕（CREATE ... IF NOT EXISTS）。
     // 设计约定：项目未发布，schema 演进采取"改定义 + 重置开发库"的方式，
@@ -4278,23 +4605,6 @@ impl Feed {
         .fetch_all(pool)
         .await
         .map_err(|e| e.to_string())
-    }
-
-    /// 更新未读文章计数
-    ///
-    /// 直接写入给定数值（覆盖式），调用方需保证数值来源正确；
-    /// 刷新流程一般用"重算子查询"的方式整体回写。
-    pub async fn update_unread_count(pool: &SqlitePool, id: i64, count: i64) -> Result<(), String> {
-        // 顺带刷新 updated_at，使"最近有活动的源"可被识别
-        sqlx::query(
-            "UPDATE feeds SET unread_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        )
-        .bind(count)
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     /// 按 ID 查询订阅源名称
@@ -5474,6 +5784,27 @@ impl Highlight {
         Ok(result.last_insert_rowid())
     }
 
+    /// 更新高亮的批注文本
+    ///
+    /// 只改 `note` 列：文本、颜色、偏移由创建时确定，改它们等于换一条高亮，
+    /// 那应该删了重建（否则正文上那段标记的定位会与内容对不上）。
+    ///
+    /// # 参数
+    /// * `id` - 高亮 ID
+    /// * `note` - 批注正文，空串表示清空批注（高亮本身保留）
+    pub async fn update_note(pool: &SqlitePool, id: i64, note: &str) -> Result<(), String> {
+        let result = sqlx::query("UPDATE highlights SET note = ? WHERE id = ?")
+            .bind(note)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        if result.rows_affected() == 0 {
+            return Err("这条批注已经不存在（原文可能被清理了）".to_string());
+        }
+        Ok(())
+    }
+
     /// 删除高亮
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         sqlx::query("DELETE FROM highlights WHERE id = ?")
@@ -6331,6 +6662,284 @@ pub async fn daily_counts(pool: &SqlitePool, days: i64) -> Result<Vec<DailyCount
         .into_iter()
         .map(|(date, count)| DailyCount { date, count })
         .collect())
+}
+
+// ─── 首页「今日要闻」 ─────────────────────────────────────────────────────────
+//
+// 首页此前只有读数：进了多少篇、还剩多少篇、库里堆了多少篇。全是"关于信息的
+// 数字"，没有一条信息本身——打开首页知道有 442 篇新文，却不知道今天发生了什么。
+// 这一组查询补的就是"信息本身"：按重要性取几条、每条带来源与摘要，再给出
+// 今天每个来源的产出量。
+//
+// 全部是本地读，不调模型：首页是开机第一站，任何跨网络等待都会让启动变慢。
+
+/// 首页要闻的摘要上限（字符）
+///
+/// 列表里摘要按两行截断显示，160 字足够填满两行且留余量给窄窗；
+/// 再多只是把整段正文搬进内存，列表并不显示。
+const HIGHLIGHT_SUMMARY_CHARS: usize = 160;
+
+/// 一条今日要闻
+#[derive(Debug, Clone, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayHighlight {
+    /// 文章 ID（点击后直接跳正文）
+    pub id: i64,
+    /// 所属订阅源 ID：前端据此把阅读区的范围切到该源，列表与正文才不会各说一套
+    pub feed_id: i64,
+    /// 标题（不截断：截断交给排版层的两行 clamp，按字截会把话说一半）
+    pub title: String,
+    /// 摘要纯文本（已去 HTML、按 [`HIGHLIGHT_SUMMARY_CHARS`] 截断）
+    pub summary: String,
+    /// 来源名
+    pub feed_name: String,
+    /// 发布时间（UTC，前端换算相对时间）
+    pub published_at: Option<DateTime<Utc>>,
+    /// 是否已读：首屏里已读的要降权显示，而不是藏起来
+    pub is_read: bool,
+    /// 实体匹配评分（排序依据，同时用于"高分"徽章）
+    pub score: i64,
+}
+
+/// 今日某个信息源的产出量
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodaySource {
+    /// 来源名
+    pub name: String,
+    /// 今日条数
+    pub count: i64,
+    /// 该源今天最新一篇的标题：回答"这个源今天在说什么"
+    pub latest_title: String,
+    /// 该源的行业标签；**只有唯一标签时**才有值（多标签的综合媒体交给下游判断）
+    pub industry: Option<String>,
+}
+
+/// 首页要闻 + 来源分布
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayHighlights {
+    /// 要闻（已按评分、时间排序，同源已去重）
+    pub items: Vec<TodayHighlight>,
+    /// 来源分布（按今日条数降序）
+    pub sources: Vec<TodaySource>,
+    /// 今日文章总数（与 [`TodayStats::today_new`] 同口径）
+    pub total: i64,
+}
+
+/// 摘要去标签取纯文本
+///
+/// 订阅源给的摘要普遍带 `<p>`、`<strong>` 甚至整段 CSS。原样用在两处会出问题：
+/// 送进提示词白花 token 且模型会照抄标签；画在图/列表里则把 `<p>` 当字面量显示。
+/// 这里做最小清洗——去标签、解常见实体、压空白，不追求完整 HTML 解析。
+///
+/// # 为什么块级标签才是分隔符
+/// `<p>a</p><p>b</p>` 若只是删标签会粘成 `ab`；而 `<strong>` 这类行内标签
+/// 两侧凭空多出空格，中文段落里会显得断续。只有块级标签补一个空格。
+pub(crate) fn plain_text(html: &str) -> String {
+    fn is_block(tag: &str) -> bool {
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        matches!(
+            name.as_str(),
+            "p" | "div"
+                | "br"
+                | "li"
+                | "ul"
+                | "ol"
+                | "tr"
+                | "td"
+                | "th"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "section"
+                | "article"
+                | "blockquote"
+                | "table"
+        )
+    }
+
+    let mut out = String::with_capacity(html.len());
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' => {
+                in_tag = false;
+                if is_block(&tag) {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => out.push(c),
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&ldquo;", "“")
+        .replace("&rdquo;", "”");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 按**字符**截断（不是字节：按字节切会把汉字劈成半个）
+fn clip_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// 今日要闻与来源分布
+///
+/// # 为什么同源要去重
+/// 综合媒体一天能进几十篇，纯按分数排序时前几条常被同一家占满——首屏于是
+/// 只讲了一个来源的事，与"今天发生了什么"的初衷相反。用窗口函数在 SQL 里
+/// 给每个源编号、只留前 `per_feed` 条，取回来的就是最终要显示的那几条，
+/// 前端不需要二次挑拣。
+///
+/// # 排序为什么不用发布时间
+/// 一个源一次抓 30 篇时，纯时间序等于"谁最新谁上"，读起来是刷新日志而不是要闻。
+/// `entity_score` 表达的是"与你关注的实体有多相关"，正是首页该用的口径；
+/// 同分时再按时间倒序，保证稳定。
+///
+/// # 为什么标题也要去重
+/// 同一篇稿子常被聚合源与原始源同时收录（"36氪热榜"与"36氪综合榜"各一条），
+/// 首屏于是出现两条一模一样的标题——用户会以为列表坏了。按标题去重只留
+/// 分数最高的那条；代价是偶尔合并"两个源各写一次同题稿"，那种情况本来就
+/// 只该读一条。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+/// * `limit` - 要闻条数，钳制到 1..=12
+/// * `per_feed` - 单个来源最多几条，钳制到 1..=5
+///
+/// # 返回值
+/// [`TodayHighlights`]；无文章时 `items` / `sources` 为空、`total` 为 0
+///
+/// # 错误
+/// 任一查询失败时返回错误信息
+pub async fn today_highlights(
+    pool: &SqlitePool,
+    limit: i64,
+    per_feed: i64,
+) -> Result<TodayHighlights, String> {
+    let limit = limit.clamp(1, 12);
+    let per_feed = per_feed.clamp(1, 5);
+
+    const TODAY_WINDOW: &str = "a.published_at IS NOT NULL \
+         AND date(a.published_at, 'localtime') = date('now', 'localtime')";
+
+    let items_sql = format!(
+        "WITH today AS (
+             SELECT a.id, a.title, COALESCE(a.summary, '') AS summary,
+                    COALESCE(a.entity_score, 0) AS score,
+                    a.published_at, a.is_read, a.feed_id,
+                    f.name AS feed_name
+             FROM articles a
+             JOIN feeds f ON f.id = a.feed_id
+             WHERE {TODAY_WINDOW}
+         ),
+         ranked AS (
+             SELECT *, ROW_NUMBER() OVER (
+                 PARTITION BY feed_id
+                 ORDER BY score DESC, published_at DESC
+             ) AS rn
+             FROM today
+         ),
+         dedup AS (
+             SELECT *, ROW_NUMBER() OVER (
+                 PARTITION BY title
+                 ORDER BY score DESC, published_at DESC
+             ) AS tn
+             FROM ranked
+             WHERE rn <= ?1
+         )
+         SELECT id, feed_id, title, summary, feed_name, published_at, is_read, score
+         FROM dedup
+         WHERE tn = 1
+         ORDER BY score DESC, published_at DESC
+         LIMIT ?2"
+    );
+
+    let mut items: Vec<TodayHighlight> = sqlx::query_as(&items_sql)
+        .bind(per_feed)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("读取今日要闻失败: {e}"))?;
+
+    for it in items.iter_mut() {
+        it.summary = clip_chars(&plain_text(&it.summary), HIGHLIGHT_SUMMARY_CHARS);
+    }
+
+    // 行业标签用 `HAVING COUNT(*) = 1` 取"唯一标签"：多标签的综合媒体返回 NULL，
+    // 而不是随便挑一个——那正是当初支持多对多的原因（见 sharecard 的三级归类）。
+    let sources_sql = format!(
+        "SELECT f.name AS name,
+                COUNT(*) AS cnt,
+                (SELECT a2.title FROM articles a2
+                  WHERE a2.feed_id = a.feed_id
+                    AND a2.published_at IS NOT NULL
+                    AND date(a2.published_at, 'localtime') = date('now', 'localtime')
+                  ORDER BY a2.published_at DESC LIMIT 1) AS latest_title,
+                (SELECT MAX(i.name) FROM feed_industries fi
+                   JOIN industries i ON i.id = fi.industry_id AND i.enabled = 1
+                  WHERE fi.feed_id = a.feed_id
+                  HAVING COUNT(*) = 1) AS industry
+         FROM articles a
+         JOIN feeds f ON f.id = a.feed_id
+         WHERE {TODAY_WINDOW}
+         GROUP BY a.feed_id, f.name
+         ORDER BY cnt DESC, f.name
+         LIMIT 8"
+    );
+
+    let rows: Vec<(String, i64, String, Option<String>)> = sqlx::query_as(&sources_sql)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("读取今日来源分布失败: {e}"))?;
+
+    let sources = rows
+        .into_iter()
+        .map(|(name, count, latest_title, industry)| TodaySource {
+            name,
+            count,
+            latest_title: clip_chars(&plain_text(&latest_title), 40),
+            industry,
+        })
+        .collect();
+
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM articles a WHERE {TODAY_WINDOW}"
+    ))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("统计今日文章数失败: {e}"))?;
+
+    Ok(TodayHighlights {
+        items,
+        sources,
+        total,
+    })
 }
 
 /// 获取指定时间范围内按实体维度的高分文章（用于每日摘要生成）
@@ -8115,5 +8724,93 @@ mod tests {
             keys.contains(&"星河ai".to_string()),
             "屏蔽键须与单条删除同口径（trim + 小写）"
         );
+    }
+
+    // ─── 首页今日要闻 ─────────────────────────────────────────────────────────
+
+    /// 建内存库（复用正式建表函数，夹具与 schema 不会漂移）
+    async fn highlight_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        create_tables(&pool).await.expect("建表失败");
+        pool
+    }
+
+    /// 插一条"今天"的文章
+    ///
+    /// `published_at` 写 `strftime(...'now')`（UTC，带 T/Z 与正式写入同格式），
+    /// 查询侧再以 `'localtime'` 换算——同一时刻换到本地仍是今天，
+    /// 任何时区、任何运行时刻都稳定命中，不依赖测试机的时区设置。
+    async fn insert_article(
+        pool: &SqlitePool,
+        feed_id: i64,
+        guid: &str,
+        title: &str,
+        summary: &str,
+        score: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO articles (feed_id, guid, link, title, summary, published_at, entity_score)
+             VALUES (?1, ?2, 'https://x', ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5)",
+        )
+        .bind(feed_id)
+        .bind(guid)
+        .bind(title)
+        .bind(summary)
+        .bind(score)
+        .execute(pool)
+        .await
+        .expect("插入文章失败");
+    }
+
+    /// 同源去重、同标题去重、摘要去标签、来源按条数聚合
+    ///
+    /// 四个断言各锁一件事：
+    /// 1. `per_feed` 只影响要闻列表，不影响来源计数（后者是"这个源今天产出多少"）；
+    /// 2. 同一标题被两个源收录时只留分数最高的一条（否则首屏出现两条一样的标题）；
+    /// 3. 摘要里的 HTML 与实体必须清掉，否则 `<p>` 会被当字面量画在列表里；
+    /// 4. 来源按条数降序。
+    #[tokio::test]
+    async fn today_highlights_dedups_and_cleans() {
+        let pool = highlight_pool().await;
+        let a: i64 = sqlx::query("INSERT INTO feeds (name, url) VALUES ('甲源', 'https://a')")
+            .execute(&pool)
+            .await
+            .expect("插入订阅源失败")
+            .last_insert_rowid();
+        let b: i64 = sqlx::query("INSERT INTO feeds (name, url) VALUES ('乙源', 'https://b')")
+            .execute(&pool)
+            .await
+            .expect("插入订阅源失败")
+            .last_insert_rowid();
+
+        insert_article(&pool, a, "a1", "同一标题", "", 90).await;
+        insert_article(&pool, a, "a2", "乙篇", "<p>多晶硅<b>涨价</b>&nbsp;5%</p>", 85).await;
+        // 第三条会被单源上限挤掉
+        insert_article(&pool, a, "a3", "丙篇", "正文", 80).await;
+        // 另一个源收录了同一篇稿子：标题相同、分数更高
+        insert_article(&pool, b, "b1", "同一标题", "", 95).await;
+
+        let out = today_highlights(&pool, 6, 2).await.expect("查询失败");
+
+        assert_eq!(out.total, 4, "总数应为今日全部文章，不受单源上限影响");
+        assert_eq!(out.items.len(), 2, "甲源留 2 条、乙源 1 条，同标题合并后剩 2 条");
+        assert_eq!(out.items[0].title, "同一标题");
+        assert_eq!(out.items[0].score, 95, "同标题应保留分数最高的一条");
+        assert_eq!(out.items[0].feed_id, b, "保留的那条应来自分数更高的源");
+        assert_eq!(out.items[1].title, "乙篇");
+        assert_eq!(
+            out.items[1].summary, "多晶硅涨价 5%",
+            "摘要须去标签、解实体、压空白"
+        );
+
+        assert_eq!(out.sources.len(), 2);
+        assert_eq!(out.sources[0].name, "甲源");
+        assert_eq!(
+            out.sources[0].count, 3,
+            "来源计数取全量，不受 per_feed 的展示上限影响"
+        );
+        assert_eq!(out.sources[0].industry, None, "没有打标时不应编出一个行业");
     }
 }

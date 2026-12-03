@@ -79,7 +79,7 @@
           type="button"
           :disabled="!canGenerate"
           :title="generateHint"
-          @click="onGenerate"
+          @click="onGenerate()"
         >
           {{ store.generateLabel }}
         </button>
@@ -103,7 +103,7 @@
       <div v-if="!store.currentReport" class="rp-empty">
         <div class="empty-title">{{ emptyTitle }}</div>
         <p class="empty-fact">{{ emptyFact }}</p>
-        <button class="btn btn-primary" type="button" :disabled="!canGenerate" @click="onGenerate">
+        <button class="btn btn-primary" type="button" :disabled="!canGenerate" @click="onGenerate()">
           {{ store.generateLabel }}
         </button>
       </div>
@@ -148,7 +148,7 @@
  * 「报告」页签里 `周期报告` 那一段的全部界面与编排：
  * - 选粒度（日/周/月）与浏览期（自然周期翻页 / 自定义区间）；
  * - 列表、空态、生成进度、阅读四态切换；
- * - 把"打开全文"翻译成一次跨组件的跳转（写来源上下文 + 选文章 + 关弹窗）。
+ * - 把"打开全文"翻译成一次跨组件的跳转（写来源上下文 + 选文章 + 离开工作台）。
  *
  * # 四态为什么是互斥的（不是叠加）
  * 阅读时要隐藏工具栏：一边读 10-30 的日报、一边箭头还停在 10-28 上，
@@ -156,10 +156,11 @@
  * 也顺带解释了"为什么这时点不动别的"。
  *
  * # 生成是阻塞的
- * P0–P2 不做后台任务框架（决策⑬）：生成期间弹窗不可关，Esc/✕ 由外壳给一次
- * toast 反馈。取消走 AI 请求取消键，不留半份报告。
+ * P0–P2 不做后台任务框架（决策⑬）：生成期间内核的离开请求（页签里跳原文等）
+ * 会被拦下并给一次 toast；主屏级切换（Esc / NavRail）不经过内核，生成在后台继续。
+ * 取消走 AI 请求取消键，不留半份报告。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { showConfirm } from '@/stores/modal'
 import { useReportPeriodStore, type PeriodSummary, type PeriodSource } from '@/stores/reportPeriod'
 import { useOriginTrailStore } from '@/stores/originTrail'
@@ -173,13 +174,8 @@ import PeriodReportCard from './PeriodReportCard.vue'
 import PeriodReportReader from './PeriodReportReader.vue'
 import ReportExportMenu from './ReportExportMenu.vue'
 
-const props = defineProps<{
-  /** 弹窗是否打开（打开时刷新列表与素材量） */
-  open: boolean
-}>()
-
 const emit = defineEmits<{
-  /** 请求关闭研究工作台弹窗（跳文章时用） */
+  /** 请求离开研究工作台（跳文章时用） */
   (e: 'close'): void
 }>()
 
@@ -241,6 +237,10 @@ const canGenerate = computed(
 const generateHint = computed(() => {
   if (store.currentRange() === null) return '请先选择完整的自定义区间'
   if (articleCount.value === 0) return '该周期没有新文章'
+  // 已定稿：说清"点它不会重新归纳"，并指出重做要走哪条路
+  if (store.currentReport) {
+    return '这一期已生成，点击直接打开；要重新归纳，请在列表中选该报告的「重新生成」'
+  }
   return ''
 })
 
@@ -296,10 +296,13 @@ function toggleCustom() {
  * 生成当前窗口的报告
  *
  * 失败信息写进 toast（不占界面）：进度卡已经收起，留一个红色区块会长期占位。
+ *
+ * @param force - 忽略已定稿的同期报告重新归纳。默认 `false`：这一期生成过就
+ *   直接打开原来那份，保证同一期每次看到的内容一致
  */
-async function onGenerate() {
+async function onGenerate(force = false) {
   try {
-    const id = await store.generate()
+    const id = await store.generate(force)
     // 生成成功后自动打开了新报告：与"用户主动点开另一份"同义，指向旧报告的返回入口作废
     originTrail.dropIfReportOtherThan(id)
   } catch (e) {
@@ -332,7 +335,7 @@ async function onRegenerate(report: PeriodSummary) {
     store.customStart = `${from.getFullYear()}-${p(from.getMonth() + 1)}-${p(from.getDate())}`
     store.customEnd = `${to.getFullYear()}-${p(to.getMonth() + 1)}-${p(to.getDate())}`
   }
-  await onGenerate()
+  await onGenerate(true)
 }
 
 /**
@@ -366,11 +369,10 @@ async function onDelete() {
  *
  * 1. 先记来源快照——后面任何一步失败，至少还回得去；
  * 2. 切主屏到 articles 并选中文章（让 DOM 先就位）；
- * 3. 关弹窗；
- * 4. 焦点由正文栏接管（`ContentColumn` 的标题）。
+ * 3. 最后发 close 意图，交宿主收尾。
  *
- * 反序会触发 `BaseModal` 的焦点归还 → 焦点落到订阅栏按钮上 → 再选中文章，
- * 键盘用户会看到焦点闪两下。
+ * 焦点由正文栏接管（`ContentColumn` 的标题）——工作台不是模态层，
+ * 没有需要归还焦点的弹窗外壳。
  *
  * 快照里必须一次写全三样东西：锚点与描述（栏的主文案）、跳去的文章 ID（徽标的显示
  * 条件）、**离开时的滚动量**（返回时按它恢复位置）。滚动量由阅读页记着——
@@ -423,18 +425,10 @@ function onOpenReport(id: number) {
   void store.openReport(id)
 }
 
-// 弹窗每次打开：刷新列表与当前期素材量（报告可能已被定时任务生成过）
-watch(
-  () => props.open,
-  val => {
-    if (val) void store.refresh()
-  },
-)
-
-// 挂载时只在弹窗已开的情况下拉一次：
-// 本组件随页签 `v-show` 常驻，应用启动就会挂载，无条件拉列表等于每次启动多跑两条查询
+// 进入工作台时刷新一次列表与当前期素材量：报告可能在这期间被定时任务生成过。
+// 工作台随主屏视图挂载（`App.vue` 用 `v-if`），挂载即"进入"，不需要可见性 prop。
 onMounted(() => {
-  if (props.open) void store.refresh()
+  void store.refresh()
 })
 </script>
 

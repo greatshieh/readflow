@@ -18,10 +18,11 @@
          （订阅是列表、复盘是整幅页面），只有标题栏在任何子视图下都在同一个位置。
          切换页签时骨架不动——这正是把七项导航收敛成三个空间的收益。 -->
     <div class="tb-space">
-      <!-- 空间名只在「没有二级页签」时出现（即图谱）。
-           阅读 / 工作台两个空间里，页签本身就是空间的内容清单（订阅·推荐·复盘），
+      <!-- 空间名只在「没有二级页签」时出现（即今日 / 工作台 / 图谱）。
+           阅读空间里，页签本身就是空间的内容清单（订阅·推荐·复盘），
            再在前面补一个"阅读"，标题栏前 300px 会挤着 ReadFlow / 阅读 / 订阅 三个
-           近义标签。空间归属由 NavRail 的激活态承担，这里只表达"空间内的哪一个"。 -->
+           近义标签。空间归属由 NavRail 的激活态承担，这里只表达"空间内的哪一个"。
+           工作台自 2026-12-02 起没有页签：它内部内核的左栏就是第二层（见下方 subTabs）。 -->
       <span v-if="!subTabs.length" class="tb-space-name">{{ spaceLabel }}</span>
       <nav v-if="subTabs.length" class="tb-tabs" :aria-label="`${spaceLabel}内的视图`">
         <button
@@ -168,7 +169,9 @@ const uiStore = useUiStore()
 
 /** 空间名：标题栏里唯一的位置指示，替代原先的"当前订阅源名" */
 const SPACE_LABEL: Record<Space, string> = {
+  home: '今日',
   read: '阅读',
+  notes: '资料库',
   workbench: '工作台',
   graph: '图谱',
 }
@@ -186,17 +189,19 @@ const READ_TABS: SubTab[] = [
   { view: 'review', label: '复盘' },
 ]
 
-/** 工作台空间的三个子视图：结构同构（整幅页面） */
-const WORK_TABS: SubTab[] = [
-  { view: 'today', label: '今日' },
-  { view: 'research', label: '研究' },
-  { view: 'market', label: '行情' },
-]
-
-/** 当前空间下的二级页签；图谱是单视图空间，没有页签 */
+/** 当前空间下的二级页签
+ *
+ * # 工作台为什么没有页签（2026-12-02 结构减法）
+ * 行情降权后工作台只剩「研究」一个子视图，于是出现了三层导航干一件事：
+ * 工作台空间 → 页签「研究」 → 内核左栏的五个台账页签。中间那层纯粹是为了
+ * 把唯一的内容挂在工作台底下才存在的。现在工作台空间直接装
+ * `ResearchWorkbench` 内核，**它左栏那五项就是第二层**，一眼可数。
+ *
+ * # 行情回来时挂哪
+ * 挂内核左栏作为第六项（新增一个「市场」分组），**不要**恢复这一层页签——
+ * 页签与内核左栏并存立刻变成双层导航，正是这次要消掉的毛病。 */
 const subTabs = computed<SubTab[]>(() => {
   if (uiStore.space === 'read') return READ_TABS
-  if (uiStore.space === 'workbench') return WORK_TABS
   return []
 })
 

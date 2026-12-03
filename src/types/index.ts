@@ -246,6 +246,58 @@ export interface DailyCount {
   count: number
 }
 
+/**
+ * 今日要闻（后端 `today_highlights` 的 `items` 元素）
+ *
+ * 与文章列表的 `Article` 不同：这里只带首页列表需要的字段，摘要已去 HTML
+ * 并截断到 160 字，不含正文——首页不该为了一条摘要把正文搬进内存。
+ */
+export interface TodayHighlight {
+  /** 文章 ID（点击直接跳正文） */
+  id: number
+  /** 所属订阅源 ID：点击时把阅读区范围切到该源 */
+  feedId: number
+  /** 标题（不截断，两行 clamp 交给 CSS） */
+  title: string
+  /** 摘要纯文本（已去 HTML、截断到 160 字） */
+  summary: string
+  /** 来源名 */
+  feedName: string
+  /** 发布时间（UTC，前端换算相对时间） */
+  publishedAt: string | null
+  /** 是否已读 */
+  isRead: boolean
+  /** 实体匹配评分（排序依据） */
+  score: number
+}
+
+/**
+ * 今日某个信息源的产出量（后端 `today_highlights` 的 `sources` 元素）
+ *
+ * `industry` 只在**该源只有唯一行业标签**时有值：多标签的综合媒体留 NULL，
+ * 让前端决定是否退回按源展示，而不是在这里随便挑一个标签。
+ */
+export interface TodaySource {
+  /** 来源名 */
+  name: string
+  /** 今日条数 */
+  count: number
+  /** 该源今天最新一篇的标题 */
+  latestTitle: string
+  /** 唯一行业标签；无或多标签时为 null */
+  industry: string | null
+}
+
+/** 首页要闻 + 来源分布（后端 `today_highlights` 的返回） */
+export interface TodayHighlights {
+  /** 要闻（已排序、同源已去重） */
+  items: TodayHighlight[]
+  /** 来源分布（按今日条数降序） */
+  sources: TodaySource[]
+  /** 今日文章总数（与 `today_stats.todayNew` 同口径） */
+  total: number
+}
+
 /** 关注实体（用户关心的公司、人物、产品等） */
 export interface Entity {
   /** 唯一标识符 */
@@ -699,4 +751,69 @@ export interface CrossReferenceEntry {
   source_name: string | null
   /** 事件情感倾向：positive / negative / neutral */
   sentiment: string
+}
+
+/* ─── 本地 Markdown 笔记 ───────────────────────────────────────────────────
+   笔记的正文不在数据库里：文件是真源，下面这些类型描述的是**索引**与**一次读写**。
+   字段名保持 snake_case，与 Rust 端原样序列化的结构一致（不做 camelCase 转换，
+   免得每次改后端结构都要同步两套命名）。 */
+
+/**
+ * 一篇笔记的索引行（后端 `notes::NoteMeta`）
+ *
+ * `kind = article` 指文章导出件（`obsidian.rs` 投影出来的那些），在应用内只读：
+ * 机器内容归导出流程所有，在应用里改块内内容，下次重导出必丢。
+ */
+export interface NoteMeta {
+  id: number
+  /** 相对笔记根目录的路径，`/` 分隔 */
+  rel_path: string
+  title: string
+  /** `note` = 自己写的；`article` = 文章导出件 */
+  kind: 'note' | 'article'
+  /** kind = article 时归属的文章 id */
+  article_id: number
+  /** 正文开头摘要，用于列表预览与搜索 */
+  excerpt: string
+  words: number
+  /** 文件修改时间（秒），用于判定外部改动 */
+  mtime: number
+  created_at: string
+  updated_at: string
+}
+
+/** 读取单篇笔记的结果（后端 `notes::NoteFile`） */
+export interface NoteFile {
+  /** 索引行 id（0 = 尚未进索引），反链查询用 */
+  id: number
+  rel_path: string
+  title: string
+  kind: string
+  content: string
+  /** 打开时的 mtime：保存时原样带回，用于冲突检测 */
+  mtime: number
+}
+
+/** 一次扫描的结果 */
+export interface NoteScanReport {
+  added: number
+  updated: number
+  removed: number
+  total: number
+}
+
+/** 指向某篇笔记的一条反链（"谁引用了我"） */
+export interface NoteBacklink {
+  note_id: number
+  title: string
+  rel_path: string
+  /** 引用方写下的那段引文 */
+  excerpt: string
+}
+
+/** 汇编草稿（从文章的高亮/批注生成，尚未落盘） */
+export interface NoteCompileDraft {
+  title: string
+  markdown: string
+  highlight_count: number
 }

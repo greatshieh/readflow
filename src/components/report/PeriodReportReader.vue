@@ -448,8 +448,8 @@ let restoreFocusRaf: number | null = null
  * `getClientRects()` 会**强制同步布局**：只要祖先不是 `display: none`，调用当场就有盒。
  * 于是"大报告渲染卡顿 50ms"表现为**这一帧算得久**，而不会表现为"连续多帧都拿不到布局盒"。
  * 真正能返回空列表的只有两类情形：
- * 1. 元素在 `display: none` 的子树里（上游 `ResearchModal` 已把页签切到 `reports` 提到
- *    所有 await 之前，正常路径第一次同步尝试就过）；
+ * 1. 元素在 `display: none` 的子树里（上游 `ResearchWorkbench` 在 setup 里已把页签切到
+ *    `reports`，且排在所有 await 之前，正常路径第一次同步尝试就过）；
  * 2. 元素还没进文档（`wrapRef === null`，例如阅读页刚挂载）。
  * 两类都会在 2 帧内必然分出结果（要么可见、要么这份报告根本不会渲染——失败态没有
  * `.rd-doc-wrap`、或组件已被卸载）。所以 3 次足够。
@@ -525,15 +525,15 @@ function applyRestore(snapshot: RestoreSnapshot, wrap: HTMLElement): void {
  * 所以用 `getClientRects().length > 0` 作为"真的有布局盒"的判据
  * （不用 `offsetParent`：它对 `position: fixed` 元素会是 null，判据不干净）。
  *
- * 上游 `ResearchModal` 已经把 `tab = 'reports'` 提到所有 `await` 之前，正常路径在
- * 第一次尝试时页签就可见；这里的重试是**双保险**，兜住任何"以 display:none 挂载"的场景。
+ * 上游 `ResearchWorkbench` 在 setup 里已经把 `tab = 'reports'` 排在所有 `await` 之前，
+ * 正常路径在第一次尝试时页签就可见；这里的重试是**双保险**，兜住任何"以 display:none 挂载"的场景。
  *
  * # 命中不到 `[data-ref]` 时
  * 静默只恢复滚动，不 flash、不报错：报告可能已被覆盖重生成，编号对不上了，
  * 这不是错误，只是"那条引用没了"。
  *
  * # 为什么带 `immediate`
- * 本组件可能整个被卸载过（`detail` 被清空、或将来弹窗改成 `v-if`），重新挂载时
+ * 本组件可能整个被卸载过（`detail` 被清空、或视图切走时整棵 `ResearchView` 卸载），重新挂载时
  * 要能把还挂着的快照捡起来——否则"降级重放 + 位置恢复"那条路会静默失效。
  */
 watch(

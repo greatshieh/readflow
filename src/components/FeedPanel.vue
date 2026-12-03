@@ -114,7 +114,7 @@
     </div>
     <!-- 底部工具条（单行图标，替代原先 4 个整行按钮省出的 ~130px 纵向空间）：
          左侧「＋添加订阅」（打开 FeedAddModal：地址 + 可选标题 + 分组，忙碌态由弹窗 saving 自持）、
-         「···更多」（新建文件夹 / 过滤规则 / 研究工作台 / 智能摘要 / 实体关系图，均为低频操作）；
+         「···更多」（新建文件夹 / 过滤规则 / 智能摘要 / 阅读洞察 / 批量管理，均为低频操作）；
          右侧「⟳刷新全部」，刷新进行中图标旋转并显示后端逐源广播的 n/m 进度。
          批量模式下整条替换为操作条（同一高度，切换时面板不跳）。 -->
     <div class="feed-toolbar">
@@ -197,7 +197,7 @@
 backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
 把菜单关在栏内，故必须移出该坐标系。
 桌面化改版后本菜单只留"订阅源相关 + 低频阅读工具"：
-模式切换（阅读 / 研究 / 图谱 / 推荐 / 行情 / 复盘）已上移到左侧 NavRail，
+五个空间的切换（今日 / 阅读 / 资料库 / 工作台 / 图谱）已上移到左侧 NavRail，
 这里不再重复承载——同一个动作留两个入口必然漂移。 -->
         <Teleport to="body">
       <div v-if="showMoreMenu" class="more-dropdown" ref="dropdownRef" :style="dropdownStyle">
@@ -260,17 +260,6 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
          遮罩 / Esc / 焦点陷阱 / 滚动锁由 BaseModal 提供，表单与删除确认在组件内自持。 -->
     <FeedManageModal :feed="managingFeed" @close="closeManage" />
 
-    <!-- 订阅源配置右键菜单：由 feed 行上右键 / Shift+F10 / 菜单键触发。
-         items 与坐标都来自本组件的状态——菜单组件本身不认识"订阅源"这个业务概念，
-         这样它才能被复用到别的右键菜单上。 -->
-    <ContextMenu
-      v-if="ctxMenu"
-      :items="ctxItems"
-      :x="ctxMenu.x"
-      :y="ctxMenu.y"
-      @select="onCtxSelect"
-      @close="closeCtxMenu"
-    />
     <!-- 添加订阅弹窗：地址 + 可选标题 + 分组（showAdd 为 true 即打开） -->
     <FeedAddModal :open="showAdd" @close="showAdd = false" />
 
@@ -297,7 +286,7 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
  * 2. 呈现每个源的未读数、选中态与加载 / 错误 / 空三种状态；
  * 3. 提供"添加订阅"与"刷新全部订阅源"两个写入入口；
  * 4. 弹窗编排：添加订阅（FeedAddModal）/ 管理订阅源（FeedManageModal）/ 过滤规则 /
- *    智能摘要 / 研究工作台。
+ *    智能摘要 / 阅读洞察。视图切换不在这里——那是 NavRail 的事。
  *
  * # 在整体布局中的位置
  * 由 App.vue 作为 `.app` 的第一个子节点渲染，位于 `.main`（标题栏 + 工具栏 + 时间线）左侧；
@@ -330,8 +319,9 @@ import InsightsModal from './InsightsModal.vue'
 import FeedListItem from './FeedListItem.vue'
 import FeedAddModal from './FeedAddModal.vue'
 import FeedManageModal from './FeedManageModal.vue'
-import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
+import { useContextMenuStore } from '@/stores/contextMenu'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 import SelectCapsule from './SelectCapsule.vue'
 import SelectionBox from './SelectionBox.vue'
 import AppLogo from './AppLogo.vue'
@@ -998,41 +988,23 @@ function closeManage() {
 // ─── 订阅源配置右键菜单 ─────────────────────────────────────────────────────
 
 /**
- * 菜单图标（SVG path 的 d 值，24×24 视图框，描边风格）
+ * 右键菜单中央 store
  *
- * 存 d 而不是整段 SVG 字符串：既避免 v-html 的注入面，也让描边粗细/圆角在
- * ContextMenu 内部统一，调用方只需选图标。
+ * 菜单实例、关闭策略、焦点归还都在 store 里（全应用只有一个实例）；
+ * 本组件只负责「订阅源这一行有哪些项、每项做什么」。
  */
-const CTX_ICONS = {
-  refresh: 'M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10',
-  check: 'M20 6L9 17l-5-5',
-  edit: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z',
-  folder: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
-  link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
-  trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
-} as const
+const ctxMenuStore = useContextMenuStore()
 
 /**
- * 右键菜单状态
- *
- * 非 null 即打开。坐标是鼠标事件的视口坐标（ContextMenu 里 fixed + Teleport 到 body，
- * 与 getBoundingClientRect 同一参照系，见该组件的注释）。
- * `viaKeyboard` 决定关闭后要不要把焦点还回那一行——鼠标操作时若也抢焦点，
- * 用户点别处时焦点会被硬拽回订阅列表。
- */
-const ctxMenu = ref<{ feed: Feed; x: number; y: number; viaKeyboard: boolean } | null>(null)
-
-/**
- * 右键菜单的菜单项
+ * 构造某个订阅源的菜单项
  *
  * 「移动到文件夹」的子项按当前文件夹列表动态生成，并把该源**当前所在**的那一项
  * 置灰——列出来是为了看得见归属，而不是给一个点了没反应的选项。
  *
- * @returns 菜单项数组；菜单未打开时为空数组
+ * @param feed - 被右键的订阅源
+ * @returns 菜单项数组
  */
-const ctxItems = computed<ContextMenuItem[]>(() => {
-  const feed = ctxMenu.value?.feed
-  if (!feed) return []
+function feedMenuItems(feed: Feed): ContextMenuItem[] {
   const currentFolder = feed.folder_id || 0
   const folderChildren: ContextMenuItem[] = [
     { key: 'move:0', label: '未分类', disabled: currentFolder === 0 },
@@ -1060,7 +1032,43 @@ const ctxItems = computed<ContextMenuItem[]>(() => {
     { key: 'sep-2', separator: true },
     { key: 'unsubscribe', label: '取消订阅', icon: CTX_ICONS.trash, danger: true },
   ]
-})
+}
+
+/**
+ * 构造某个订阅源的动作表
+ *
+ * 动作与菜单项一一对应（key 相同）。失败由中央 store 统一弹「操作失败」，
+ * 这里不再各自 try/catch——六个区域各写一遍错误提示，最终会长出六种措辞。
+ *
+ * @param feed - 被右键的订阅源
+ * @returns key → 动作
+ */
+function feedMenuActions(feed: Feed): Record<string, () => void | Promise<void>> {
+  const actions: Record<string, () => void | Promise<void>> = {
+    refresh: async () => {
+      await feedsStore.refreshOneFeed(feed.id)
+      // 刷新的正是当前在读的源时，列表要跟着取回新文章——否则"刷新成功但列表没变"
+      // 看起来像没生效。标签视图下不能这样重载：loadArticles 会同时带上 tagId 与
+      // feedId，两个范围取交集必为空。
+      if (articlesStore.tagFilterId === null && feedsStore.selectedFeed?.id === feed.id) {
+        await articlesStore.loadArticles(feed.id)
+      }
+    },
+    // 复用 store 的批量置已读：它内部会重算未读数并重载侧边栏角标。
+    // 注意 store 会把当前标签范围一并带上，故标签视图下这里是"该源 ∩ 该标签"，
+    // 与文章列表「全部已读」的既有口径一致。
+    markAllRead: () => articlesStore.markAllRead(feed.id),
+    edit: () => openManage(feed),
+    copyUrl: () => navigator.clipboard.writeText(feed.url),
+    // 刻意不弹确认框：删除改成「立即生效 + 6 秒内撤销」，用撤销兜底而不是打断每一次操作
+    unsubscribe: () => feedsStore.unsubscribeFeed(feed.id),
+  }
+  actions['move:0'] = () => feedsStore.moveFeedToFolder(feed.id, 0)
+  for (const f of feedsStore.folders) {
+    actions[`move:${f.id}`] = () => feedsStore.moveFeedToFolder(feed.id, f.id)
+  }
+  return actions
+}
 
 /**
  * 在哪一行、哪个位置弹出配置菜单
@@ -1076,96 +1084,26 @@ function onFeedContextMenu(feed: Feed, e: MouseEvent | KeyboardEvent) {
   // 两个浮层互斥：底部「更多」菜单留着的话，会与本菜单同屏出现两个浮层面板
   showMoreMenu.value = false
   const viaKeyboard = !(e instanceof MouseEvent)
-  let x: number
-  let y: number
+  const row = (e.target as HTMLElement | null)?.closest<HTMLElement>('.feed-item') ?? null
+  let x = 12
+  let y = 12
   if (e instanceof MouseEvent) {
     x = e.clientX
     y = e.clientY
-  } else {
-    const r = (e.target as HTMLElement | null)?.getBoundingClientRect()
-    x = r ? r.left + 12 : 12
-    y = r ? r.bottom - 4 : 12
+  } else if (row) {
+    const r = row.getBoundingClientRect()
+    x = r.left + 12
+    y = r.bottom - 4
   }
-  ctxMenu.value = { feed, x, y, viaKeyboard }
-}
-
-/**
- * 关闭右键菜单
- *
- * 仅当菜单是**键盘**打开的才把焦点还回那一行：否则鼠标用户点了别处时，
- * 焦点会被硬拽回订阅列表，后续键盘操作落在意料之外的元素上。
- *
- * @returns 无返回值
- */
-function closeCtxMenu() {
-  const opened = ctxMenu.value
-  ctxMenu.value = null
-  if (!opened?.viaKeyboard) return
-  void nextTick(() => {
-    feedListRef.value
-      ?.querySelector<HTMLElement>(`.feed-item[data-feed-id="${opened.feed.id}"]`)
-      ?.focus()
+  ctxMenuStore.open({
+    scope: 'feed',
+    x,
+    y,
+    anchor: row,
+    viaKeyboard,
+    items: feedMenuItems(feed),
+    actions: feedMenuActions(feed),
   })
-}
-
-/**
- * 执行右键菜单里的一项
- *
- * 先关菜单再执行：动作可能打开弹窗（编辑订阅）或弹确认框，
- * 菜单留到那时才关会在弹窗之上残留一层浮层面板。
- *
- * @param key - 菜单项 key；「移动到文件夹」的子项形如 `move:<folderId>`
- * @returns 无返回值；Promise 在动作完成后 resolve
- */
-async function onCtxSelect(key: string) {
-  const feed = ctxMenu.value?.feed
-  if (!feed) {
-    closeCtxMenu()
-    return
-  }
-  const viaKeyboard = ctxMenu.value?.viaKeyboard ?? false
-  ctxMenu.value = null
-
-  try {
-    if (key === 'refresh') {
-      await feedsStore.refreshOneFeed(feed.id)
-      // 刷新的正是当前在读的源时，列表要跟着取回新文章——否则"刷新成功但列表没变"
-      // 看起来像没生效。标签视图下不能这样重载：loadArticles 会同时带上 tagId 与
-      // feedId，两个范围取交集必为空。
-      if (articlesStore.tagFilterId === null && feedsStore.selectedFeed?.id === feed.id) {
-        await articlesStore.loadArticles(feed.id)
-      }
-    } else if (key === 'markAllRead') {
-      // 复用 store 的批量置已读：它内部会重算未读数并重载侧边栏角标。
-      // 注意 store 会把当前标签范围一并带上，故标签视图下这里是"该源 ∩ 该标签"，
-      // 与文章列表「全部已读」的既有口径一致。
-      await articlesStore.markAllRead(feed.id)
-    } else if (key === 'edit') {
-      openManage(feed)
-    } else if (key === 'copyUrl') {
-      await navigator.clipboard.writeText(feed.url)
-    } else if (key === 'unsubscribe') {
-      // 刻意不弹确认框：删除改成「立即生效 + 6 秒内撤销」，用撤销兜底而不是打断每一次操作
-      await feedsStore.unsubscribeFeed(feed.id)
-    } else if (key.startsWith('move:')) {
-      await feedsStore.moveFeedToFolder(feed.id, Number(key.slice(5)))
-    }
-  } catch (e) {
-    // 失败必须说出来：菜单点了没反应，用户只会以为功能没实现
-    await modalStore.showAlert({
-      title: '操作失败',
-      message: e instanceof Error ? e.message : String(e),
-    })
-  } finally {
-    // 键盘打开的菜单：动作跑完把焦点还给那一行，键盘用户才能接着在列表里走
-    if (viaKeyboard) {
-      void nextTick(() => {
-        feedListRef.value
-          ?.querySelector<HTMLElement>(`.feed-item[data-feed-id="${feed.id}"]`)
-          ?.focus()
-      })
-    }
-  }
 }
 
 /**

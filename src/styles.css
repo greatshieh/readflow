@@ -294,7 +294,7 @@
   --r-pill: 999px;
 
   /* ── 交互态底色 ──
-     悬停高亮的统一底色。此前 ResearchModal（4 处）与 DigestModal（1 处）
+     悬停高亮的统一底色。此前研究工作台的页签（4 处）与 DigestModal（1 处）
      写的是 `var(--hover-bg)`，但这个变量**从未定义也从未赋值**——
      CSS 里 `var(--未定义)` 会让整条 background 声明失效，
      导致这 5 处悬停完全没有视觉反馈（鼠标移上去没反应）。
@@ -472,9 +472,13 @@
   --read-max: 600px;
   /* 右侧参考栏宽度：宽度预算的归属方。
      1920 视口下正文两侧原本各剩约 300px 白边，等于把最贵的一条竖带用来填空；
-     这里把它交给目录 / 追问，正文列因此从"居中浮在空白里"变成"左列表 + 中正文 + 右参考"
-     三段连续的阅读带。低于 1580 不出现（见 ContentColumn 的 railShown），
-     否则正文会被压到 30 字一行，得不偿失。 */
+     这里把它交给目录 / 笔记 / 追问，正文列因此从"居中浮在空白里"变成
+     "左列表 + 中正文 + 右参考"三段连续的阅读带。
+
+     这个值只是兜底默认：运行时由 .app-body 上的内联变量覆盖，来源是
+     store 里可拖拽的 uiStore.railWidth（240–420，默认 300）。栏能不能出现
+     不再看视口阈值，改由 ContentColumn 按正文栏自身宽度判定（见 railShown），
+     因为栏宽可变之后，"窗口 ≥ 1580"这条件已经不成立。 */
   --read-rail-w: 300px;
   /* 界面字体缩放：由「设置 → 常规 → 界面字体大小」写入（zoom 作用于整个应用根节点） */
   --ui-zoom: 1;
@@ -819,6 +823,13 @@ body {
   display: none;
 }
 
+/* 资料库空间：列表 + 笔记编辑器 / PDF 查看器，与订阅源无关，订阅栏同样让位。
+   与 workbench 分开定义——资料库是"阅读/写作"形态（窄栏 + 主区），
+   工作台是整幅仪表盘，将来两者的布局约束会分叉。 */
+.app.main-notes .feed-panel {
+  display: none;
+}
+
 /* 推荐流不再隐藏订阅栏（2026-12-01）。
    原先推荐的定位是"以关注实体为中心的全局流，与订阅源选择无关"，于是整块订阅栏
    被隐藏。但推荐现在是「阅读」空间内的一个子页签，同一个空间里切页签却让最左栏
@@ -924,7 +935,7 @@ select {
 /* ─── 按钮体系（.btn 族）─────────────────────────────────────────────────────
    收敛前：RulesModal / FeedPanel / GlobalModal / SettingsModal 各自复制了一份
    `.btn` 基类（内边距 6px 或 7px、高度 30/32px 不一），并各自重复定义
-   `.btn-primary`，ResearchModal 又另起一套 `.btn-secondary` / `.btn-back`。
+   `.btn-primary`，研究工作台又另起一套 `.btn-secondary` / `.btn-back`。
 
    关键陷阱：`.btn-primary` 是"修饰类"，它只覆盖配色，圆角 / 内边距 / 边框 /
    字号全部来自基类 `.btn`。模板一旦漏写基类（写成 `class="btn-primary"`），
@@ -1313,6 +1324,20 @@ select:focus-visible {
   color: var(--text-secondary);
 }
 
+/* section 标题右侧的状态徽标（如「下一版启用」）：小一号、胶囊底，
+   不抢标题注意力，但让"这块当前不生效"一眼可见 */
+.s-section-badge {
+  margin-left: var(--sp-1);
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill-secondary);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 16px;
+}
+
 /* 卡片：1px 面板边 + 内嵌分隔线。行与行之间用 border-top 而不是 gap——
    后者会让卡片变成"一串独立小卡"，而这里语义上是同一组的连续行。
    外框取 --hair-strong 而非 --panel-border：深色主题下 --panel-border 与 --border
@@ -1590,7 +1615,7 @@ select:focus-visible {
 }
 
 /* ─── 研究工作台共用原语（全局工具类）─────────────────────────────────────────
-   被 ResearchModal 拆出的多个 tab 组件共用，scoped 样式跨不过组件边界故提升至此。
+   被研究工作台拆出的多个页签组件共用，scoped 样式跨不过组件边界故提升至此。
    提升前已 grep 确认：.filter-bar / .extract-msg 全项目唯一；.empty-state 与
    DigestModal 的 scoped 定义同值、ContentColumn 的 scoped 版覆盖了这里全部属性
    （scoped 特异性更高），提为全局对二者零波及。 */

@@ -5,7 +5,7 @@
  * 记住"用户是从研究工作台的哪一处跳进原文的、当时停在哪"，并负责把他送回去：
  * - `current`：正文栏顶部那条上下文栏的**唯一**显隐依据；
  * - `back()`：一次返回的唯一入口（栏的主按钮 / 引用徽标 / `Alt+←` 共用）；
- * - `pendingReturn`：交给 `ResearchModal` 的凭据——"这次打开是一次返回，不是新开"。
+ * - `pendingReturn`：交给 `ResearchWorkbench` 的凭据——"这次进入是一次返回，不是新开"。
  *
  * # 为什么是单条快照，而不是栈
  * 场景是"读报告 → 跳原文 → 回去"，不是浏览器式的前进后退历史：从某个来源跳进原文后，
@@ -93,7 +93,7 @@ export interface OriginRecord {
   stale: null | OriginStale
 }
 
-/** 一次返回的凭据：交给 `ResearchModal` 消费 */
+/** 一次返回的凭据：交给 `ResearchWorkbench` 消费 */
 export interface OriginReturnTicket {
   key: string
   restore: OriginRestore
@@ -121,14 +121,14 @@ export const useOriginTrailStore = defineStore('originTrail', () => {
   /** 当前来源（null = 正文栏没有上下文栏） */
   const current = ref<OriginRecord | null>(null)
 
-  /** 待消费的返回凭据（`back()` 写入，`ResearchModal` 打开时取走） */
+  /** 待消费的返回凭据（`back()` 写入，`ResearchWorkbench` 进入时取走） */
   const pendingReturn = ref<OriginReturnTicket | null>(null)
 
   /**
    * 是否有"正在路上的返回"
    *
    * # 为什么不直接写 `pendingReturn !== null`
-   * `ResearchModal` 的 open watch 在**子组件的 watch 之前**执行（父组件先 flush），
+   * `ResearchWorkbench` 在**自己的 setup 里**取走凭据（早于任何子页签挂载），
    * 它取走凭据后，子页签再去读 `pendingReturn` 就永远是 null 了。
    * 所以它表达的是"有待返回意图"，生命周期到**送达或放弃**为止，而不是到被取走为止。
    */
@@ -138,7 +138,7 @@ export const useOriginTrailStore = defineStore('originTrail', () => {
    * 在途返回是否**落在这个页签**
    *
    * 只暴露这一个判断，不另外暴露"有没有在途返回"：页签需要的从来是"这次打开是不是
-   * 冲我来的"。返回报告时时间线也会收到"弹窗打开了"事件，若它只判"有在途返回"，
+   * 冲我来的"。进入工作台时时间线也会挂载并做一次首次加载，若它只判"有在途返回"，
    * 就会把别人的返回当成自己的，那次打开不再重置展开项——用户下次切到时间线
    * 会看到一个上次的展开态。
    *
@@ -228,12 +228,13 @@ export const useOriginTrailStore = defineStore('originTrail', () => {
    * 回到来源（栏的主按钮、引用徽标、`Alt+←` / `Cmd+[` 共用的唯一入口）
    *
    * 只做三件事：写返回凭据、把位置快照交给目的地、派发已有的打开意图事件。
-   * **函数体内绝不清 `current`**：清除只发生在送达之后（`ResearchModal` 里恢复成功
-   * 的分支）。在这里清就是把"先清再试"重演一遍。
+   * **函数体内绝不清 `current`**：清除只发生在送达之后（`ResearchWorkbench` 的恢复成功
+   * 分支）。在这里清就是把"先清再试"重演一遍。
    *
    * 顺序也不好换：`pendingReturn` 必须先写、再派发事件——`open-research` 是同步派发，
-   * 接收方（`FeedPanel`）当场就把弹窗置为打开，下一次 flush 里 `ResearchModal` 的
-   * open watch 就要读这份凭据。
+   * 接收方（`App.vue` 的 `handleOpenResearch`）当场把主屏切到 research 视图，
+   * 视图经 `v-if` 在下一次 flush 挂载，`ResearchWorkbench` 在自己的 setup 里
+   * 随即读这份凭据。
    *
    * @returns 成功派发时 `{ ok: true }`；无来源 / 已失效 / 生成中返回失败原因
    */
@@ -242,7 +243,7 @@ export const useOriginTrailStore = defineStore('originTrail', () => {
     if (!record || record.stale !== null) {
       return { ok: false, kind: 'missing', message: '这个来源已不存在' }
     }
-    // 生成期阻塞转场：`ResearchModal.close()` 已有同一先例（生成中不允许关弹窗）。
+    // 生成期阻塞转场：`ResearchWorkbench` 的 `close()` 已有同一先例（生成中不允许离开）。
     // 放行的话会打开一个正在跑进度卡的页签，恢复动作与进度卡抢同一块区域
     if (reportStore.generating) {
       return { ok: false, kind: 'transient', message: '报告生成中，稍后再返回' }

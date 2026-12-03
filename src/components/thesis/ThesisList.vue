@@ -78,6 +78,7 @@
         :aria-label="`打开论点：${t.statement}`"
         @click="store.openThesis(t.id)"
         @keydown="onItemKey($event, t.id)"
+        @contextmenu.prevent="onThesisContextMenu(t, $event)"
       >
         <div class="tl-item-top">
           <span class="st" :class="STATUS_META[t.status].tone">{{ STATUS_META[t.status].label }}</span>
@@ -101,6 +102,18 @@
 
     <!-- 新建论点弹层（就地，不跳页） -->
     <BaseModal :open="createOpen" title="新论点" size="md" @close="createOpen = false">
+      <!-- 标题与关闭钮由宿主自己画：BaseModal 的 title 只进 aria-label，不渲染可见标题，
+           也不渲染关闭钮（它的注释里写明「本组件不渲染关闭钮」）。少了这两样，
+           弹窗在视觉上不像弹窗，退出只剩 Esc 与点遮罩两条路。 -->
+      <div class="cf-head">
+        <h3 class="cf-title">新论点</h3>
+        <button class="cf-close" type="button" aria-label="关闭" @click="createOpen = false">
+          ×
+        </button>
+      </div>
+
+      <!-- 表单体：面板是 max-height:86vh + overflow:hidden，自己并不滚。
+           本区必须是滚动容器，否则字号放大或窗口变矮时超出部分直接消失且滚不到。 -->
       <div class="cf">
         <!-- 一句说明：列表空态里那段话这里也要有。
              打开弹窗的人正在做"立论"这个动作，此刻最需要知道的是
@@ -124,6 +137,7 @@
             rows="3"
             maxlength="400"
             placeholder="如：宁德时代 2027 年储能出货会超预期"
+            data-autofocus
           ></textarea>
         </div>
 
@@ -162,17 +176,19 @@
         </div>
 
         <p v-if="createError" class="cf-error">{{ createError }}</p>
-        <div class="cf-foot">
-          <button class="btn btn-default" type="button" @click="createOpen = false">取消</button>
-          <button
-            class="btn btn-primary"
-            type="button"
-            :disabled="!canCreate || creating"
-            @click="submitCreate"
-          >
-            {{ creating ? '创建中…' : '创建论点' }}
-          </button>
-        </div>
+      </div>
+
+      <!-- 按钮区在滚动区之外：表单变长时按钮不会跟着滚走，也不能被裁掉 -->
+      <div class="cf-foot">
+        <button class="btn btn-default" type="button" @click="createOpen = false">取消</button>
+        <button
+          class="btn btn-primary"
+          type="button"
+          :disabled="!canCreate || creating"
+          @click="submitCreate"
+        >
+          {{ creating ? '创建中…' : '创建论点' }}
+        </button>
       </div>
     </BaseModal>
   </div>
@@ -194,8 +210,14 @@ import BaseModal from '@/components/BaseModal.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import { useEntitiesStore } from '@/stores/entities'
 import { useThesesStore, STATUS_META, type ThesisStatus } from '@/stores/theses'
+import { useToastStore } from '@/stores/toast'
+import { showPrompt } from '@/stores/modal'
+import { useContextMenuStore } from '@/stores/contextMenu'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 
 const store = useThesesStore()
+const toast = useToastStore()
+const ctxMenu = useContextMenuStore()
 const entities = useEntitiesStore()
 
 /**
@@ -279,6 +301,57 @@ function onItemKey(e: KeyboardEvent, id: number) {
   if (e.key !== 'Enter' && e.key !== ' ') return
   e.preventDefault()
   void store.openThesis(id)
+}
+
+/**
+ * 论点行右键：弹出论点菜单
+ *
+ * # 为什么归档要在这里问一句理由
+ * 归档是「这条判断我不管了」，它不会删除证据，但会让这条论点从默认列表里消失。
+ * 变更记录里留一句理由，三个月后回看才知道当时为什么不跟了——这就是
+ * 判据台账存在的意义之一。理由为空时不做任何改动，而不是静默归档。
+ *
+ * @param t - 被右键的论点
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
+  const archived = t.status === 'archived'
+  ctxMenu.open({
+    scope: 'thesis',
+    x: e.clientX,
+    y: e.clientY,
+    anchor: e.currentTarget as HTMLElement,
+    items: [
+      { key: 'open', label: '打开论点', icon: CTX_ICONS.dashboard },
+      { key: 'copy', label: '复制判断句', icon: CTX_ICONS.copy },
+      { key: 'sep-1', separator: true },
+      {
+        key: 'archive',
+        label: '归档',
+        icon: CTX_ICONS.archive,
+        danger: true,
+        disabled: archived,
+      },
+    ],
+    actions: {
+      open: () => store.openThesis(t.id),
+      copy: async () => {
+        await navigator.clipboard.writeText(t.statement)
+        toast.show('已复制判断句')
+      },
+      archive: async () => {
+        const reason = await showPrompt({
+          title: '归档论点',
+          message: `「${t.statement.slice(0, 40)}${t.statement.length > 40 ? '…' : ''}」\n归档后从默认列表隐藏，证据保留。写一句为什么不再跟：`,
+          // 理由必填：空串返回时视为取消
+        })
+        if (!reason?.trim()) return
+        await store.update(t.id, { status: 'archived', reason: reason.trim() })
+        toast.show('已归档')
+      },
+    },
+  })
 }
 
 /** 提交新建 */
@@ -508,10 +581,57 @@ onMounted(() => {
    这一块的要点是间距的**分配方向**：组内紧、组间松。
    旧版是反的（标签↔控件 6px、字段之间 12px），三个字段连成一片，
    看起来像"三个控件堆在一起"而不是"三件事"。 */
+/* ─── 新论点弹窗：头 / 体 / 尾三段 ─────────────────────────────────────────
+   内边距只能由宿主给：BaseModal 只提供面板（圆角、边框、max-height、overflow:hidden），
+   本身没有任何 padding。此前 .cf 没写 padding，表单与按钮直接贴住面板左/右/下三边，
+   底部分隔线也横贯整个面板宽度。
+
+   三段的分工与 FeedAddModal / DigestModal 一致：
+   - 头与尾固定（短，永远看得到）；
+   - 中间 .cf 是唯一滚动区（flex:1 + min-height:0，缺了后者 overflow 不生效）。 */
+.cf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* 横向 20px 与 DigestModal 同档：短弹窗的正文区块比表单类弹窗更需要横向留白 */
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--border);
+}
+/* 标题是"角色"：字号挂在标题自己身上，不写在容器上靠继承——否则以后调标题会连累关闭钮 */
+.cf-title {
+  margin: 0;
+  font-size: var(--fs-modal-title);
+  font-weight: 600;
+  line-height: var(--lh-modal-title);
+  color: var(--text-primary);
+}
+.cf-close {
+  border: none;
+  background: none;
+  cursor: pointer;
+  /* × 是图形不是文字：18px 字形 + 32×32 命中区（WCAG 2.5.8 下限 24×24），
+     负 margin 抵掉多占的空间，头部高度不因命中区变大而变化 */
+  font-size: var(--fs-xl);
+  line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+  margin: -8px -8px -8px 0;
+  color: var(--text-tertiary);
+}
+.cf-close:hover { color: var(--text-primary); }
+
 .cf {
   display: flex;
   flex-direction: column;
   gap: var(--sp-6);
+  padding: var(--sp-4) var(--sp-5);
+  /* 唯一的滚动区：面板整体不滚（overflow:hidden），表单超出 max-height 时在这里滚 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .cf-lede {
   margin: 0;
@@ -596,12 +716,13 @@ onMounted(() => {
   font-size: var(--fs-modal-label);
   color: var(--danger-text);
 }
-/* 按钮区与内容之间要有一条线：否则整块白到底，取消/创建看起来像第 4 个字段 */
+/* 按钮区与内容之间要有一条线：否则整块白到底，取消/创建看起来像第 4 个字段。
+   分隔线要横贯面板（左右不内缩），所以内边距给在自身、边框留给整个盒子。 */
 .cf-foot {
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-2);
-  padding-top: var(--sp-4);
+  padding: var(--sp-35) var(--sp-5);
   border-top: 1px solid var(--border);
 }
 </style>

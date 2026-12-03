@@ -1,7 +1,7 @@
 <template>
   <!-- 设置模态层：open 为 true 时显示；Esc 与焦点陷阱由 BaseModal 提供。
        本组件只是外壳：左列（标题 + 分组 tab）+ 右列（栏头 + 内容滚动区 + 底栏），
-       五个 tab 各自独立成组件。 -->
+       六个 tab 各自独立成组件。 -->
   <!-- layout="side"：固定高度弹窗（BaseModal 提供），内部排成「左 tab 列 + 右内容列」，
        切 tab 时弹窗高度不再跳变。
        close-on-overlay=false：设置是长页面，面板四周留白只有 7vh，点偏一像素就整层关掉。
@@ -13,8 +13,8 @@
         <h3>设置</h3>
       </div>
 
-      <!-- 五个 tab 分三组：外观与阅读 / 集成 / 系统。
-           分组不是为了好看——五条并列时用户要在"AI 设置"和"自动化"之间做一次
+      <!-- 六个 tab 分三组：外观与阅读 / 集成 / 系统。
+           分组不是为了好看——六条并列时用户要在"AI 设置"和"自动化"之间做一次
            语义排序，分组把这层排序工作从用户转移到界面。 -->
       <nav class="side-tabs">
         <template v-for="group in NAV_GROUPS" :key="group.title">
@@ -60,6 +60,7 @@
       <div class="m-body">
         <SettingsGeneralTab v-if="tab === 'general'" />
         <SettingsAiTab v-else-if="tab === 'ai'" />
+        <SettingsNotesTab v-else-if="tab === 'notes'" />
         <SettingsObsidianTab v-else-if="tab === 'obsidian'" />
         <SettingsAutomationTab v-else-if="tab === 'automation'" @switch-tab="tab = $event" />
         <SettingsDataTab v-else />
@@ -85,8 +86,8 @@
  * 设置模态框（外壳）
  *
  * # 职责
- * 只负责模态壳、左列分组导航、栏头与底栏的写入状态；五个 tab 的实现分别在
- * `SettingsGeneralTab` / `SettingsAiTab` / `SettingsObsidianTab` /
+ * 只负责模态壳、左列分组导航、栏头与底栏的写入状态；六个 tab 的实现分别在
+ * `SettingsGeneralTab` / `SettingsAiTab` / `SettingsNotesTab` / `SettingsObsidianTab` /
  * `SettingsAutomationTab` / `SettingsDataTab`。所有写操作都通过各 tab 里的
  * `useSettingField` → settingsStore → Rust settings 表，符合"前端不直连、
  * 数据集中在后端"的架构规则。
@@ -106,6 +107,7 @@ import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
 import SettingsGeneralTab from './SettingsGeneralTab.vue'
 import SettingsAiTab from './SettingsAiTab.vue'
+import SettingsNotesTab from './SettingsNotesTab.vue'
 import SettingsObsidianTab from './SettingsObsidianTab.vue'
 import SettingsAutomationTab from './SettingsAutomationTab.vue'
 import SettingsDataTab from './SettingsDataTab.vue'
@@ -113,11 +115,12 @@ import { useSettingsStore } from '@/stores/settings'
 import IconSliders from '~icons/lucide/sliders-horizontal'
 import IconSparkles from '~icons/lucide/sparkles'
 import IconDiamond from '~icons/lucide/diamond'
+import IconNotebookPen from '~icons/lucide/notebook-pen'
 import IconZap from '~icons/lucide/zap'
 import IconDatabase from '~icons/lucide/database'
 
 /** tab 键（与模板里的 v-if 链一一对应） */
-type TabKey = 'general' | 'ai' | 'obsidian' | 'automation' | 'data'
+type TabKey = 'general' | 'ai' | 'notes' | 'obsidian' | 'automation' | 'data'
 
 const props = defineProps<{ open: boolean }>()
 /** 关闭事件：父组件据此把 open 置为 false */
@@ -157,6 +160,12 @@ const NAV_GROUPS: {
         label: 'AI 设置',
         desc: '模型与密钥',
         icon: IconSparkles,
+      },
+      {
+        key: 'notes',
+        label: '笔记',
+        desc: '本地 Markdown 目录',
+        icon: IconNotebookPen,
       },
       {
         key: 'obsidian',
@@ -259,7 +268,7 @@ function close() {
 }
 
 /* 纵排 tab：flex:1 + min-height:0 让页签列自己成为可滚区（放大界面字号后
-   五个页签 + 分组标题可能超过面板高度，缺 min-height 时 flex 子项不收缩、
+   六个页签 + 分组标题可能超过面板高度，缺 min-height 时 flex 子项不收缩、
    overflow 不触发，最后一项会被裁掉且滚不到）。 */
 .side-tabs {
   display: flex;
@@ -378,7 +387,7 @@ function close() {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* 恒定预留滚动条槽位：五个 tab 的内容长度差很多，从「常规」切到「数据」时
+  /* 恒定预留滚动条槽位：六个 tab 的内容长度差很多，从「常规」切到「数据」时
      滚动条消失会让整页卡片右边缘平移 6px。stable 让槽位常在，切 tab 不横跳。 */
   scrollbar-gutter: stable;
 }

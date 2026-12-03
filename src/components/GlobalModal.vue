@@ -227,8 +227,7 @@ function handleClose() {
   cursor: pointer;
   /* × 是图形不是文字：18px 字形 + 32×32 命中区（WCAG 2.5.8 下限 24×24）。
      原先写死 22px，是弹窗里视觉最大的单个字符、比标题还抢眼，且命中区只有约 30×22。
-     负 margin 抵掉命中区多占的空间，头部高度不变。
-     （旧注释说"与 ResearchModal 对齐"是不实的：那边是 28px 的 .btn-icon。） */
+     负 margin 抵掉命中区多占的空间，头部高度不变。 */
   font-size: var(--fs-xl);
   line-height: 1;
   min-width: 32px;

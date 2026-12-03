@@ -1,53 +1,12 @@
 //! Tauri 命令入口点 - 前端与 Rust 后端之间的 IPC 边界
 //!
 //! # 职责
-//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **153 个命令**，
-//! 按业务域分为二十一组（下方清单需与 [`run`] 里的 `generate_handler!` 保持一致，增删命令时同步）：
-//! 注意 `ai_generate_summary` 同时属于 Feed AI 配置组与 AI 组，下方清单按两组各计一次，
-//! - Feed 命令（13）：[`feeds_list`] / [`feeds_add`] / [`feeds_update`] / [`feeds_delete`] /
-//!   [`feeds_refresh`] / [`feeds_refresh_one`] / [`feeds_import_opml`] / [`feeds_export_opml`] /
-//!   [`feeds_backfill_icons`] / [`feeds_set_folder`] / [`feeds_auto_group`] /
-//!   [`feeds_batch_delete`] / [`feeds_batch_set_folder`]
-//! - Feed AI 配置命令（5）：[`feed_ai_configs_list`] / [`feed_ai_config_get`] /
-//!   [`feed_ai_config_save`] / [`feed_ai_config_delete`] / [`ai_generate_summary`]（已含配方优先逻辑）
-//! - 文件夹命令（4）：[`folders_list`] / [`folders_create`] / [`folders_update`] / [`folders_delete`]
-//! - Article 命令（10）：[`articles_list`] / [`article_get`] / [`article_read`] / [`article_set_read`] /
-//!   [`article_set_progress`] / [`article_bookmark`] / [`article_preference_set`] / [`articles_unread_count`] /
-//!   [`articles_mark_all_read`] / [`articles_search`]
-//! - 高亮命令（3）：[`highlights_list`] / [`highlights_create`] / [`highlights_delete`]
-//! - 标签命令（5）：[`tags_list`] / [`tags_create`] / [`tags_update`] / [`tags_delete`] /
-//!   [`article_tags_set`]
-//! - 过滤规则命令（4）：[`filters_list`] / [`filters_create`] / [`filters_update`] / [`filters_delete`]
-//! - Settings 命令（2）：[`settings_get_all`] / [`settings_set`]
-//! - AI 命令（5）：[`ai_generate_summary`] / [`ai_translate_article`] / [`ai_daily_brief`] /
-//!   [`ai_article_chat`] / [`ai_cancel`]（追问真取消：登记标记由 SSE 循环逐块消费）
-//! - 导出命令（2）：[`article_export_obsidian`] / [`save_text_file`]
-//! - 数据管理命令（5）：[`db_stats`] / [`stats_daily_read`] / [`db_backup`] / [`db_restore`] / [`db_cleanup`]
-//! - 实体管理命令（18）：[`entities_list`] / [`entities_create`] / [`entities_delete`] /
-//!   [`entities_impact`] / [`entities_blocked`] / [`entities_unblock`] /
-//!   [`entities_toggle`] / [`entities_batch_set_enabled`] / [`entities_batch_delete`] /
-//!   [`entities_get_alert_rules`] / [`entities_set_alert_rules`] / [`entities_merge`] /
-//!   [`entities_set_aliases`] / [`entity_rename`] / [`entities_set_parent`] /
-//!   [`entities_suggest_aliases`] / [`entities_suggest_merges`] / [`entity_graph`]
-//! - 智能评分命令（5）：[`score_articles`] / [`high_score_articles`] /
-//!   [`recommend_feed`]（推荐流组合：评分+分组）/ [`today_stats`]（今日页统计口径）/
-//!   [`daily_counts`]（最近 N 天每日新增，供 7 日柱）
-//! - 研究事件命令（11）：[`research_extract_article`] / [`research_extract_batch`] /
-//!   [`research_events_by_article`] / [`research_events_timeline`] / [`research_event_delete`] /
-//!   [`event_sentiment_get`] / [`financial_data_list`] / [`financial_data_list_by_entity`] /
-//!   [`entity_sentiment`] / [`entity_articles`] / [`research_cross_reference`]（多源交叉验证）
-//! - 研究报告命令（3）：[`research_report_generate`] / [`research_reports_list`] / [`research_report_read`]
-//! - 周期报告命令（8）：[`report_period_list`] / [`report_period_coverage`] /
-//!   [`report_period_generate`] / [`report_period_get`] / [`report_period_set_read`] /
-//!   [`report_period_delete`] / [`report_period_cancel`] / 两类报告共用的导出
-//!   [`report_export_prepare`] / [`report_export_write`]
-//! - 自动化任务命令（6）：[`automation_tasks_list`] / [`automation_tasks_create`] /
-//!   [`automation_tasks_update`] / [`automation_tasks_delete`] / [`automation_tasks_set_enabled`] /
-//!   [`automation_run_now`]
-//! - 系统字体命令：已移除（字体族固定为内置 Inter + Noto Sans SC）
-//! - 外部链接命令（1）：[`open_external`]
-//! - 窗口控制命令（3）：[`win_minimize`] / [`win_toggle_maximize`] / [`win_close`]
-//! - 应用命令（1）：[`app_restart`]（数据库恢复后重启进程，让连接池切换到新库）
+//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **185 个命令**（当前数）。
+//! 命令清单以 [`run`] 里的 `generate_handler!` 为准——那里按业务域分段并带注释，增删命令时只改那一处；
+//! 本文件头不再复制一份清单，避免两处漂移。
+//!
+//! 覆盖的业务域：订阅与文件夹 / 文章与高亮标签 / AI / 研究事件与报告 / 实体与覆盖 / 论点 /
+//! 笔记与文档（资料库）/ 数据管理 / 导出 / 窗口与应用控制。
 //!
 //! 另有 [`run`] 中的启动流程编排。
 //!
@@ -92,12 +51,16 @@ mod rsshub;
 mod obsidian;
 // 投影写入：所有把 Markdown 落到用户目录的路径都必须经它，否则重新生成会覆盖用户批注
 mod projection;
+// 本地 Markdown 笔记：文件是真源，索引只是缓存（见模块头）
+mod notes;
+mod documents;
 mod research;
 mod tray;
 mod notify;
 mod market;
 // 今日待办聚合：跨域只读（论点/复盘/行情/覆盖），单向依赖其余模块
 mod workbench;
+mod sharecard;
 mod util;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -423,6 +386,7 @@ pub fn run() {
             highlights_list,
             highlights_create,
             highlights_delete,
+            highlights_update_note,
             // 标签命令
             tags_list,
             tags_create,
@@ -439,6 +403,31 @@ pub fn run() {
             // 导出命令（Obsidian 笔记 / 通用文本另存为）
             article_export_obsidian,
             save_text_file,
+            // 本地 Markdown 笔记
+            notes_root,
+            notes_pick_root,
+            notes_save_root,
+            notes_scan,
+            notes_list,
+            notes_titles_search,
+            notes_read,
+            notes_write,
+            notes_create,
+            notes_delete,
+            notes_backlinks_article,
+            notes_backlinks_note,
+            notes_links,
+            notes_compile_article,
+            // 资料库（9）：PDF 文档的导入/读取 + PDF 与笔记共用的高亮批注
+            documents_import,
+            documents_list,
+            documents_delete,
+            documents_read_pdf,
+            documents_save_pdf_text,
+            doc_annotations_list,
+            doc_annotation_add,
+            doc_annotation_update_note,
+            doc_annotation_delete,
             // 过滤规则命令
             filters_list,
             filters_create,
@@ -485,6 +474,7 @@ pub fn run() {
             recommend_feed,
             today_stats,
             daily_counts,
+            today_highlights,
             // 研究事件提取命令
             research_extract_article,
             research_extract_batch,
@@ -565,6 +555,13 @@ pub fn run() {
             market_check_alerts,
             // 今日待办（跨域只读聚合）
             workbench_today,
+            todo_snooze,
+            // 要闻速览图与行业标签
+            share_card_generate,
+            share_card_save,
+            industries_list,
+            feed_industries_get,
+            feed_industries_set,
         ])
         // 启动失败属于不可恢复错误，直接 panic 而不是静默退出，
         // 便于在日志里看到明确原因
@@ -1243,6 +1240,17 @@ async fn highlights_create(
     Highlight::create(&pool, article_id, &text, &note, &color, start_offset, end_offset).await
 }
 
+/// 更新一条高亮的批注文本
+///
+/// # 参数
+/// * `id` - 高亮 ID
+/// * `note` - 批注正文（空串 = 清空批注，高亮保留）
+#[tauri::command]
+async fn highlights_update_note(id: i64, note: String) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Highlight::update_note(&pool, id, &note).await
+}
+
 /// 删除高亮片段
 ///
 /// # 参数
@@ -1504,6 +1512,44 @@ async fn pick_open_path(
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+/// 弹出系统「打开文件」对话框（**多选**），返回用户选定的全部绝对路径
+///
+/// 与 [`pick_open_path`] 同一套 oneshot 等待模式，差别只有回调形态：
+/// `pick_files` 的回调给出 `Vec<FilePath>`，用户取消时是空 Vec（与"选了零个"
+/// 不可区分，统一按取消处理）。
+///
+/// 文档导入是典型的多选场景——用户一次攒了一周的研报要一起入库，逐个选
+/// 等于把复制粘贴的痛苦换了个形式。单文件上限不在此限制（单个大文件本身合法）。
+async fn pick_open_paths(
+    app: &tauri::AppHandle,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Result<Option<Vec<String>>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter(filter_name, extensions)
+        .pick_files(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let picked = rx.await.map_err(|_| "打开对话框异常关闭".to_string())?;
+    let Some(files) = picked else {
+        return Ok(None);
+    };
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut out = Vec::with_capacity(files.len());
+    for file_path in files {
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("无法解析所选文件路径: {}", e))?;
+        out.push(path.to_string_lossy().to_string());
+    }
+    Ok(Some(out))
+}
+
 /// 导出全部订阅源为 OPML 文件（保存路径由用户在系统对话框中选择）
 ///
 /// 刻意**先弹对话框再查库**：用户取消时直接返回，省掉一次读库与序列化。
@@ -1760,6 +1806,336 @@ async fn articles_unread_count(feed_id: Option<i64>, tag_id: Option<i64>) -> Res
 async fn article_export_obsidian(article_id: i64) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     obsidian::export_to_vault(&pool, article_id).await
+}
+
+// ─── 本地 Markdown 笔记 ─────────────────────────────────────────────────────
+//
+// 命令层只做「取参数 → 建连接 → 调下层」的薄边界，业务逻辑全在 `notes` 模块。
+// 唯一多走一步的是 `notes_create` 带内容的情况：先建文件再写内容，而不是给
+// `notes::create` 加一个"可空内容"参数——那会让"新建空白笔记"与"从草稿新建"
+// 两条路径在同一个函数里分叉，读起来要一直记着"这个参数什么时候是 None"。
+
+/// 读取当前笔记根目录（未配置或目录已不存在时返回 null）
+#[tauri::command]
+async fn notes_root() -> Result<Option<String>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Ok(notes::root(&pool)
+        .await?
+        .map(|p| p.to_string_lossy().to_string()))
+}
+
+/// 弹系统目录选择框，选中后保存为笔记根目录并全量重扫
+///
+/// 用户取消时返回 `None`（不是错误）——取消是正常操作。
+#[tauri::command]
+async fn notes_pick_root(app: AppHandle) -> Result<Option<notes::ScanReport>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |picked| {
+        // 接收端可能已丢弃，发送失败无需处理
+        let _ = tx.send(picked);
+    });
+    let picked = rx.await.map_err(|_| "选择目录的对话框异常关闭".to_string())?;
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("无法解析所选目录: {}", e))?;
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Setting::set(&pool, notes::KEY_ROOT, &path.to_string_lossy()).await?;
+    // 换根目录必须全量重扫：旧索引里的相对路径在新根下指向别的东西
+    let report = notes::scan(&pool, true).await?;
+    Ok(Some(report))
+}
+
+/// 手动填写笔记根目录（设置页的输入框），保存后全量重扫
+///
+/// 传空串表示清除配置并清空索引——列表里不该留下"不存在的根目录下的笔记"。
+#[tauri::command]
+async fn notes_save_root(path: String) -> Result<notes::ScanReport, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        Setting::set(&pool, notes::KEY_ROOT, "").await?;
+        notes::clear_index(&pool).await?;
+        return Ok(notes::ScanReport {
+            added: 0,
+            updated: 0,
+            removed: 0,
+            total: 0,
+        });
+    }
+    let dir = std::path::PathBuf::from(trimmed);
+    if !dir.is_dir() {
+        return Err(format!("目录不存在或不是文件夹：{}", trimmed));
+    }
+    Setting::set(&pool, notes::KEY_ROOT, trimmed).await?;
+    notes::scan(&pool, true).await
+}
+
+/// 增量扫描笔记目录（`full = true` 时忽略 mtime 全量重解析）
+#[tauri::command]
+async fn notes_scan(full: bool) -> Result<notes::ScanReport, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::scan(&pool, full).await
+}
+
+/// 从索引读笔记列表（`kind` 传空表示全部）
+#[tauri::command]
+async fn notes_list(kind: String, query: String) -> Result<Vec<notes::NoteMeta>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::list(&pool, &kind, &query).await
+}
+
+/// 按标题搜索笔记（编辑器内 `[[` 内联引用用）
+///
+/// 名字带 `_titles` 是为了和 `research::search` 那个 `notes_search` 区分：那个是
+/// "检索我写过的东西"（高亮/论点/证据），这个是"给内联引用找目标"。
+#[tauri::command]
+async fn notes_titles_search(query: String, limit: i64) -> Result<Vec<notes::NoteMeta>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::search_titles(&pool, &query, limit.clamp(1, 50)).await
+}
+
+/// 读取一篇笔记的正文与 mtime
+#[tauri::command]
+async fn notes_read(rel_path: String) -> Result<notes::NoteFile, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::read(&pool, &rel_path).await
+}
+
+/// 保存笔记（带 mtime 冲突检测，返回写入后的新 mtime）
+#[tauri::command]
+async fn notes_write(
+    rel_path: String,
+    content: String,
+    expect_mtime: i64,
+) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::write(&pool, &rel_path, &content, expect_mtime).await
+}
+
+/// 新建笔记；`content` 非空时用它覆盖默认骨架（汇编草稿走这条）
+#[tauri::command]
+async fn notes_create(
+    title: String,
+    folder: String,
+    content: Option<String>,
+) -> Result<String, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let rel = notes::create(&pool, &title, &folder).await?;
+    if let Some(body) = content {
+        notes::write(&pool, &rel, &body, 0).await?;
+    }
+    Ok(rel)
+}
+
+/// 删除笔记（移进根目录下的回收目录，不真删）
+#[tauri::command]
+async fn notes_delete(rel_path: String) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::delete(&pool, &rel_path).await
+}
+
+/// 哪些笔记引用了这篇文章（含只引用了其中某句高亮的）
+#[tauri::command]
+async fn notes_backlinks_article(article_id: i64) -> Result<Vec<notes::Backlink>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::backlinks_of_article(&pool, article_id).await
+}
+
+/// 哪些笔记链到了这篇笔记
+#[tauri::command]
+async fn notes_backlinks_note(note_id: i64) -> Result<Vec<notes::Backlink>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::backlinks_of_note(&pool, note_id).await
+}
+
+/// 一篇笔记引用了什么（正向出边）
+#[tauri::command]
+async fn notes_links(note_id: i64) -> Result<Vec<(String, i64, String)>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::links_of_note(&pool, note_id).await
+}
+
+/// 把一篇文章的高亮与批注汇编成笔记草稿（只返回文本，不落盘）
+#[tauri::command]
+async fn notes_compile_article(article_id: i64) -> Result<notes::CompileDraft, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::compile_article(&pool, article_id).await
+}
+
+// ─── 资料库：PDF 文档 + 高亮批注 ─────────────────────────────────────────────
+
+/// 导入对话框接受的扩展名
+///
+/// Markdown 走笔记（[`notes::import_file`]），PDF 走文档（[`documents::import`]）。
+/// 这个顺序也是对话框里类型过滤的显示顺序。
+const IMPORT_EXTS: &[&str] = &["pdf", "md"];
+
+/// 这个路径是不是 Markdown（大小写不敏感的 `.md`）
+fn is_markdown(path: &std::path::Path) -> bool {
+    path.extension().map(|e| e.eq_ignore_ascii_case("md")).unwrap_or(false)
+}
+
+/// 导入资料：弹系统多选对话框 → 按类型分流 → 逐条返回结果
+///
+/// - **Markdown → 笔记**：复制进笔记目录的 `导入/` 子文件夹，成为一篇普通笔记；
+/// - **PDF → 文档**：复制进应用数据目录，在应用内用 pdf.js 阅读、批注。
+///
+/// 对话框在 Rust 侧弹出（与 [`pick_open_paths`] 同一条通道）：WebView 弹文件框
+/// 需要 capabilities 授权，而本项目约定对话框类能力只在 Rust 侧调用、不给
+/// WebView 授权。用户取消（未选任何文件）返回空列表。
+///
+/// # 返回值
+/// 逐条导入结果，顺序与所选文件一致（成功带元数据或笔记路径、失败带原因）。
+/// 单文件失败不影响其余文件——没配置笔记目录时 Markdown 逐个报错，同批的
+/// PDF 照常入库。
+#[tauri::command]
+async fn documents_import(app: tauri::AppHandle) -> Result<Vec<documents::ImportResult>, String> {
+    let Some(paths) = pick_open_paths(&app, "资料（PDF 或 Markdown）", IMPORT_EXTS).await? else {
+        return Ok(Vec::new());
+    };
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+
+    let (md_paths, pdf_paths): (Vec<String>, Vec<String>) =
+        paths.iter().cloned().partition(|p| is_markdown(std::path::Path::new(p)));
+
+    let mut pdf_results = documents::import(&app, &pool, &pdf_paths).await?.into_iter();
+    // Markdown 逐个串行导入：一次导入也就几个文件，并发读盘换不来可感知的速度，
+    // 却让"同名的两个文件谁拿到 (2)"变成竞态
+    let mut md_results = Vec::with_capacity(md_paths.len());
+    for p in &md_paths {
+        let result = match notes::import_file(&pool, std::path::Path::new(p)).await {
+            Ok(note_path) => documents::ImportResult {
+                ok: true,
+                document: None,
+                note_path: Some(note_path),
+                error: String::new(),
+            },
+            Err(error) => documents::ImportResult {
+                ok: false,
+                document: None,
+                note_path: None,
+                error,
+            },
+        };
+        md_results.push(result);
+    }
+    let mut md_results = md_results.into_iter();
+
+    // 结果按用户所选的原始顺序回传：前端按顺序提示、打开第一个成功的
+    Ok(paths
+        .iter()
+        .map(|p| {
+            if is_markdown(std::path::Path::new(p)) {
+                md_results.next().expect("结果数与 Markdown 文件数一致")
+            } else {
+                pdf_results.next().expect("结果数与 PDF 文件数一致")
+            }
+        })
+        .collect())
+}
+
+/// 全部 PDF 文档列表（按导入时间倒序）
+#[tauri::command]
+async fn documents_list() -> Result<Vec<documents::DocumentMeta>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::list(&pool).await
+}
+
+/// 删除 PDF 文档（删应用内副本 + 库行 + 批注；用户原文件不受影响）
+#[tauri::command]
+async fn documents_delete(app: tauri::AppHandle, id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::delete(&app, &pool, id).await
+}
+
+/// 读取 PDF 副本字节（裸二进制 IPC，前端 pdf.js 直接拿 ArrayBuffer 渲染）
+#[tauri::command]
+async fn documents_read_pdf(
+    app: tauri::AppHandle,
+    id: i64,
+) -> Result<tauri::ipc::Response, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let bytes = documents::read_pdf_bytes(&app, &pool, id).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// 回传 PDF 全文（前端 pdf.js 逐页抽取后调用），入库并进全文索引，返回最新元数据
+#[tauri::command]
+async fn documents_save_pdf_text(
+    id: i64,
+    pages_text: Vec<String>,
+) -> Result<documents::DocumentMeta, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::save_pdf_text(&pool, id, &pages_text).await
+}
+
+/// 从两个可选参数里解出批注归属：恰好传一个
+///
+/// 两个都不传或都传是前端的调用错误，直接报错而不是悄悄挑一个。
+fn annotation_target(doc_id: Option<i64>, note_id: Option<i64>) -> Result<documents::Target, String> {
+    match (doc_id, note_id) {
+        (Some(id), None) if id > 0 => Ok(documents::Target::Doc(id)),
+        (None, Some(id)) if id > 0 => Ok(documents::Target::Note(id)),
+        _ => Err("批注必须且只能归属一份 PDF 文档或一篇笔记".to_string()),
+    }
+}
+
+/// 某份 PDF / 某篇笔记的全部高亮批注（`docId` 与 `noteId` 二选一）
+#[tauri::command]
+async fn doc_annotations_list(
+    doc_id: Option<i64>,
+    note_id: Option<i64>,
+) -> Result<Vec<documents::DocAnnotation>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::annotations_list(&pool, annotation_target(doc_id, note_id)?).await
+}
+
+/// 新建一条高亮（可带批注），返回新 id
+///
+/// `docId` 与 `noteId` 二选一。`page` / `rects` 只有 PDF 用；`prefix` / `suffix`
+/// 只有笔记用（引文锚点的前后文）。另一边不传即可。
+#[tauri::command]
+async fn doc_annotation_add(
+    doc_id: Option<i64>,
+    note_id: Option<i64>,
+    page: Option<i64>,
+    rects: Option<Vec<documents::HlRect>>,
+    prefix: Option<String>,
+    suffix: Option<String>,
+    color: String,
+    text: String,
+    note: String,
+) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::annotation_add(
+        &pool,
+        annotation_target(doc_id, note_id)?,
+        page.unwrap_or(0),
+        rects.unwrap_or_default(),
+        prefix.as_deref().unwrap_or(""),
+        suffix.as_deref().unwrap_or(""),
+        &color,
+        &text,
+        &note,
+    )
+    .await
+}
+
+/// 更新批注文本（空串 = 清空批注，高亮保留）
+#[tauri::command]
+async fn doc_annotation_update_note(id: i64, note: String) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::annotation_update_note(&pool, id, &note).await
+}
+
+/// 删除一条批注
+#[tauri::command]
+async fn doc_annotation_delete(id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::annotation_delete(&pool, id).await
 }
 
 /// 精确设置文章的已读 / 未读状态
@@ -3135,6 +3511,28 @@ async fn daily_counts(days: i64) -> Result<Vec<db::DailyCount>, String> {
     db::daily_counts(&pool, days).await
 }
 
+/// 今日要闻 + 来源分布（今日页首屏）
+///
+/// # 参数
+/// * `limit` - 要闻条数，缺省 6（首页一屏放得下、不需要滚动的量）
+/// * `per_feed` - 单个来源最多几条，缺省 2（防止一个综合媒体占满首屏）
+///
+/// # 返回值
+/// [`db::TodayHighlights`]：`items`（已排序、同源已去重）、`sources`（今日各源
+/// 产出量）、`total`（今日文章总数，与 `today_stats.today_new` 同口径）。
+///
+/// # 为什么不在这里调模型
+/// 首页是启动第一站。要闻只需"哪几篇最相关"，`entity_score` 已经算过；
+/// 再套一次模型会让打开首页变成一次网络等待。
+#[tauri::command]
+async fn today_highlights(
+    limit: Option<i64>,
+    per_feed: Option<i64>,
+) -> Result<db::TodayHighlights, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::today_highlights(&pool, limit.unwrap_or(6), per_feed.unwrap_or(2)).await
+}
+
 // ─── 窗口控制命令 ─────────────────────────────────────────────────────────────
 /// 最小化当前窗口
 ///
@@ -4182,6 +4580,7 @@ async fn report_period_coverage(
 /// * `start` / `end` - 起止（RFC3339，`end` 排他）
 /// * `providerId` - AI 提供商标识；空串用默认值
 /// * `requestId` - 本次生成的取消键（前端生成，用于「取消生成」）
+/// * `force` - 忽略已定稿的同期报告重新归纳；默认 false（命中即直接返回原报告）
 ///
 /// # 返回值
 /// 新报告的 ID
@@ -4197,6 +4596,7 @@ async fn report_period_generate(
     end: Option<String>,
     provider_id: Option<String>,
     request_id: Option<String>,
+    force: Option<bool>,
 ) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     let kind = research::period::PeriodKind::parse(&kind)
@@ -4218,6 +4618,7 @@ async fn report_period_generate(
         end.as_deref(),
         provider_id.as_deref().unwrap_or(""),
         request_id.as_deref().filter(|s| !s.is_empty()),
+        force.unwrap_or(false),
         &sink,
     )
     .await
@@ -4570,5 +4971,89 @@ async fn market_check_alerts() -> Result<i64, String> {
 async fn workbench_today() -> Result<workbench::TodaySummary, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     workbench::today(&pool).await
+}
+
+/// 静默一条待办（顺延 N 天，到期自动恢复）
+///
+/// 与「忽略」的区别：忽略只存在本次会话（前端 sessionStorage），
+/// 本命令落库、跨天有效，因此它是首页就地处理的唯一合法出口——
+/// 用户点「知道了」的意思是"这两周别再提醒我"，不是"我这次不想看"。
+///
+/// # 参数
+/// * `kind` - 待办类别（silence / coverage_exit / ...）
+/// * `target_id` - 该条目的 target_id（目前两类都是实体 ID）
+/// * `days` - 静默天数，1–90
+///
+/// # 错误
+/// 类别未知、天数越界、写库失败
+#[tauri::command]
+async fn todo_snooze(kind: String, target_id: i64, days: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    workbench::snooze(&pool, &kind, target_id, days).await
+}
+
+// ─── 要闻速览图 ─────────────────────────────────────────────────────────────
+
+/// 生成要闻速览图的数据（标题 + 导语 + 要点 + 主题）
+///
+/// 窗口固定为**昨天整日**（与日报同口径，见 `sharecard` 模块文档）。
+/// 渲染在前端完成，这里只给数据。模型不可用时返回降级结果而不是错误：
+/// `aiUsed = false` + `fallbackReason` 说明原因，图仍然可出。
+///
+/// # 参数
+/// * `force` - 忽略存档重新归纳。默认 `false`：同一覆盖日期已生成过就直接返回
+///   存档，不调模型——同一期的图每次打开必须一样，这是硬要求
+#[tauri::command]
+async fn share_card_generate(force: Option<bool>) -> Result<sharecard::ShareCard, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    sharecard::generate(&pool, force.unwrap_or(false)).await
+}
+
+/// 保存速览图 PNG
+///
+/// 前端用 Canvas 画出 1080 宽长图后以 base64 传上来，这里负责选路径与写盘。
+/// 为什么不在前端写文件：Tauri 前端没有任意路径写权限，且保存对话框已在
+/// Rust 侧封装（[`pick_save_path`]），复用比新引一个 fs 插件更省。
+///
+/// # 返回值
+/// * `Ok(Some(path))` - 已写入的绝对路径
+/// * `Ok(None)` - 用户取消
+#[tauri::command]
+async fn share_card_save(
+    app: AppHandle,
+    default_name: String,
+    png_base64: String,
+) -> Result<Option<String>, String> {
+    let bytes = sharecard::decode_base64(png_base64.trim())?;
+    let suggested = format!("{}.png", default_name.trim());
+    let Some(mut path) = pick_save_path(&app, &suggested, "PNG 图片", &["png"]).await? else {
+        return Ok(None);
+    };
+    if !path.to_ascii_lowercase().ends_with(".png") {
+        path.push_str(".png");
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("写入图片失败: {e}"))?;
+    Ok(Some(path))
+}
+
+/// 行业清单（含每个行业的订阅源数），供订阅源管理打标签与首页「源活跃度」聚合
+#[tauri::command]
+async fn industries_list() -> Result<Vec<sharecard::IndustryRow>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    sharecard::list_industries(&pool).await
+}
+
+/// 给订阅源设置行业（整体替换，空数组 = 清空）
+#[tauri::command]
+async fn feed_industries_set(feed_id: i64, industry_ids: Vec<i64>) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    sharecard::set_feed_industries(&pool, feed_id, &industry_ids).await
+}
+
+/// 读某订阅源已设置的行业 ID
+#[tauri::command]
+async fn feed_industries_get(feed_id: i64) -> Result<Vec<i64>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    sharecard::feed_industries(&pool, feed_id).await
 }
 

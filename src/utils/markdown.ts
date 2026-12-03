@@ -13,11 +13,20 @@
  * # 支持的语法子集（对齐 ReadFlow 报告实际产出）
  * - 标题：`#` / `##` / `###`
  * - 行内：`**加粗**` / `*斜体*` / `_斜体_` / `` `代码` `` / `~~删除线~~`
- * - 链接：`[文字](url)`
- * - 双链：`[[实体]]` 降级为纯文本（应用内无双链目标）
- * - 无序列表：`-` / `*`（支持缩进嵌套）
+ * - 链接：`[文字](url)`；`readflow://article/N` 渲染成应用内引用 chip（不产生 href）
+ * - 双链：`[[标题]]` / `[[标题|别名]]` 渲染成可点 chip（`data-wikilink`，点击由宿主委托）
+ * - 无序列表：`-` / `*`（支持缩进嵌套）；`- [ ]` / `- [x]` 渲染成任务项
+ * - 有序列表：`1.` `2.`（与无序列表共用解析器）
+ * - 代码块：围栏 `\`\`\`` / `~~~`（内容整体转义，不做行内处理、不做语法高亮）
+ * - 表格：GFM 管道表格，支持 `:---` / `:---:` / `---:` 三种对齐
  * - 引用块：`>`；首行 `> [!type]` 识别为 Obsidian callout，渲染成带类型徽标的卡片
  * - 段落：连续非空行，空行分隔
+ *
+ * # 2026-12 扩了四样（表格 / 代码块 / 任务列表 / 双链 chip）
+ * 原先的语法子集是照着"报告实际产出"裁的，够用即止。笔记功能要求它能渲染用户
+ * 自己写的东西——而人写 Markdown 一定会用表格、代码块和待办。四样都是**新增分支**，
+ * 既有报告用不到这些语法，所以渲染结果不变：所有新分支都以"下一行/首字符"的
+ * 特征为触发条件，普通段落、列表、引用块的走法一条都没动。
  */
 
 import { stripFrontmatter } from './reportMarkdown'
@@ -81,10 +90,23 @@ function sanitizeUrl(url: string): string | null {
  */
 function renderInline(text: string): string {
   let s = escapeHtml(text)
-  // 双链 [[实体]] → 纯文本（去掉外层括号）
-  s = s.replace(/\[\[([^\]]+)\]\]/g, '$1')
+  // 双链 [[标题]] → 可点 chip。`|别名` 只保留标题部分作为链接目标、别名作为显示文本，
+  // 与 Obsidian 的语义一致：链接身份是标题，显示可以不同。
+  s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => {
+    const t = target.trim()
+    const label = (alias ?? target).trim()
+    return `<a class="md-wikilink" data-wikilink="${t}" title="链到：${t}">${label}</a>`
+  })
   // 行内代码（先于链接 / 强调，避免内部符号被误处理）
   s = s.replace(/`([^`]+)`/g, (_m, code: string) => `<code>${code}</code>`)
+  // 应用内引用 readflow://article/N?h=M → chip 而不是 <a href>：
+  // 这种 scheme 没有注册协议处理器，写成 href 在 WebView 里点了毫无反应，
+  // 而且会被当外链拦截。data 属性交给宿主决定跳哪。
+  s = s.replace(
+    /\[([^\]]+)\]\((readflow:\/\/[^)\s]+)\)/g,
+    (_m, label: string, url: string) =>
+      `<a class="md-rf-ref" data-rf-ref="${url}" title="引用的原文">${label}</a>`,
+  )
   // 链接 [文字](url)
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label: string, url: string) => {
     const safe = sanitizeUrl(url)
@@ -189,18 +211,44 @@ function parseIndentedParagraph(
  * @param baseIndent - 当前层级的缩进宽度
  * @returns [HTML 字符串, 下一处处理的行索引]
  */
+/**
+ * 列表起始行的识别
+ *
+ * 无序 `-` / `*` / `+`，有序 `1.` / `2)`。任务项是无序列表的一种
+ * （`- [ ] xxx`），不单独占一个分支——它和普通条目共享缩进与嵌套规则。
+ */
+const UL_RE = /^(\s*)[-*+]\s+(.*)$/
+const OL_RE = /^(\s*)\d+[.)]\s+(.*)$/
+
+function isListStart(line: string): boolean {
+  return UL_RE.test(line) || OL_RE.test(line)
+}
+
 function parseList(lines: string[], start: number, baseIndent: number): [string, number] {
   const items: string[] = []
+  const ordered = OL_RE.test(lines[start]) && !UL_RE.test(lines[start])
+  const tag = ordered ? 'ol' : 'ul'
   let i = start
   while (i < lines.length) {
     const line = lines[i]
-    const m = /^(\s*)[-*]\s+(.*)$/.exec(line)
+    const m = ordered ? OL_RE.exec(line) : UL_RE.exec(line)
     if (!m) break
     const indent = m[1].length
     if (indent < baseIndent) break
     if (indent > baseIndent) break // 更深层由上一层作为子内容处理
 
-    let item = `<li>${renderInline(m[2].trim())}`
+    const raw = m[2].trim()
+    // 任务项：`[ ]` 未完成 / `[x]` 已完成。第三格是给"没有 checkbox 的渲染器"
+    // （Obsidian 之外的 Markdown 阅读器）的兜底，这里用 span 画，不用 input——
+    // 预览是只读的，可点的 checkbox 会让人以为点了能改文件。
+    const task = /^\[([ xX])\]\s+(.*)$/.exec(raw)
+    let item: string
+    if (task) {
+      const done = task[1].toLowerCase() === 'x'
+      item = `<li class="md-li md-li-task${done ? ' is-done' : ''}"><span class="md-check" aria-hidden="true"></span>${renderInline(task[2].trim())}`
+    } else {
+      item = `<li class="md-li">${renderInline(raw)}`
+    }
     i++
 
     const children: string[] = []
@@ -220,7 +268,7 @@ function parseList(lines: string[], start: number, baseIndent: number): [string,
           const [q, ni] = parseQuote(lines, i)
           children.push(q)
           i = ni
-        } else if (/^\s*[-*]\s+/.test(cl)) {
+        } else if (isListStart(cl)) {
           const [sub, ni] = parseList(lines, i, indentOf(cl))
           children.push(sub)
           i = ni
@@ -237,7 +285,100 @@ function parseList(lines: string[], start: number, baseIndent: number): [string,
     item += '</li>'
     items.push(item)
   }
-  return [`<ul class="md-ul">${items.join('')}</ul>`, i]
+  return [`<${tag} class="md-${tag}">${items.join('')}</${tag}>`, i]
+}
+
+/**
+ * 表格起始判断：当前行含 `|`，且下一行是分隔行
+ *
+ * 只看"含 |"会把正文里的 `a | b` 误判成表格，所以必须要求下一行是
+ * `| --- | :---: |` 这种形状——那才是 GFM 的表格声明。
+ */
+function isTableStart(lines: string[], i: number): boolean {
+  const head = lines[i]
+  if (!head || !head.includes('|')) return false
+  const sep = lines[i + 1]
+  if (!sep || !sep.includes('-')) return false
+  const cells = splitRow(sep)
+  const heads = splitRow(head)
+  return cells.length >= 1 && cells.length === heads.length && cells.every((c) => /^:?-{2,}:?$/.test(c))
+}
+
+function splitRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim())
+}
+
+/** 解析 GFM 管道表格 */
+function parseTable(lines: string[], start: number): [string, number] {
+  const heads = splitRow(lines[start])
+  const aligns = splitRow(lines[start + 1]).map((c) => {
+    const left = c.startsWith(':')
+    const right = c.endsWith(':')
+    return left && right ? 'center' : right ? 'right' : left ? 'left' : ''
+  })
+  const th = heads
+    .map((h, i) => `<th${aligns[i] ? ` style="text-align:${aligns[i]}"` : ''}>${renderInline(h)}</th>`)
+    .join('')
+  let i = start + 2
+  const rows: string[] = []
+  while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
+    const cells = splitRow(lines[i])
+    const tds = heads
+      .map((_, ci) => {
+        const v = cells[ci] ?? ''
+        return `<td${aligns[ci] ? ` style="text-align:${aligns[ci]}"` : ''}>${renderInline(v)}</td>`
+      })
+      .join('')
+    rows.push(`<tr>${tds}</tr>`)
+    i++
+  }
+  const html = `<div class="md-table-wrap"><table class="md-table"><thead><tr>${th}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+  return [html, i]
+}
+
+/**
+ * 剥掉整行的 HTML 注释
+ *
+ * `projection.rs` 用 `<!-- readflow:begin:summary -->` 这类注释把文章导出件分成
+ * "机器块"与"用户书写区"。在 Obsidian 里注释天然不可见，但 Markdown 渲染器面对的是
+ * 纯文本——不剥掉，预览区就会在每段正文前后各多出一行 `<!-- readflow:begin:... -->`。
+ *
+ * # 为什么按行处理、且跳过围栏代码块
+ * 一次性做全文正则替换，会把代码块里合法的 `<!-- ... -->` 也吃掉（写前端的笔记里
+ * 出现 HTML 注释很正常）。按行处理 + 围栏状态可以精确到"只有独立成行的注释才算标记"。
+ * 代价是同一行里注释后面的文字会一并丢弃——那种写法在导出件里不存在，用户手写也罕见。
+ */
+function stripCommentLines(lines: string[]): string[] {
+  const out: string[] = []
+  let inComment = false
+  let inFence = false
+  for (const line of lines) {
+    const t = line.trim()
+    if (/^(`{3,}|~{3,})/.test(t)) {
+      inFence = !inFence
+      out.push(line)
+      continue
+    }
+    if (inFence) {
+      out.push(line)
+      continue
+    }
+    if (inComment) {
+      if (t.includes('-->')) inComment = false
+      continue
+    }
+    if (t.startsWith('<!--')) {
+      if (!t.includes('-->')) inComment = true
+      continue
+    }
+    out.push(line)
+  }
+  return out
 }
 
 /**
@@ -251,7 +392,7 @@ function parseList(lines: string[], start: number, baseIndent: number): [string,
  */
 export function renderMarkdown(src: string): string {
   const body = stripFrontmatter(src).trim()
-  const lines = body.split('\n')
+  const lines = stripCommentLines(body.split('\n'))
   const out: string[] = []
   let i = 0
   while (i < lines.length) {
@@ -260,12 +401,38 @@ export function renderMarkdown(src: string): string {
       i++
       continue
     }
-    // 标题
-    const h = /^(#{1,3})\s+(.*)$/.exec(line)
+    // 围栏代码块。必须最先判断：代码块里的 `#` / `>` / `-` / `|` 全是字面量，
+    // 若让它落到后面的分支上，一段 shell 会被渲染成标题和列表。
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      const mark = fence[1]
+      const lang = fence[2].trim()
+      const buf: string[] = []
+      i++
+      while (i < lines.length && !lines[i].trim().startsWith(mark)) {
+        buf.push(lines[i])
+        i++
+      }
+      i++ // 跳过闭合围栏（文档末尾未闭合时 i 会越界，while 条件自然挡住）
+      const langAttr = lang ? ` data-lang="${escapeHtml(lang)}"` : ''
+      out.push(
+        `<pre class="md-pre"><code${langAttr}>${escapeHtml(buf.join('\n'))}</code></pre>`,
+      )
+      continue
+    }
+    // 标题（到 h6：笔记里用 h4 分小节很常见）
+    const h = /^(#{1,6})\s+(.*)$/.exec(line)
     if (h) {
       const level = h[1].length
       out.push(`<h${level} class="md-h md-h${level}">${renderInline(h[2].trim())}</h${level}>`)
       i++
+      continue
+    }
+    // 表格（必须先于段落：表头行本身就是一行含 | 的普通文本）
+    if (isTableStart(lines, i)) {
+      const [html, next] = parseTable(lines, i)
+      out.push(html)
+      i = next
       continue
     }
     // 引用块 / callout
@@ -275,8 +442,8 @@ export function renderMarkdown(src: string): string {
       i = next
       continue
     }
-    // 列表
-    if (/^\s*[-*]\s+/.test(line)) {
+    // 列表（有序 / 无序 / 任务项共用）
+    if (isListStart(line)) {
       const [html, next] = parseList(lines, i, indentOf(line))
       out.push(html)
       i = next
@@ -287,9 +454,11 @@ export function renderMarkdown(src: string): string {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
-      !/^(#{1,3})\s+/.test(lines[i]) &&
+      !/^\s*(`{3,}|~{3,})/.test(lines[i]) &&
+      !/^#{1,6}\s+/.test(lines[i]) &&
       !/^\s*>/.test(lines[i]) &&
-      !/^\s*[-*]\s+/.test(lines[i])
+      !isListStart(lines[i]) &&
+      !isTableStart(lines, i)
     ) {
       para.push(lines[i].trim())
       i++

@@ -1,7 +1,8 @@
 <template>
   <!-- 首启引导：3 步向导，带步骤指示与「去设置」跳转按钮。
        每步的跳转按钮派发既有 window 事件（open-add-feed / open-research / open-settings），
-       由 FeedPanel / App.vue 监听打开对应弹窗；本弹窗本身保持打开、位于其下层。
+       由 FeedPanel / App.vue 监听：前者打开订阅弹窗，后者打开设置与研究视图。
+       本弹窗本身保持打开，用户关掉目标后回到台阶上。
        关闭（Esc / 点遮罩 / 跳过 / 完成）统一经 BaseModal 的 close 向上抛出 finish。 -->
   <BaseModal :open="open" title="欢迎使用 ReadFlow" size="md" @close="emit('finish')">
     <div class="onb">

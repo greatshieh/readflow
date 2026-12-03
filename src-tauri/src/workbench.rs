@@ -40,7 +40,7 @@ use crate::research::{coverage, review};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TodoItem {
-    /// 类别：thesis_due / review / earnings / alert / coverage_exit
+    /// 类别：thesis_due / review / earnings / alert / coverage_exit / silence
     pub kind: String,
     /// 一句话正文
     pub title: String,
@@ -85,7 +85,16 @@ pub struct KindCount {
 ///
 /// 顺序按"时效性"排：价格预警最急（盘中就过时），财报次之（有明确日期），
 /// 论点判据再次（有窗口但可按天计），结构有偏与覆盖退出最缓（可以拖）。
-const KIND_ORDER: [&str; 5] = ["alert", "earnings", "thesis_due", "review", "coverage_exit"];
+/// `silence` 排最后：它是"本该有动静却没有"，本身不急，但漏看代价最大，
+/// 所以仍然进清单而不是只做统计。
+const KIND_ORDER: [&str; 6] = [
+    "alert",
+    "earnings",
+    "thesis_due",
+    "review",
+    "coverage_exit",
+    "silence",
+];
 
 /// 类别顺序的数值表示（越小越靠前）
 fn kind_rank(kind: &str) -> usize {
@@ -105,6 +114,19 @@ const EARNINGS_HORIZON_DAYS: i64 = 7;
 ///
 /// 24 小时：早上打开应用能看到昨晚的触发，再往前就不该再占用"今天"的位置了。
 const ALERT_RECENT_HOURS: i64 = 24;
+
+/// 覆盖标的连续多少天没有新事件算「静默」
+///
+/// 14 天：行业研究的信息节律通常以周计，两周没有任何事件只可能是两种情况——
+/// 要么真没动静（这本身是信号），要么源出了问题（这更需要被发现）。
+/// 比 [`COVERAGE_STALE_DAYS`] 短，因为后者问的是"我还要不要盯它"，
+/// 这里问的是"我盯的东西还活着吗"。
+const SILENCE_DAYS: i64 = 14;
+
+/// 静默项最多列几条
+///
+/// 覆盖清单可能有几十个标的，全列会把待办列表淹掉；静默是提示不是任务清单。
+const SILENCE_LIMIT: i64 = 3;
 
 /// 聚合当日待办
 ///
@@ -132,6 +154,16 @@ pub async fn today(pool: &SqlitePool) -> Result<TodaySummary, String> {
 
     // ④ 长期未处置的覆盖标的
     push_coverage_items(pool, &mut items).await?;
+
+    // ⑤ 该有动静却没有：覆盖标的连续多日零事件
+    push_silence_items(pool, &mut items).await?;
+
+    // ⑥ 去掉用户主动静默的条目（"看见了，但这两周先不动"）
+    //
+    // 位置放在排序**之前**：静默是"这条不该出现在今天的清单里"，
+    // 不是"显示但排在后面"。若先排序后过滤，counts 与 total 仍然对，
+    // 但首屏 5 条的选取会先占掉名额再被抽走，看起来像列表缺了一块。
+    apply_snooze(pool, &mut items).await?;
 
     sort_items(&mut items);
 
@@ -339,6 +371,144 @@ async fn push_coverage_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resu
     Ok(())
 }
 
+/// 静默标的：还在覆盖清单里，但连续多日没有任何新事件
+///
+/// # 为什么这条口径值得单独存在
+/// 研究里最贵的信息往往不是"发生了什么"，而是"该发生的没发生"——某个标的
+/// 两周零事件，要么是行业真静了（信号），要么是源断了（故障）。两种都需要被看见，
+/// 而现在所有提醒都只认"有新东西"。
+///
+/// # 口径
+/// - 只看仍标为关注（`tier != exit`）且启用的实体；
+/// - 基准时间取「最近事件时间」与「加入覆盖时间」的较大者：刚纳入的标的
+///   不会立刻被判静默，否则每加一个标的就多一条假警报；
+/// - 日期比较一律 `date(..., 'localtime')`：库里 `created_at` 是 UTC，
+///   直接比会让东八区用户在早上 8 点前算错一天。
+async fn push_silence_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<(), String> {
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT e.id,
+               e.name,
+               CAST(
+                 julianday(date('now', 'localtime')) -
+                 julianday(date(MAX(COALESCE(ev.created_at, c.created_at))))
+                 AS INTEGER
+               ) AS silent_days
+        FROM coverage c
+        JOIN entities e ON e.id = c.entity_id
+        LEFT JOIN research_events ev ON ev.entity_id = e.id
+        WHERE c.tier <> 'exit' AND e.enabled = 1
+        GROUP BY e.id
+        HAVING silent_days >= ?
+        ORDER BY silent_days DESC
+        LIMIT ?
+        "#,
+    )
+    .bind(SILENCE_DAYS)
+    .bind(SILENCE_LIMIT)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("查询静默标的失败: {e}"))?;
+
+    for (entity_id, name, silent_days) in rows {
+        out.push(TodoItem {
+            kind: "silence".into(),
+            title: format!("{name} 已 {silent_days} 天无新事件"),
+            detail: "覆盖清单仍标为关注 · 确认是没动静还是没抓到".into(),
+            priority: "low".into(),
+            target: "entity".into(),
+            target_id: entity_id,
+            overdue: false,
+            action: "open_entity".into(),
+        });
+    }
+    Ok(())
+}
+
+/// 静默时长上下限（天）
+///
+/// 上限 90 天：静默超过一个季度等于"这条信号我不要了"，那应该改覆盖档位
+/// （移出或降为观察），而不是把提醒推到看不见的地方。
+pub const SNOOZE_MIN_DAYS: i64 = 1;
+pub const SNOOZE_MAX_DAYS: i64 = 90;
+
+/// 静默一条待办（顺延到 `days` 天后的本地日末）
+///
+/// # 为什么落库而不是只记在会话里
+/// 这两类条目（静默标的 / 覆盖待定）的处置结论是"先不动"，而"先不动"往往
+/// 跨越好几天。会话内忽略（前端 dismiss）一关应用就失效，第二天开机又被顶到
+/// 最前面——用户会认为这个按钮坏了，从而不再用它。
+///
+/// # 为什么允许覆盖（ON CONFLICT）
+/// 再次点「知道了」的语义是**顺延**，不是新增。主键 (kind, target_id) 保证
+/// 一个条目的静默永远只有一行，避免 `until_at` 出现多行后"取哪一行"的问题。
+///
+/// # 参数
+/// * `pool` - 连接池
+/// * `kind` - 待办类别（须是真实类别，见 [`KIND_ORDER`]）
+/// * `target_id` - 该条目的 target_id（目前两类都是实体 ID）
+/// * `days` - 静默天数（1–90，越界报错而不是夹紧——夹紧会掩盖调用方的错误）
+///
+/// # 错误
+/// 类别未知、天数越界、写库失败
+pub async fn snooze(
+    pool: &SqlitePool,
+    kind: &str,
+    target_id: i64,
+    days: i64,
+) -> Result<(), String> {
+    if !KIND_ORDER.contains(&kind) {
+        return Err(format!("未知的待办类别: {kind}"));
+    }
+    if !(SNOOZE_MIN_DAYS..=SNOOZE_MAX_DAYS).contains(&days) {
+        return Err(format!("静默天数需在 {}–{} 之间", SNOOZE_MIN_DAYS, SNOOZE_MAX_DAYS));
+    }
+    sqlx::query(
+        r#"
+        INSERT INTO todo_snooze (kind, target_id, until_at)
+        VALUES (?, ?, datetime('now', 'localtime', ?))
+        ON CONFLICT(kind, target_id)
+        DO UPDATE SET until_at = excluded.until_at, created_at = CURRENT_TIMESTAMP
+        "#,
+    )
+    .bind(kind)
+    .bind(target_id)
+    .bind(format!("+{days} days"))
+    .execute(pool)
+    .await
+    .map_err(|e| format!("写入待办静默失败: {e}"))?;
+    Ok(())
+}
+
+/// 去掉仍在静默期内的条目，并顺手清理已过期的行
+///
+/// # 清理为什么放在读路径上
+/// 静默表的行数最多等于待办条数（几十行），过期行留着不占地方；
+/// 但若只写不删，用户改主意想"恢复提醒"时无法从表里看出来哪些还有效。
+/// 读路径上顺手 DELETE 一次是零成本的（同一条连接、同一个事务预算），
+/// 比再加一个定时任务简单得多。
+async fn apply_snooze(pool: &SqlitePool, items: &mut Vec<TodoItem>) -> Result<(), String> {
+    sqlx::query("DELETE FROM todo_snooze WHERE until_at <= datetime('now', 'localtime')")
+        .execute(pool)
+        .await
+        .map_err(|e| format!("清理过期静默失败: {e}"))?;
+
+    if items.is_empty() {
+        return Ok(());
+    }
+    let live: Vec<(String, i64)> =
+        sqlx::query_as("SELECT kind, target_id FROM todo_snooze")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("读取待办静默失败: {e}"))?;
+
+    if live.is_empty() {
+        return Ok(());
+    }
+    items.retain(|i| !live.iter().any(|(k, id)| *k == i.kind && *id == i.target_id));
+    Ok(())
+}
+
 /// 排序
 ///
 /// # 比较顺序
@@ -412,10 +582,11 @@ mod tests {
         assert_eq!(items[0].target_id, 2);
     }
 
-    /// 同优先级下按类别固定序：alert → earnings → thesis_due → review → coverage_exit
+    /// 同优先级下按类别固定序：alert → earnings → thesis_due → review → coverage_exit → silence
     #[test]
     fn same_priority_follows_kind_order() {
         let mut items = vec![
+            item("silence", "mid", false, 6),
             item("coverage_exit", "mid", false, 1),
             item("thesis_due", "mid", false, 2),
             item("alert", "mid", false, 3),
@@ -426,7 +597,14 @@ mod tests {
         let kinds: Vec<&str> = items.iter().map(|i| i.kind.as_str()).collect();
         assert_eq!(
             kinds,
-            vec!["alert", "earnings", "thesis_due", "review", "coverage_exit"]
+            vec![
+                "alert",
+                "earnings",
+                "thesis_due",
+                "review",
+                "coverage_exit",
+                "silence"
+            ]
         );
     }
 
@@ -473,7 +651,7 @@ mod tests {
     fn counts_keep_fixed_order_and_zero_fill() {
         let items = vec![item("review", "mid", false, 1), item("review", "mid", false, 2)];
         let counts = count_by_kind(&items);
-        assert_eq!(counts.len(), 5, "五个类别全要出现，没数据补 0");
+        assert_eq!(counts.len(), 6, "六个类别全要出现，没数据补 0");
         assert_eq!(counts[0].kind, "alert");
         assert_eq!(counts[0].count, 0);
         let review = counts.iter().find(|c| c.kind == "review").unwrap();
@@ -508,5 +686,23 @@ mod tests {
         assert_eq!(v["items"][0]["action"], "open_thesis");
         assert_eq!(v["counts"][0]["kind"], "thesis_due");
         assert!(v["items"][0].get("target_id").is_none(), "不应出现 snake_case 键");
+    }
+
+    /// 静默的类别与天数在**触库之前**就被拦下
+    ///
+    /// 用 `connect_lazy` 而不是真库：这两条断言的全部意义是"参数不合法时
+    /// 一次 SQL 都不该发出"，能连上库反而会让测试在参数校验被删掉后照样通过。
+    #[tokio::test]
+    async fn snooze_rejects_unknown_kind() {
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        assert!(snooze(&pool, "made_up", 1, 14).await.is_err());
+    }
+
+    /// 天数越界报错而不是静默夹紧：夹紧会掩盖调用方的算术错误
+    #[tokio::test]
+    async fn snooze_rejects_out_of_range_days() {
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        assert!(snooze(&pool, "silence", 1, 0).await.is_err());
+        assert!(snooze(&pool, "silence", 1, SNOOZE_MAX_DAYS + 1).await.is_err());
     }
 }

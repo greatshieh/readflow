@@ -19,7 +19,7 @@ import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 /** 待办类别（与 Rust `workbench::TodoItem.kind` 一致） */
-export type TodoKind = 'alert' | 'earnings' | 'thesis_due' | 'review' | 'coverage_exit'
+export type TodoKind = 'alert' | 'earnings' | 'thesis_due' | 'review' | 'coverage_exit' | 'silence'
 
 /** 一键处理动作 */
 export type TodoAction = 'mark_reviewed' | 'open_thesis' | 'open_entity' | 'open_coverage'
@@ -65,7 +65,8 @@ export const KIND_LABELS: Record<TodoKind, { name: string; short: string }> = {
   earnings: { name: '财报披露', short: '财报' },
   thesis_due: { name: '判据到期', short: '判据' },
   review: { name: '结构有偏', short: '偏' },
-  coverage_exit: { name: '覆盖待定', short: '覆盖' }
+  coverage_exit: { name: '覆盖待定', short: '覆盖' },
+  silence: { name: '长期无动静', short: '静默' }
 }
 
 export const useWorkbenchStore = defineStore('workbench', () => {
@@ -157,6 +158,24 @@ export const useWorkbenchStore = defineStore('workbench', () => {
   }
 
   /**
+   * 静默一条待办 N 天（**落库**，跨天有效）
+   *
+   * # 与 dismiss 的分工（别再合并成一个按钮）
+   * - `dismiss`：只隐藏这一次，关掉应用就恢复。用于"我这会儿不想看"。
+   * - `snooze`：写 `todo_snooze` 表，到期自动回来。用于"这两周先别提醒"。
+   * 首页就地处理用的是后者——因为那两类条目（静默标的、覆盖待定）的结论
+   * 本来就是"先不动"，而不是"这次不看"。
+   *
+   * @param item - 待办条目
+   * @param days - 静默天数（后端限定 1–90）
+   */
+  async function snooze(item: TodoItem, days: number): Promise<void> {
+    await invoke('todo_snooze', { kind: item.kind, targetId: item.targetId, days })
+    // 重拉而不是本地删除：counts / total 由后端算，本地删会立刻出现"条目少了但计数没变"
+    await load()
+  }
+
+  /**
    * 执行一键处理
    *
    * # 两类动作的语义必须分开
@@ -203,6 +222,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     load,
     toggleCollapsed,
     dismiss,
+    snooze,
     handleAction
   }
 })

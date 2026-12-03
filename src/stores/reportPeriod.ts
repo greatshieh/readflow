@@ -4,7 +4,7 @@
  * # 职责
  * 承载「周期报告」（日报 / 周报 / 月报）的全部前端状态与后端调用：
  * - 报告页签内的**分段**（周期报告 / 研究报告）——放在 store 而不是组件里，
- *   因为分段控件由外壳 `ResearchModal` 渲染（它必须位于 `.m-body` 之外，
+ *   因为分段控件由外壳 `ResearchWorkbench` 渲染（它必须位于 `.m-body` 之外，
  *   否则会与内容区争同一个滚动容器），而内容由页签组件渲染，两者要共享同一份真源；
  * - 当前浏览器周期（粒度 / 口径 / 锚点日期）与列表、阅读中的报告；
  * - 生成流程（进度、取消、失败原因）；
@@ -136,7 +136,7 @@ type FocusReportFailure = 'missing' | 'list'
  * `focusReport` 抛出的错误（带可判定的类别）
  *
  * # 为什么要有类型，而不是让调用方比字符串
- * 调用方（`ResearchModal`）要按失败类别分流：报告**真的**不存在才允许把来源上下文
+ * 调用方（`ResearchWorkbench`）要按失败类别分流：报告**真的**不存在才允许把来源上下文
  * 转成终态 `stale`；列表加载失败这类临时故障绝不能标死（标死等于"失败即失联"，
  * 正是本次改造要消掉的病）。文案会改、类别不会，所以用 `kind` 而不是 `message` 判定。
  */
@@ -416,7 +416,7 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
 
   // ─── 生成 ──────────────────────────────────────────────────────────────────
 
-  /** 生成中（阻塞态：期间弹窗不可关闭，见 §4.5） */
+  /** 生成中（阻塞态：期间工作台不可关闭，见 §4.5） */
   const generating = ref(false)
   /** 当前阶段 */
   const stage = ref<GenStage>('collect')
@@ -473,10 +473,16 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    *
    * 成功后直接打开新报告（不要用户再点一次列表）。
    *
+   * # 为什么默认不重跑
+   * 同一期的报告是**定稿**：早上生成的那份，晚上再打开必须还是那份。后端命中
+   * `status='ready'` 时会直接返回已有 ID，不调模型。要覆盖必须走 `force`
+   * （UI 上就是「重新生成」＋确认框那条路径）。
+   *
+   * @param force - 忽略已定稿的同期报告，重新归纳并覆盖
    * @returns 生成的报告 ID
    * @throws 窗口非法、无文章、AI 未配置或模型失败时抛出；错误同时写入 `genError`
    */
-  async function generate(): Promise<number> {
+  async function generate(force = false): Promise<number> {
     const range = currentRange()
     if (!range) throw new Error('请先选择完整的自定义区间')
     generating.value = true
@@ -494,6 +500,7 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
         end: range.end,
         providerId: '',
         requestId: genRequestId,
+        force,
       })
       await loadList()
       await openReport(id)
@@ -528,14 +535,14 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   //
   // 旧实现是「先清再试」：栏的返回按钮先清上下文再 `requestOpen()`，一次失败就永久
   // 失去入口（票在上车之前就被收走了）。现在顺序反过来——返回动作只写 `pendingRestore`
-  // 并派发打开意图，**它自己绝不清任何记录**；清除发生在 `ResearchModal` 里
+  // 并派发打开意图，**它自己绝不清任何记录**；清除发生在 `ResearchWorkbench` 里
   // `await focusReport()` 之后的成功分支，语义是"送达即回收"。
   //
   // # 来源记录的清除规则已搬到 `originTrail`
   // 三个清除点（用户点 ✕ / 打开另一份报告 / 送达成功）随数据一起搬走了。本文件只保留
   // "报告这一侧怎么被打开、位置怎么恢复"，它对"这次打开是不是一次返回"没有意见。
 
-  /** 待打开的周期报告 ID（返回报告、但弹窗已关闭时用） */
+  /** 待打开的周期报告 ID（返回报告、但工作台已不可见时用） */
   const pendingOpenId = ref<number | null>(null)
 
   /**
@@ -566,8 +573,9 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   /**
    * 请求打开某份报告（返回报告时用）
    *
-   * 弹窗可能是关着的，这里只登记意图并派发与「研究工作台」同一个 window 事件，
-   * 由 `FeedPanel` 负责把弹窗打开、`ResearchModal` 负责切到报告页签并读这份。
+   * 工作台可能没显示，这里只登记意图并派发与「研究工作台」同一个 window 事件，
+   * 由 `App.vue` 的 `open-research` 回调把主屏切到 research 视图、
+   * `ResearchWorkbench` 负责切到报告页签并读这份。
    *
    * @param id - 报告 ID
    */
@@ -596,10 +604,10 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   }
 
   /**
-   * 打开报告页签并定位到指定报告（供外壳在弹窗打开后调用）
+   * 打开报告页签并定位到指定报告（供外壳在进入工作台后调用）
    *
    * # 回退 vs 重放
-   * 弹窗里**已经是这份报告**时直接短路：只把浏览周期对齐，然后返回。
+   * 工作台里**已经是这份报告**时直接短路：只把浏览周期对齐，然后返回。
    * 不 `loadList()`、不 `openReport()`（即不重发 `report_period_get`）——
    * "回退"是回到我刚才停的地方，"重放"是重新拉一遍，后者既慢又会让位置与
    * 会话感丢失（DESIGN §4.3 第 2 步）。
@@ -642,10 +650,13 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
 
   /** 当前粒度对应的一期（供按钮文案「生成 10月30日 日报」） */
   const generateLabel = computed(() => {
+    // 已定稿的窗口：按钮语义从「生成」变成「打开」。不换词的话，用户点完
+    // 发现内容没变会以为是失败——实际是这一期本来就该是那份
+    const verb = currentReport.value ? '打开' : '生成'
     if (windowMode.value === 'custom') {
-      return `生成 ${customStart.value || '?'} 至 ${customEnd.value || '?'} 的${periodKindLabel(kind.value)}`
+      return `${verb} ${customStart.value || '?'} 至 ${customEnd.value || '?'} 的${periodKindLabel(kind.value)}`
     }
-    return `生成 ${periodLabel(kind.value, anchor.value)} ${periodKindLabel(kind.value)}`
+    return `${verb} ${periodLabel(kind.value, anchor.value)} ${periodKindLabel(kind.value)}`
   })
 
   /** 刷新列表 + 素材量（切粒度/口径、打开页签时调用） */

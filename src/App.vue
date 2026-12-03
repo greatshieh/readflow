@@ -7,15 +7,16 @@
     :class="{
       'focus-mode': uiStore.focusMode,
       'main-graph': uiStore.mainView === 'graph',
-      'main-workbench': isWorkbenchView
+      'main-workbench': isWorkbenchView,
+      'main-notes': uiStore.mainView === 'notes'
     }"
   >
     <!-- 顶部窗口栏：fixed 定位横跨全宽（含最小化/最大化/关闭、主题切换、设置入口） -->
     <TitleBar />
-    <!-- 主体：NavRail（模式导航）| 订阅栏 | 文章列表栏 | 正文栏。
-         NavRail 是桌面化改版的一等公民导航：今日 / 研究 / 图谱 / 推荐 / 行情 / 复盘
-         都从这里进，不再藏在「···更多」菜单与弹窗后面。 -->
-    <div class="app-body" :style="{ '--feed-w': colWidths.feed + 'px', '--article-w': colWidths.article + 'px' }">
+    <!-- 主体：NavRail（空间导航）| 订阅栏 | 文章列表栏 | 正文栏。
+         NavRail 只承载五个**空间**（今日 / 阅读 / 资料库 / 工作台 / 图谱）；
+         阅读空间内的订阅 / 推荐 / 复盘是标题栏的二级页签，不下沉到这一层。 -->
+    <div class="app-body" :style="{ '--feed-w': colWidths.feed + 'px', '--article-w': colWidths.article + 'px', '--read-rail-w': railW + 'px' }">
       <!-- 最左：模式导航栏（常驻，任何视图下都可见） -->
       <NavRail />
       <!-- 左：订阅栏（FeedPanel，含"全部文章"入口与添加/刷新）；工作台与关系图视图下隐藏 -->
@@ -35,6 +36,7 @@
       <TodayView v-else-if="uiStore.mainView === 'today'" />
       <ResearchView v-else-if="uiStore.mainView === 'research'" />
       <MarketView v-else-if="uiStore.mainView === 'market'" />
+      <NotesView v-else-if="uiStore.mainView === 'notes'" />
       <template v-else>
         <!-- 中：文章列表栏（ArticleColumn，顶部固定操作条：当前源 / 搜索 / 仅未读 / 书签 / 刷新当前源 / 全部已读） -->
         <ArticleColumn />
@@ -65,8 +67,13 @@
     />
     <!-- 首启引导：首次启动（无 onboarded 标记）时弹出，完成 / 跳过后标记并关闭 -->
     <OnboardingModal :open="showOnboarding" @finish="onOnboardingFinish" />
+    <!-- 要闻速览图：首页产出段的出口，导出 1080 宽长图 PNG -->
+    <ShareCardModal :open="showShareCard" @close="showShareCard = false" />
     <!-- 全局轻提示：可撤销操作（取消订阅）的反悔入口，Teleport 到 body 以盖过弹窗 -->
     <ToastHost />
+    <!-- 右键菜单唯一实例：各区域在右键时把菜单项交给中央 store，这里只负责渲染。
+         拦截点在与本组件同级的 document 监听里（见 onGlobalContextMenu）。 -->
+    <ContextMenuHost />
   </div>
 </template>
 
@@ -92,11 +99,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { useFeedsStore } from '@/stores/feeds'
 import { useArticlesStore } from '@/stores/articles'
 import { useSettingsStore } from '@/stores/settings'
-import { useUiStore, FEED_W_DEFAULT, ARTICLE_W_DEFAULT, FEED_W_MIN, FEED_W_MAX, ARTICLE_W_MIN, ARTICLE_W_MAX } from '@/stores/ui'
+import { useUiStore, FEED_W_DEFAULT, ARTICLE_W_DEFAULT, FEED_W_MIN, FEED_W_MAX, ARTICLE_W_MIN, ARTICLE_W_MAX, RAIL_W_MIN, RAIL_W_MAX, CONTENT_MIN_W } from '@/stores/ui'
 import { useModalStore } from '@/stores/modal'
 import { useOriginTrailStore } from '@/stores/originTrail'
+import { useReaderReturnStore } from '@/stores/readerReturn'
 import { useToastStore } from '@/stores/toast'
 import { useWorkbenchStore } from '@/stores/workbench'
+import { isEditableTarget, useContextMenuStore } from '@/stores/contextMenu'
 import { applyAppearance } from '@/utils/appearance'
 import { anyDialogOpen } from '@/utils/dialogStack'
 import { SHORTCUT_KEYS } from '@/utils/shortcuts'
@@ -112,12 +121,15 @@ import ReviewView from './components/review/ReviewView.vue'
 import TodayView from './components/TodayView.vue'
 import ResearchView from './components/ResearchView.vue'
 import MarketView from './components/MarketView.vue'
+import NotesView from './components/NotesView.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import EntityDashboardModal from './components/EntityDashboardModal.vue'
 import OnboardingModal from './components/OnboardingModal.vue'
+import ShareCardModal from './components/ShareCardModal.vue'
 import GlobalModal from './components/GlobalModal.vue'
 import ToastHost from './components/ToastHost.vue'
+import ContextMenuHost from './components/ContextMenuHost.vue'
 import CommandPalette from './components/CommandPalette.vue'
 
 /** 订阅源 store 实例：供 mounted 触发首次加载 */
@@ -128,11 +140,14 @@ const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
 
 /**
- * 当前是否处于"工作台"视图（今日 / 研究 / 行情）
+ * 当前是否处于"整幅页面"类视图（今日 / 研究 / 行情）
  *
- * 工作台铺满 NavRail 右侧整幅，订阅栏对它们没有意义（待办 / 实体 / 行情
+ * 这类视图铺满 NavRail 右侧整幅，订阅栏对它们没有意义（待办 / 实体 / 行情
  * 都不依赖当前选中的订阅源），故加 `main-workbench` 类隐藏订阅栏。
  * 复盘与推荐流保留订阅栏（维持既有行为），关系图沿用专有的 main-graph 类。
+ *
+ * 名字里的 workbench 是历史包袱：今日自 2026-12-02 起已是独立空间，
+ * 但它与工作台共用同一套"整幅、无订阅栏"的骨架，故仍由这个类名统一表达。
  */
 const isWorkbenchView = computed(
   () =>
@@ -203,6 +218,8 @@ function stopWorkbenchRefresh() {
 const articlesStore = useArticlesStore()
 /** 全局弹窗 store 实例：快捷键需要判断当前是否有弹窗抢占交互 */
 const modalStore = useModalStore()
+/** 右键菜单 store：全局拦截只在这里做，各区域负责自己的菜单项内容 */
+const ctxMenuStore = useContextMenuStore()
 /**
  * 来源 store 实例：`Alt+←` / `Cmd+[` 要读来源快照判断能否"回到刚才那个来源"
  *
@@ -211,6 +228,14 @@ const modalStore = useModalStore()
  * 这里负责给一次 toast（与栏上按钮点了同一条反馈）。
  */
 const originTrail = useOriginTrailStore()
+/**
+ * 阅读区返回凭据（首页要闻跳转）
+ *
+ * 与 `originTrail` 是两条独立的回路：一个是"从研究工作台跳进原文"，
+ * 一个是"从首页要闻跳进阅读区"。`Alt+←` 这一下只有一个含义——退回上一个落点，
+ * 所以两者共用一个键、按"有来源先回来源，没来源再看首页落点"的顺序判定。
+ */
+const readerReturn = useReaderReturnStore()
 /** toast：只为"返回暂时不行"这类需要解释的失败 */
 const toast = useToastStore()
 
@@ -220,6 +245,18 @@ const showSettings = ref(false)
 const showShortcuts = ref(false)
 /** 首启引导显隐状态：首次启动（settings 表无 `onboarded` 标记）时由 mounted 置为 true */
 const showOnboarding = ref(false)
+/** 要闻速览图弹窗：首页「今天产出什么」段与命令面板派发 `open-share-card` 打开 */
+const showShareCard = ref(false)
+
+/**
+ * 打开要闻速览图（绑定 `open-share-card`）
+ *
+ * 走 window 事件而不是把开关提到 store：与 `open-settings` / `open-research`
+ * 同一套约定，入口分散在首页与命令面板，事件比逐层透传更省。
+ */
+function handleOpenShareCard() {
+  showShareCard.value = true
+}
 
 /**
  * 打开设置模态的回调（绑定到 window 的 `open-settings` 事件，由 TitleBar 齿轮按钮派发）
@@ -238,8 +275,8 @@ function handleOpenSettings() {
  * 事件入口统一落到全屏视图，不再弹出模态弹窗——同一工作台只保留一种形态。
  *
  * # 返回凭据为什么仍然成立
- * originTrail 的返回凭据由 ResearchWorkbench 在变为可见时消费；
- * 全屏视图经 v-if 挂载，挂载即触发 active watch（immediate），
+ * originTrail 的返回凭据由 ResearchWorkbench 在进入工作台时消费；
+ * 全屏视图经 v-if 挂载，挂载即在其 setup 里消费，
  * 与旧弹窗打开时的消费时机等价。
  *
  * @returns 无返回值；副作用为把主屏切到 research 视图
@@ -532,21 +569,26 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * 回到来源（正文栏「上下文栏」的键盘等价物）
+ * 退回上一个落点（正文栏「来源上下文栏」与「今日要闻」返回入口的键盘等价物）
  *
  * # 为什么单独判定、不进 `SHORTCUTS` 表
  * 那张表按 `KeyboardEvent.key` 逐字比较，`Alt+←` 的 `key` 是 `ArrowLeft`。
  * 一旦进表，主屏任何位置的 `←`（包括输入框里向左移光标）都会被 `preventDefault`
  * 吞掉——所以必须在下面 `if (e.metaKey || e.ctrlKey || e.altKey) return` **之前**处理。
  *
+ * # 两个落点共用一个键
+ * `originTrail`（研究工作台 → 原文）优先：它带位置快照，回得去的语义更强。
+ * 没有它时再看 `readerReturn`（首页要闻 → 阅读区），两者都是"退回上一站"。
+ * 都没有就不接管——`Alt+←` 在某些平台上等同系统后退，不该被白白吃掉。
+ *
  * # 触发条件（须全部满足）
- * 1. 主屏在文章视图 —— 其他视图下正文栏本身不渲染，栏不可见；
- * 2. 有来源记录且未失效 —— 失效态没有可回的目标；
+ * 1. 主屏在文章视图 —— 其他视图下正文栏本身不渲染，入口不可见；
+ * 2. 有落点（来源记录未失效 / 有首页跳转凭据）；
  * 3. 焦点不在输入类元素里 —— 与单字母快捷键同一条规矩；
- * 4. 没有弹窗打开 —— 与鼠标路径等价：栏被弹窗盖住时点不到，"看不见的入口不该响应"。
+ * 4. 没有弹窗打开 —— 与鼠标路径等价：入口被弹窗盖住时点不到，"看不见的入口不该响应"。
  *
  * # 返回是异步的
- * `back()` 要读一次 store（是否需要临时阻塞）再派发打开意图。这里不 await：
+ * 来源记录的 `back()` 要读一次 store（是否需要临时阻塞）再派发打开意图。这里不 await：
  * 键盘处理必须同步返回 `true`（调用方据此 `preventDefault` 与提前 return），
  * 失败原因在 then 里 toast。
  *
@@ -556,16 +598,24 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
 function handleBackToOrigin(e: KeyboardEvent): boolean {
   if (!isBackToReportKey(e)) return false
   if (uiStore.mainView !== 'articles') return false
-  const origin = originTrail.current
-  if (!origin || origin.stale !== null) return false
   if (isTextEntryTarget(e.target)) return false
   if (anyDialogOpen.value || modalStore.activeModal) return false
-  // 仅对真正接管的组合键阻止默认行为（Alt+← 在部分平台上等同"后退"）
-  e.preventDefault()
-  void originTrail.back().then(result => {
-    if (!result.ok && result.kind === 'transient') toast.show(result.message)
-  })
-  return true
+  const origin = originTrail.current
+  if (origin && origin.stale === null) {
+    // 仅对真正接管的组合键阻止默认行为（Alt+← 在部分平台上等同"后退"）
+    e.preventDefault()
+    void originTrail.back().then(result => {
+      if (!result.ok && result.kind === 'transient') toast.show(result.message)
+    })
+    return true
+  }
+  // 没有研究工作台来源，但有首页要闻落点：同一次"后退"
+  if (readerReturn.current) {
+    e.preventDefault()
+    readerReturn.back()
+    return true
+  }
+  return false
 }
 
 /**
@@ -582,10 +632,10 @@ function handleBackToOrigin(e: KeyboardEvent): boolean {
  * 理由见 {@link handleBackToOrigin}。
  *
  * # 弹窗判定为何读全局计数
- * `anyDialogOpen`（`utils/dialogStack`）由所有 `BaseModal` 弹窗在开合时登记，计数器
- * 覆盖了 RulesModal / DigestModal / ResearchModal / SettingsModal / FeedManageModal
- * 以及 `GlobalModal`（confirm / prompt / alert，BaseModal 的 `global` 变体）等全部模态弹窗；
- * `modalStore.activeModal` 与计数条件并列判断，作为语义上更直接的"全局确认框开着"表达。
+ * `anyDialogOpen`（`utils/dialogStack`）由所有 `BaseModal` 弹窗在开合时登记，凡是走
+ * `BaseModal` 渲染的弹窗（设置 / 规则 / 摘要 / 订阅管理 / 全局确认框……）都计入，
+ * 无需在此逐一枚举；`modalStore.activeModal` 与计数条件并列判断，作为语义上更直接的
+ * "全局确认框开着"表达。
  *
  * # 为何不再用 switch
  * 键位增至 20 个后 switch 会膨胀到 60 行以上。改为「守卫 + 查表」后本函数只负责
@@ -652,8 +702,6 @@ function handleKeydown(e: KeyboardEvent) {
    压到下限再压列表栏；正文的可用宽度是这次压缩里的硬底线，排在两者之后。 */
 /** 导航栏宽度（px）：与 NavRail.vue 的 width 保持一致，作为可用空间的扣减项 */
 const NAV_RAIL_W = 44
-/** 正文栏最小可用宽度（px）：再窄就只剩 30 字/行，属于"能显示但没法读" */
-const CONTENT_MIN_W = 460
 /** 单条分隔条占位（px） */
 const SPLITTER_W = 2
 
@@ -684,6 +732,17 @@ const colWidths = computed(() => {
   }
   return { feed, article }
 })
+
+/**
+ * 阅读参考栏的有效宽度（px）
+ *
+ * 这里只做夹紧，不做空间让位。参考栏「该不该出现」由 ContentColumn 按**正文栏
+ * 自身宽度**判定（见那里的 railShown）——它手上是真实可用宽度，比在这里再排一套
+ * 压缩顺序准；而一旦判定通过，让位额度就是用户拖出来的这个值，不需要第二套规则。
+ *
+ * @returns 落在 [RAIL_W_MIN, RAIL_W_MAX] 内的宽度，单位 px
+ */
+const railW = computed(() => Math.min(RAIL_W_MAX, Math.max(RAIL_W_MIN, uiStore.railWidth)))
 
 /**
  * 当前正在拖拽的列分隔条标识，用于高亮激活态（'feed' | 'article' | null）
@@ -765,9 +824,59 @@ function resetColWidth(key: 'feed' | 'article') {
   else uiStore.setArticleColWidth(ARTICLE_W_DEFAULT)
 }
 
+// ─── 右键菜单：全局接管原生菜单 ─────────────────────────────────────────────
+//
+// WebView 自带的右键菜单（后退 / 前进 / 重新加载 / 检查元素）不受页面控制，
+// 只能在 document 上显式拦。三条规则：
+// 1. 区域自己处理过的（`defaultPrevented`）直接让位——组件的处理函数先于本函数执行；
+// 2. 输入框 / 可编辑区给一套等价的编辑菜单（否则用户在里面没法右键粘贴）；
+// 3. 其余区域只吞掉原生菜单，不弹任何东西——没有对象时能弹的只剩全局命令，
+//    而全局命令已经有命令面板。
+
+/**
+ * document 上的右键拦截
+ *
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onGlobalContextMenu(e: MouseEvent): void {
+  if (e.defaultPrevented) return
+  e.preventDefault()
+  const editable = isEditableTarget(e.target) ? (e.target as HTMLElement) : null
+  if (editable) {
+    ctxMenuStore.openEditable(editable, e.clientX, e.clientY)
+    return
+  }
+  // 空白处：关掉可能挂着的旧菜单，不弹新的
+  ctxMenuStore.close()
+}
+
+/**
+ * 键盘等价入口：Shift+F10 / 菜单键
+ *
+ * 只处理输入区——列表行各自实现了键盘入口（订阅源行、论点行等），
+ * 在 document 上再兜一层会与它们的处理重复；而输入区此前没有任何右键入口，
+ * 键盘用户在那里连粘贴都够不到。
+ *
+ * @param e - keydown 事件
+ * @returns 无返回值
+ */
+function onGlobalMenuKey(e: KeyboardEvent): void {
+  const isMenuKey = e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')
+  if (!isMenuKey) return
+  const el = e.target as HTMLElement | null
+  if (!isEditableTarget(el) || !el) return
+  e.preventDefault()
+  const r = el.getBoundingClientRect()
+  ctxMenuStore.openEditable(el, r.left + 12, r.bottom - 4)
+}
+
 onMounted(async () => {
+  document.addEventListener('contextmenu', onGlobalContextMenu)
+  window.addEventListener('keydown', onGlobalMenuKey)
   window.addEventListener('open-settings', handleOpenSettings)
   window.addEventListener('open-research', handleOpenResearch)
+  window.addEventListener('open-share-card', handleOpenShareCard)
   window.addEventListener('open-shortcuts', handleOpenShortcuts)
   window.addEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.addEventListener('keydown', handleKeydown)
@@ -778,6 +887,13 @@ onMounted(async () => {
   await settingsStore.loadSettings().catch((e) => console.error('加载设置失败:', e))
   // 首启引导：settings 表无 `onboarded` 标记即视为首次启动（含老用户升级场景，仅弹一次）
   if (settingsStore.getSetting('onboarded') === undefined) showOnboarding.value = true
+  // 启动落点：跨天进首页，同日恢复上次（偏好见设置 → 常规 → 启动）
+  // 首次启动没有 onboarded 标记时一律落首页，不恢复上次——那时还没有"上次"
+  uiStore.applyStartup(
+    settingsStore.getSetting('onboarded') === undefined
+      ? 'home'
+      : settingsStore.getSetting('startup_page') ?? 'auto',
+  )
   // 统一应用外观设置（主题 / 界面字号 / 阅读字号）
   applyAppearance(settingsStore)
   // 「今天要处理」：不 await，加载失败也不影响主流程（store 内部吞错并保留上次结果）
@@ -788,8 +904,11 @@ onMounted(async () => {
 /** 组件卸载时移除全局事件监听，避免泄漏 */
 onUnmounted(() => {
   stopWorkbenchRefresh()
+  document.removeEventListener('contextmenu', onGlobalContextMenu)
+  window.removeEventListener('keydown', onGlobalMenuKey)
   window.removeEventListener('open-settings', handleOpenSettings)
   window.removeEventListener('open-research', handleOpenResearch)
+  window.removeEventListener('open-share-card', handleOpenShareCard)
   window.removeEventListener('open-shortcuts', handleOpenShortcuts)
   window.removeEventListener('open-entity-dashboard', handleOpenEntityDashboard)
   window.removeEventListener('keydown', handleKeydown)

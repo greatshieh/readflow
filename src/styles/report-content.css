@@ -207,3 +207,122 @@
   color: #fff;
   border-color: var(--primary, #7c6ff0);
 }
+
+/* ═══ 2026-12 新增：笔记所需的四类块 ═══════════════════════════════════════
+   报告用不到表格 / 代码块 / 任务项 / 双链，但用户自己写 Markdown 一定会用。
+   四组规则都是**新增类名**，不动既有的 .md-p / .md-ul / .md-callout，
+   所以报告的渲染结果逐像素不变。 */
+
+/* 表格：横向可滚（窄栏里宽表只能滚，压字号会读不了） */
+.rc .md-table-wrap {
+  margin: 12px 0;
+  overflow-x: auto;
+}
+.rc table.md-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.94em;
+}
+.rc .md-table th,
+.rc .md-table td {
+  border: 1px solid var(--border, #e6eaf0);
+  padding: 6px 10px;
+  vertical-align: top;
+}
+.rc .md-table th {
+  background: var(--surface-muted, #f6f7f9);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* 围栏代码块：不做语法高亮（零依赖），只保证等宽、可横向滚、与正文区分 */
+.rc pre.md-pre {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: var(--surface-muted, #f6f7f9);
+  border: 1px solid var(--border, #e6eaf0);
+  border-radius: 6px;
+  overflow-x: auto;
+  line-height: 1.6;
+}
+.rc pre.md-pre code {
+  font-family: var(--font-num, ui-monospace, monospace);
+  font-size: 0.9em;
+  background: none;
+  padding: 0;
+}
+
+/* 任务项：方框用 span 画，不用 <input>——预览是只读的，
+   可点的 checkbox 会让人以为点了能改文件 */
+.rc .md-li-task {
+  list-style: none;
+  margin-left: -1.15em;
+}
+.rc .md-check {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.5em;
+  border: 1.5px solid var(--hair-strong, #b9c0cc);
+  border-radius: 3px;
+  vertical-align: -0.1em;
+}
+.rc .md-li-task.is-done .md-check {
+  background: var(--primary, #7c6ff0);
+  border-color: var(--primary, #7c6ff0);
+  position: relative;
+}
+.rc .md-li-task.is-done .md-check::after {
+  content: '';
+  position: absolute;
+  left: 0.28em;
+  top: 0.1em;
+  width: 0.22em;
+  height: 0.45em;
+  border: solid #fff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.rc .md-li-task.is-done {
+  color: var(--text-tertiary, #8b94a3);
+  text-decoration: line-through;
+}
+
+/* 有序列表：与无序列表共用缩进规则，只需补内边距 */
+.rc ol.md-ol {
+  margin: 8px 0;
+  padding-left: 1.4em;
+}
+
+/* 双链与引用 chip：可点，但看起来不像外链（没有下划线实线、没有外链箭头） */
+.rc .md-wikilink {
+  color: var(--primary, #7c6ff0);
+  border-bottom: 1px dashed currentColor;
+  cursor: pointer;
+}
+.rc .md-rf-ref {
+  color: var(--primary, #7c6ff0);
+  background: var(--primary-tint, rgba(124, 111, 240, 0.1));
+  border-radius: 3px;
+  padding: 0 3px;
+  cursor: pointer;
+}
+.rc .md-wikilink:hover,
+.rc .md-rf-ref:hover {
+  background: var(--primary-tint, rgba(124, 111, 240, 0.16));
+}
+
+/* 四级以下标题：笔记里用 h4 分小节很常见，报告最多到 h3。
+   只给字号与间距，不抢正文的视觉权重。 */
+.rc h4 {
+  font-size: 1.02em;
+  font-weight: 600;
+  margin: 1.1em 0 0.4em;
+}
+.rc h5,
+.rc h6 {
+  font-size: 0.96em;
+  font-weight: 600;
+  color: var(--text-secondary, #5a6270);
+  margin: 0.9em 0 0.35em;
+}

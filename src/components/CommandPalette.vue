@@ -389,10 +389,10 @@ function openShortcuts() {
 /**
  * 打开研究工作台
  *
- * 与 {@link openShortcuts} 同构：弹窗由 `FeedPanel` 持有，走既有的 `open-research`
- * 窗口事件（`FeedPanel.handleOpenResearch` 早在监听，无需新增接线）。
- * 同样**必须先关本面板**——两者的浮层都在 body 下，工作台弹窗的遮罩 z-index 1000
- * 高于本面板的 900，不关会看着像"点了没反应"。
+ * 与 {@link openShortcuts} 同构：走既有的 `open-research` 窗口事件，
+ * 由 `App.vue` 把主屏切到研究工作台（无需新增接线）。
+ * 同样**必须先关本面板**——两者的浮层都在 body 下，工作台是整屏视图，本面板不关会
+ * 一直盖在上面，看着像"点了没反应"。
  *
  * # 为什么放底栏，而不是塞进结果列表
  * 结果列表的模型是 `Article[]`：上下键、回车、`jump()` 全都假定"选中的是一篇文章"。
@@ -789,9 +789,9 @@ async function jump() {
 
   // 笔记命中：落到「研究工作台 → 论点 → 那一条」。
   //
-  // 这里不能直接切页签：工作台弹窗的打开状态由 `FeedPanel` 持有，本组件
-  // 唯一能用的通道是 `open-research` 事件；而工作台打开时固定落报告页签。
-  // 故先把落点写进待决意图，由它在确定打开的那一刻取走（见 `utils/thesisJump`）。
+  // 这里不能直接切页签：页签状态是工作台的本地 ref，本组件唯一能用的通道是
+  // `open-research` 事件。故先把落点写进待决意图，由工作台在确定变为可见的那一刻
+  // 取走（见 `utils/thesisJump`）。
   // thesisId 为 null 的高亮还没有归属判断：只切论点页签，不打开任何详情。
   if (item.kind === 'note') {
     requestThesisOpen(item.note.thesisId)

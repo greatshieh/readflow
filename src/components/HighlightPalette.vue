@@ -8,36 +8,72 @@
        （选区快照虽已在 mouseup 时存好，但阻止折叠能少一条依赖）。
        内部按钮都用 `@click.stop`：不让点击冒泡到 document 的浮层外点关闭逻辑。 -->
   <div class="highlight-palette" @mousedown.prevent>
-    <span class="palette-hint">高亮</span>
-    <button
-      v-for="c in colors"
-      :key="c.key"
-      class="palette-swatch"
-      :class="`swatch-${c.key}`"
-      :title="c.label"
-      @click.stop="emit('pick', c.key)"
-    ></button>
-    <!-- 右侧扩展位：「挂到论点」入口由宿主 ContentColumn 注入。
-         用插槽而不是把论点逻辑塞进来：调色板只认颜色，不认识论点域。 -->
-    <span v-if="$slots.extra" class="palette-sep" aria-hidden="true"></span>
-    <slot name="extra"></slot>
-    <button class="palette-cancel" @click.stop="emit('cancel')">取消</button>
+    <!-- 选色态 -->
+    <template v-if="!annotating">
+      <span class="palette-hint">高亮</span>
+      <button
+        v-for="c in colors"
+        :key="c.key"
+        class="palette-swatch"
+        :class="`swatch-${c.key}`"
+        :title="c.label"
+        @click.stop="emit('pick', c.key)"
+      ></button>
+
+      <span class="palette-sep" aria-hidden="true"></span>
+
+      <!-- 批注入口：不是为了"高亮 + 附带一句话"，而是把划重点升级成写判断。
+           写在这里而不是要求用户先高亮再点正文里的 mark，是因为划线的那一刻
+           正是有想法的那一刻。 -->
+      <button class="palette-note-btn" title="高亮并写一句批注" @click.stop="startAnnotate">
+        写批注
+      </button>
+
+      <!-- 右侧扩展位：「挂到论点」入口由宿主 ContentColumn 注入。
+           用插槽而不是把论点逻辑塞进来：调色板只认颜色，不认识论点域。 -->
+      <span v-if="$slots.extra" class="palette-sep" aria-hidden="true"></span>
+      <slot name="extra"></slot>
+      <button class="palette-cancel" @click.stop="emit('cancel')">取消</button>
+    </template>
+
+    <!-- 批注输入态：同一浮层内切换，不另开弹窗——划线时的想法稍纵即逝，
+         再弹一层会打断"选中 → 写 → 确认"这条连续动作 -->
+    <template v-else>
+      <textarea
+        ref="noteInput"
+        v-model="noteText"
+        class="palette-note-input"
+        rows="2"
+        placeholder="写一句你的判断（Enter 保存，Shift+Enter 换行）"
+        @keydown.enter.exact.prevent="confirmAnnotate"
+        @keydown.esc.stop.prevent="annotating = false"
+      ></textarea>
+      <div class="palette-note-actions">
+        <button class="palette-note-cancel" @click.stop="annotating = false">返回</button>
+        <button class="palette-note-save" @click.stop="confirmAnnotate">保存</button>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 高亮调色板（正文里选中文字后浮出的四色选择器）
+ * 高亮调色板（正文里选中文字后浮出的四色选择器 + 批注入口）
  *
  * # 职责
- * 纯展示：把可选颜色渲染成一排色块，把"选了哪一色 / 取消"抛给父组件。
+ * 把可选颜色渲染成一排色块、把"选了哪一色 / 取消"抛给父组件。
  * 颜色清单由父组件传入而非常量内联——它属于"高亮功能的可用色板"这一业务约定，
  * 与调色板的外观无关。
+ *
+ * # 批注为什么固定用黄色
+ * 批注的可识别性靠正文里的小角标，不靠底色；再给批注加一层选色，用户要在
+ * "写批注"之前先做一次无意义的颜色决策。四色留给纯高亮。
  *
  * # 为什么 @mousedown.prevent 必须留在这里
  * 阻止 mousedown 默认行为是"点色块时保住选区"的关键，属于本组件的交互契约，
  * 不能上提到父容器（父容器还包着别的元素，一律 prevent 会误伤文本选择）。
  */
+import { nextTick, ref } from 'vue'
 
 defineProps<{
   /** 可选的高亮色板（key 同时决定色块样式类 `swatch-{key}`） */
@@ -47,9 +83,35 @@ defineProps<{
 const emit = defineEmits<{
   /** 选中某个颜色，携带其 key */
   (e: 'pick', key: string): void
+  /** 高亮 + 批注：颜色固定 yellow，由父组件决定怎么建 */
+  (e: 'annotate', note: string): void
   /** 取消本次高亮 */
   (e: 'cancel'): void
 }>()
+
+/** 是否处于批注输入态 */
+const annotating = ref(false)
+const noteText = ref('')
+const noteInput = ref<HTMLTextAreaElement | null>(null)
+
+function startAnnotate(): void {
+  annotating.value = true
+  noteText.value = ''
+  void nextTick(() => noteInput.value?.focus())
+}
+
+function confirmAnnotate(): void {
+  const text = noteText.value.trim()
+  if (!text) {
+    // 空批注等于普通高亮：不拦着用户，按黄色高亮处理更符合预期
+    emit('pick', 'yellow')
+    annotating.value = false
+    return
+  }
+  emit('annotate', text)
+  annotating.value = false
+  noteText.value = ''
+}
 </script>
 
 <style scoped>
@@ -108,4 +170,62 @@ const emit = defineEmits<{
   font-family: inherit;
 }
 .palette-cancel:hover { color: var(--text-primary); }
+
+.palette-note-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  padding: var(--sp-1) var(--sp-1);
+  border-radius: var(--r-sm);
+}
+.palette-note-btn:hover {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+/* 批注输入态：整条浮层变成竖向布局，宽度给够才能写得开 */
+.palette-note-input {
+  width: 380px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: var(--sp-1) var(--sp-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--surface-muted);
+  outline: none;
+}
+.palette-note-input:focus {
+  border-color: var(--primary);
+}
+.palette-note-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.palette-note-save,
+.palette-note-cancel {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  padding: 3px 10px;
+  border-radius: var(--r-sm);
+}
+.palette-note-save {
+  background: var(--primary-solid);
+  color: var(--primary-solid-fg, #fff);
+}
+.palette-note-cancel {
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.palette-note-cancel:hover {
+  color: var(--text-primary);
+}
 </style>

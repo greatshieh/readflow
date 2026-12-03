@@ -1,9 +1,9 @@
 <template>
-  <!-- 左侧导航栏：三个**空间**的一等公民入口。
-       这里表达的是"我要进入哪种空间"（列表+正文 / 整幅工作台 / 画布），
-       不表达"我要看哪类内容"——内容分类下沉到标题栏的二级页签
-       （阅读：订阅 / 推荐 / 复盘；工作台：今日 / 研究 / 行情）。
-       原来的七个并列图标会让推荐、复盘各自换一套骨架，等于把同一件事造三遍。 -->
+  <!-- 左侧导航栏：四个**空间**的一等公民入口。
+       这里表达的是"我要进入哪种空间"（首页 / 列表+正文 / 整幅工作台 / 画布），
+       不表达"我要看哪类内容"——内容分类下沉到标题栏的二级页签。
+       阅读空间有页签（订阅 / 推荐 / 复盘）；工作台没有（2026-12-02 结构减法：
+       它的内核自带左栏，五项就是第二层，页签层已被砍掉，别加回来）。 -->
   <nav class="nav-rail" role="navigation" aria-label="主导航">
     <ul class="nav-rail-modes" role="list">
       <li v-for="item in SPACES" :key="item.space">
@@ -67,8 +67,10 @@
 import { markRaw } from 'vue'
 import { useUiStore, type Space } from '@/stores/ui'
 import AppTooltip from './AppTooltip.vue'
+import IconHouse from '~icons/lucide/house'
 import IconNewspaper from '~icons/lucide/newspaper'
 import IconLayoutDashboard from '~icons/lucide/layout-dashboard'
+import IconNotebookPen from '~icons/lucide/notebook-pen'
 import IconWaypoints from '~icons/lucide/waypoints'
 import IconKeyboard from '~icons/lucide/keyboard'
 
@@ -84,15 +86,20 @@ interface SpaceItem {
  * 空间清单（顺序即渲染顺序）
  *
  * # 排序依据
- * 使用频率从高到低：阅读是默认与最高频；工作台是每天开机的第二站；
- * 图谱是深度使用区，放在最后。
+ * 今日置顶：它是"今天先做什么"的分流页，也是跨天启动的落点；阅读其次（最高频）；
+ * 资料库紧随阅读——"读"与"写"是相邻的两个动作，中间夹一个工作台会把它们拆开；
+ * 工作台是推进项目的地方；图谱是深度使用区，放最后。
  *
  * # markRaw 的原因
  * 图标组件对象放进普通数组会被 Vue 的响应式系统深度代理，渲染时有无谓开销
  * （开发态还会有性能告警）。
  */
 const SPACES: SpaceItem[] = [
+  { space: 'home', label: '今日', icon: markRaw(IconHouse) },
   { space: 'read', label: '阅读', icon: markRaw(IconNewspaper) },
+  // 资料库紧随阅读：读写是相邻的两个动作，读完就记，不该隔着一个工作台。
+  // 笔记与导入的研报 PDF 同住这一个空间，按类型分组
+  { space: 'notes', label: '资料库', icon: markRaw(IconNotebookPen) },
   { space: 'workbench', label: '工作台', icon: markRaw(IconLayoutDashboard) },
   { space: 'graph', label: '图谱', icon: markRaw(IconWaypoints) },
 ]
@@ -152,7 +159,7 @@ function openShortcuts() {
   color: var(--text-secondary);
   border-radius: var(--r-md);
   font-family: inherit;
-  /* 只过渡真正会变的两个属性（与 ResearchModal 页签同一条结论，别用 all） */
+  /* 只过渡真正会变的两个属性（与研究工作台页签同一条结论，别用 all） */
   transition:
     background var(--m-tap) var(--m-ease-out),
     color var(--m-tap) var(--m-ease-out);

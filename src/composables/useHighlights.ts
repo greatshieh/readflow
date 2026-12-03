@@ -29,6 +29,22 @@ export const HIGHLIGHT_COLORS: { key: string; label: string }[] = [
   { key: 'pink', label: '粉色高亮' }
 ]
 
+/**
+ * 颜色键 → 色块的实色（调色板、批注列表的颜色点用）
+ *
+ * `--hl-*` 在亮色主题下是实色、暗色主题下是半透明，直接给小色块用会在暗色下
+ * 看不见；这里固定取亮色档的值（与 styles.css 的 `--hl-*` 亮色定义保持一致）。
+ */
+export function highlightSwatch(key: string): string {
+  const map: Record<string, string> = {
+    yellow: '#fde68a',
+    green: '#bbf7d0',
+    blue: '#bfdbfe',
+    pink: '#fbcfe8'
+  }
+  return map[key] ?? map.yellow!
+}
+
 /** 单条高亮最多保存的字符数（防止把整篇文章存成一条高亮） */
 const MAX_HIGHLIGHT_CHARS = 2000
 
@@ -101,7 +117,10 @@ function wrapHighlight(root: HTMLElement, highlight: Highlight): boolean {
     const mark = document.createElement('mark')
     mark.dataset.highlightId = String(highlight.id)
     mark.dataset.hlColor = highlight.color
-    mark.title = '点击删除该高亮'
+    // 有批注的高亮带一个小角标（见 styles.css 的 mark[data-has-note]）：
+    // 批注是"我写过东西"的证据，正文里应该一眼能认出来，不该只能靠点开才知道
+    if (highlight.note.trim()) mark.dataset.hasNote = '1'
+    mark.title = highlight.note.trim() ? '点击查看批注' : '点击写批注'
     try {
       range.surroundContents(mark)
       marked = true
@@ -130,6 +149,14 @@ export function useHighlights(options: {
 
   /** 高亮调色板显示态（正文里选中文字后浮出） */
   const showHighlightPalette = ref(false)
+
+  /**
+   * 正在查看批注的那条高亮（null = 气泡未打开）
+   *
+   * 点击正文里的 mark 打开它。此前点击 mark 直接弹"删除高亮"确认——那是只有高亮、
+   * 没有批注时代的做法；有了批注之后，点一下应该是**看**，删除退到气泡里的一个按钮。
+   */
+  const activeHighlight = ref<Highlight | null>(null)
 
   /**
    * 待高亮的选区快照
@@ -167,30 +194,29 @@ export function useHighlights(options: {
   }
 
   /**
-   * 正文内松开鼠标：若形成了有效选区则浮出调色板
+   * 捕获当前选区为待高亮快照
    *
-   * 只接受完全落在正文容器内的选区——在标题、工具条或摘要卡上划选也会触发
-   * `mouseup`，不加这层判断会让调色板在最奇怪的地方冒出来。
+   * 只接受完全落在正文容器内的选区——在标题、工具条或摘要卡上划选也会形成选区，
+   * 不加这层判断会让高亮建在错误的位置。
    *
-   * @returns 无返回值；副作用为切换 `showHighlightPalette`
+   * @returns 形成有效选区时返回 true
    */
-  function onContentMouseUp() {
+  function captureSelection(): boolean {
     const root = contentBodyRef.value
     const selection = window.getSelection()
-    if (!root || !selection || selection.rangeCount === 0) return
+    if (!root || !selection || selection.rangeCount === 0) return false
 
-    // 点一下（没拖选）也会触发 mouseup：此时收起调色板，避免它挂着一份已经失效的选区
     const raw = selection.toString().trim()
     if (!raw) {
       showHighlightPalette.value = false
       pendingSelection.value = null
-      return
+      return false
     }
     const range = selection.getRangeAt(0)
     if (!root.contains(range.commonAncestorContainer)) {
       showHighlightPalette.value = false
       pendingSelection.value = null
-      return
+      return false
     }
 
     // 截断超长片段（避免把整页塞进一条高亮）；偏移量取「片段在正文纯文本中的位置」，
@@ -202,7 +228,18 @@ export function useHighlights(options: {
       start: at >= 0 ? at : 0,
       end: at >= 0 ? at + text.length : 0
     }
-    showHighlightPalette.value = true
+    return true
+  }
+
+  /**
+   * 正文内松开鼠标：若形成了有效选区则浮出调色板
+   *
+   * 点一下（没拖选）也会触发 mouseup：此时收起调色板，避免它挂着一份已经失效的选区。
+   *
+   * @returns 无返回值；副作用为切换 `showHighlightPalette`
+   */
+  function onContentMouseUp() {
+    if (captureSelection()) showHighlightPalette.value = true
   }
 
   /**
@@ -211,24 +248,69 @@ export function useHighlights(options: {
    * @param color - 颜色（从调色板传入，取值见 {@link HIGHLIGHT_COLORS}）
    * @returns 无返回值；成功后高亮立即出现在正文上（渲染由 watch 触发）
    */
-  async function createHighlight(color: string) {
+  async function createHighlight(color: string, note = '') {
     const article = articlesStore.selectedArticle
     const pending = pendingSelection.value
     showHighlightPalette.value = false
     pendingSelection.value = null
     if (!article || !pending) return
 
-    await articlesStore.createHighlight(
+    const id = await articlesStore.createHighlight(
       article.id,
       pending.text,
-      '',
+      note,
       color,
       pending.start,
       pending.end
     )
+    // 带批注创建后直接打开气泡：用户刚写完的东西应该立刻能看见、能改
+    if (id !== null && note.trim()) {
+      const created = articlesStore.highlights.find((h) => h.id === id)
+      if (created) activeHighlight.value = created
+    }
 
     // 收起选区：留着高亮色块与蓝色选区叠在一起会看不清效果
     window.getSelection()?.removeAllRanges()
+  }
+
+  /**
+   * 打开某条高亮的批注气泡
+   *
+   * @param id - 高亮 ID；找不到（刚被删）时静默忽略
+   */
+  function openBubble(id: number) {
+    const hit = articlesStore.highlights.find((h) => h.id === id)
+    if (hit) activeHighlight.value = hit
+  }
+
+  /** 关闭批注气泡 */
+  function closeBubble() {
+    activeHighlight.value = null
+  }
+
+  /**
+   * 保存批注文本
+   *
+   * @param id - 高亮 ID
+   * @param note - 新批注（空串 = 清空，高亮保留）
+   */
+  async function updateNote(id: number, note: string) {
+    const hit = articlesStore.highlights.find((h) => h.id === id)
+    if (!hit) return
+    const trimmed = note.trim()
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke<void>('highlights_update_note', { id, note: trimmed })
+      hit.note = trimmed
+      // 气泡里显示的引用对象也要同步，否则关掉再点开还是旧文本
+      if (activeHighlight.value?.id === id) {
+        activeHighlight.value = { ...activeHighlight.value, note: trimmed }
+      }
+      // 批注的有无会改变 mark 的角标，重画一次
+      nextTick(renderHighlightMarks)
+    } catch (e) {
+      modalStore.showAlert({ title: '保存批注失败', message: String(e) })
+    }
   }
 
   /**
@@ -269,9 +351,14 @@ export function useHighlights(options: {
   return {
     showHighlightPalette,
     pendingSelection,
+    activeHighlight,
+    captureSelection,
     onContentMouseUp,
     createHighlight,
     cancelHighlight,
+    openBubble,
+    closeBubble,
+    updateNote,
     removeHighlight
   }
 }

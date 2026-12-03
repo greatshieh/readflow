@@ -86,7 +86,7 @@ pub type ProgressSink<'a> = &'a (dyn Fn(&str, usize, usize) + Send + Sync);
 /// 报告周期粒度
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriodKind {
-    /// 日报：自然窗口 1 天
+    /// 日报：自然窗口 1 天，锚在**昨天**（早上生成的日报讲昨天整日）
     Daily,
     /// 周报：自然窗口 1 周（周一 00:00 起）
     Weekly,
@@ -250,9 +250,18 @@ fn parse_rfc3339(raw: &str, label: &str) -> Result<DateTime<Utc>, String> {
 
 /// 按本地时区推算"当前这一期"的自然窗口
 ///
-/// 日：今天 00:00 → 明天 00:00；周：本周一 00:00 → 下周一 00:00；
+/// 日：**昨天 00:00 → 今天 00:00**；周：本周一 00:00 → 下周一 00:00；
 /// 月：本月 1 日 00:00 → 下月 1 日 00:00。全部按**本地时区**切，再转 UTC 存储——
 /// 用 UTC 切会让东八区的用户在 08:00 前看到"昨天的日报"。
+///
+/// # 为什么日报锚在昨天而不是今天
+/// 日报的使用场景是"早上看昨晚发生了什么"：08:00 生成时若按今天算，窗口是
+/// 今天 00:00–24:00，实际只装进凌晨八小时，前一天白天全丢——那正是最该看的部分。
+/// 锚在昨天之后，窗口是一个**闭合的完整自然日**，与执行时刻无关：早上 6 点跑和
+/// 10 点跑拿到的是同一批文章，同一份报告可以复现、可以对照。
+///
+/// 代价是今晨 0 点之后的内容不进这一期（它们属于下一期）。这是刻意的：
+/// 窗口一旦跟随执行时刻，"同一期"就没有确定边界了。
 fn natural_window(kind: PeriodKind, now: DateTime<Local>) -> PeriodWindow {
     let date = now.date_naive();
     let day_start = |d: chrono::NaiveDate| -> DateTime<Utc> {
@@ -264,7 +273,8 @@ fn natural_window(kind: PeriodKind, now: DateTime<Local>) -> PeriodWindow {
     };
 
     let (from_date, to_date) = match kind {
-        PeriodKind::Daily => (date, date + Duration::days(1)),
+        // 昨天 → 今天：一个闭合的完整自然日，与执行时刻无关（见函数文档）
+        PeriodKind::Daily => (date - Duration::days(1), date),
         PeriodKind::Weekly => {
             // num_days_from_monday：周一 = 0，据此回退到本周一
             let back = date.weekday().num_days_from_monday() as i64;
@@ -1350,6 +1360,8 @@ pub async fn recover_orphans(pool: &SqlitePool) -> Result<u64, String> {
 /// * `start` / `end` - 起止（RFC3339，`end` 排他）；都为空时按自然周期推算
 /// * `provider_id` - AI 提供商标识；空串用默认值
 /// * `cancel_key` - 取消键（前端生成的请求 ID）；`None` 表示不可取消（定时任务走这条）
+/// * `force` - 忽略已完成的同期报告重新生成。`false` 时命中 `ready` 直接返回 id：
+///   同一期的日报每次打开必须一样，重跑只应发生在用户明确选择「重新生成」时
 /// * `progress` - 进度回调（阶段标识, 已完成, 总数）
 ///
 /// # 返回值
@@ -1366,9 +1378,18 @@ pub async fn generate(
     end: Option<&str>,
     provider_id: &str,
     cancel_key: Option<&str>,
+    force: bool,
     progress: ProgressSink<'_>,
 ) -> Result<i64, String> {
     let window = resolve_window(kind, mode, start, end, Local::now())?;
+
+    // 已定稿就原样返回。判定放在取素材之前：命中时连数据库都不必扫，也不装配模型
+    // ——密钥被删了也应该能翻回早上生成的那份。
+    if !force {
+        if let Some(id) = existing_ready(pool, kind, mode, window).await? {
+            return Ok(id);
+        }
+    }
 
     progress("collect", 0, 0);
     let cover = coverage(pool, window).await?;
@@ -1466,6 +1487,31 @@ fn collect_cited(report: &Report) -> Vec<i64> {
     all.sort_unstable();
     all.dedup();
     all
+}
+
+/// 查同一周期是否已有完成态的报告
+///
+/// 只认 `status='ready'`：`failed` 是上次的半成品，必须允许重试；`generating` 是
+/// 正在进行的一期，也不该被当成定稿返回。
+///
+/// 匹配键与 `UNIQUE(kind, window_mode, period_start)` 完全一致——用别的组合做判定，
+/// 会出现"以为命中、实际漏了"或反之，覆盖语义立刻失准。
+async fn existing_ready(
+    pool: &SqlitePool,
+    kind: PeriodKind,
+    mode: WindowMode,
+    window: PeriodWindow,
+) -> Result<Option<i64>, String> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM report_periods \
+         WHERE kind = ? AND window_mode = ? AND period_start = ? AND status = 'ready'",
+    )
+    .bind(kind.as_str())
+    .bind(mode.as_str())
+    .bind(window.from)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// 插入或覆盖占位行，返回报告 ID
@@ -1658,6 +1704,9 @@ pub async fn run_period_task(pool: &SqlitePool, config: &str) -> TaskOutcome {
         None,
         provider,
         None,
+        // 定时任务不覆盖：用户在 8 点前手动生成过就该保留那一份，
+        // 任务到点只负责"没有就补一份"
+        false,
         &noop,
     )
     .await
@@ -1697,11 +1746,58 @@ mod tests {
     }
 
     #[test]
-    fn daily_window_is_local_midnight_to_next() {
+    fn daily_window_is_yesterday() {
         let w = natural_window(PeriodKind::Daily, local_now());
-        // 东八区 10-30 00:00 == UTC 10-29 16:00
-        assert_eq!(w.from.to_rfc3339(), "2026-10-29T16:00:00+00:00");
-        assert_eq!(w.to.to_rfc3339(), "2026-10-30T16:00:00+00:00");
+        // 基准是东八区 10-30 12:00 → 窗口 10-29 00:00 ~ 10-30 00:00
+        // 东八区 10-29 00:00 == UTC 10-28 16:00
+        assert_eq!(w.from.to_rfc3339(), "2026-10-28T16:00:00+00:00");
+        assert_eq!(w.to.to_rfc3339(), "2026-10-29T16:00:00+00:00");
+    }
+
+    /// 同一天的不同执行时刻必须得到同一个窗口
+    ///
+    /// 这是"早上 6 点发出去、8 点再跑一次"这个场景的硬约束：窗口若跟着执行时刻走，
+    /// 两次生成的报告内容会不同，发出去的图与后来重开看到的就对不上。
+    #[test]
+    fn daily_window_ignores_execution_time() {
+        // 按**本地**时刻构造：用 UTC 构造再转本地，东八区 23:30 会变成次日 07:30，
+        // 断言里那个"昨天"随之漂一天，测试就锁不住它想锁的东西了。
+        let at = |h: u32, m: u32| {
+            Local
+                .with_ymd_and_hms(2026, 10, 30, h, m, 0)
+                .single()
+                .expect("构造时刻")
+        };
+        // 06:00 / 08:00 / 23:30 三个时刻，窗口都必须落在 10-29 这一天
+        for now in [at(6, 0), at(8, 0), at(23, 30)] {
+            let w = natural_window(PeriodKind::Daily, now);
+            assert_eq!(
+                w.from.with_timezone(&Local).format("%Y-%m-%d").to_string(),
+                "2026-10-29"
+            );
+            assert_eq!(
+                w.to.with_timezone(&Local).format("%Y-%m-%d").to_string(),
+                "2026-10-30"
+            );
+        }
+    }
+
+    /// 月初的第一份日报要正确跨月（拿 11-30 这一整天，而不是空的 12-01）
+    #[test]
+    fn daily_window_crosses_month_start() {
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 1, 0, 30, 0)
+            .single()
+            .expect("构造时刻");
+        let w = natural_window(PeriodKind::Daily, now);
+        assert_eq!(
+            w.from.with_timezone(&Local).format("%Y-%m-%d").to_string(),
+            "2026-11-30"
+        );
+        assert_eq!(
+            w.to.with_timezone(&Local).format("%Y-%m-%d").to_string(),
+            "2026-12-01"
+        );
     }
 
     #[test]

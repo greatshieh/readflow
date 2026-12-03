@@ -125,9 +125,14 @@
       </div>
     </section>
 
-    <!-- ── 金融数据源 ───────────────────────────────────────────────────── -->
+    <!-- ── 金融数据源 ─────────────────────────────────────────────────────
+         2026-12 版本行情降权：这一版聚焦信息收集 / 整理 / 输出，行情与预警
+         留到下一版。配置项保留（已配置的用户数据不丢），但不再挂在主界面上。 -->
     <section class="s-section">
-      <div class="s-section-head">金融数据源</div>
+      <div class="s-section-head">
+        金融数据源
+        <span class="s-section-badge">下一版启用</span>
+      </div>
       <div class="s-card">
         <div class="srow">
           <div class="srow-info">
@@ -196,6 +201,17 @@
           </div>
           <div class="srow-ctl">
             <AppSwitch v-model="closeToTray" label="关闭到托盘" />
+          </div>
+        </div>
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">启动页面</div>
+            <div class="srow-desc">跨天首次打开进首页，同一天回来接着上次——首页的意义是每天重新规划一次</div>
+          </div>
+          <div class="srow-ctl">
+            <div class="ctl-w">
+              <AppSelect v-model="startupPage" :options="startupOptions" />
+            </div>
           </div>
         </div>
         <div class="srow">
@@ -416,6 +432,19 @@ const refreshInterval = useSettingChoice('refresh_interval_minutes', '60')
 const closeToTray = useSettingFlag('close_to_tray', true)
 const autoGroup = useSettingFlag('auto_group_by_source', true)
 
+/**
+ * 启动页面：auto（跨天进首页，推荐）/ home（每次首页）/ last（每次恢复上次）
+ *
+ * 判据在 `uiStore.applyStartup`，这里只负责存偏好。默认 auto 是唯一同时
+ * 保住"每天都重新规划"和"同日连续阅读"两件事的选项。
+ */
+const startupPage = useSettingChoice('startup_page', 'auto')
+const startupOptions = [
+  { value: 'auto', label: '跨天进首页（推荐）' },
+  { value: 'home', label: '每次进首页' },
+  { value: 'last', label: '每次恢复上次' },
+]
+
 /** 存量整理是否正在执行（防重复点击 + 按钮忙碌文案） */
 const grouping = ref(false)
 /** 存量整理的结果反馈（动作结果，不是保存状态） */
@@ -578,7 +607,7 @@ async function handleCleanup() {
 
 <style scoped>
 /* 行式布局原语（.s-pane / .s-section / .s-card / .srow / .s-input / .row-status 等）
-   在 styles.css，被五个 tab 共用。这里只放本 tab 独有的两块：
+   在 styles.css，被六个 tab 共用。这里只放本 tab 独有的两块：
    动作条结果提示与事件类型 chips。 */
 
 /* 动作条右侧的结果提示：与按钮同行，避免多出一行把卡片撑高 */

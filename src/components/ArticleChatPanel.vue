@@ -77,6 +77,11 @@
       </template>
     </div>
 
+    <!-- 输入区：竖排（输入框占满整行，提示与发送按钮落在下一行）。
+         原来是"输入框 + 右侧一列（按钮 + 提示）"的横排，在 300px 的参考栏里，
+         右侧那一列（按钮 52 + 不换行的提示约 150）吃掉一半以上宽度，
+         输入框只剩 110px，两行 placeholder 被折成三行。
+         竖排之后输入框拿到整行（参考栏 276 / 浮层 356），代价只是多一行 20px。 -->
     <div class="cp-input-row">
       <textarea
         ref="inputRef"
@@ -88,7 +93,8 @@
         @click.stop
         @keydown.enter.exact.prevent="ask()"
       ></textarea>
-      <div class="cp-input-side">
+      <div class="cp-input-foot">
+        <span class="cp-input-hint">Enter 发送 · Shift+Enter 换行</span>
         <button v-if="chatStore.busy" class="btn btn-sm cp-send" @click.stop="chatStore.stop()">
           停止
         </button>
@@ -100,7 +106,6 @@
         >
           发送
         </button>
-        <span class="cp-input-hint">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </div>
   </div>
@@ -485,15 +490,16 @@ defineExpose({
 }
 
 /* ─── 输入区 ─── */
+/* 竖排：输入框一行、提示 + 按钮一行。见模板里那段注释（横排会把 300px 的栏撑爆） */
 .cp-input-row {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3) var(--sp-15);
   border-top: 1px solid var(--border);
 }
 .cp-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   padding: var(--sp-1) var(--sp-15);
   border: 1px solid var(--border);
@@ -502,6 +508,7 @@ defineExpose({
   color: var(--text-primary);
   font-size: var(--fs-sm);
   line-height: 1.6;
+  font-family: inherit;
   resize: none;
 }
 .cp-input:focus {
@@ -512,19 +519,24 @@ defineExpose({
   color: var(--text-tertiary);
   background: var(--surface-muted);
 }
-.cp-input-side {
+.cp-input-foot {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--sp-05);
-  flex-shrink: 0;
+  gap: var(--sp-2);
 }
-.cp-send {
-  min-width: 52px;
-}
+/* 提示可以让位：栏再窄也先压它，不压输入框与按钮。
+   ellipsis 而不是换行——这行字是键位说明，折成两行会把输入区又抬高一行。 */
 .cp-input-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-xs);
   color: var(--text-tertiary);
-  white-space: nowrap;
+}
+.cp-send {
+  flex: none;
+  min-width: 52px;
 }
 </style>

@@ -3,7 +3,7 @@
  *
  * # 职责
  * 把「settings 表里的一个键」包装成可以直接 v-model 的字段，写入即落库。
- * 设置面板在 2026-12-01 改为「即改即存」后，五个 tab 里的每个控件都通过这里
+ * 设置面板在 2026-12-01 改为「即改即存」后，六个 tab 里的每个控件都通过这里
  * 绑定，不再各自维护 `ref` + 打开时回填 + 底部保存时批量提交。
  *
  * # 为什么值得单独抽一层
@@ -99,6 +99,19 @@ interface TextFieldOptions {
 }
 
 /**
+ * 文本字段句柄
+ *
+ * `value` 是**字符串本身**，不是 Ref——模板里直接写 `v-model="field.value"`。
+ * 读走 getter、写走 setter，两侧都代理到内部那只 ref 上。
+ */
+export interface SettingTextField {
+  /** 输入框当前文本（可直接 v-model） */
+  value: string
+  /** 取消防抖并立即写库（blur / 卸载时调用） */
+  flush: () => void
+}
+
+/**
  * 文本型字段（输入框）
  *
  * 与枚举型不同，文本每敲一个字就落库会写出几百条中间态（"h"、"ht"、"htt"…），
@@ -107,17 +120,27 @@ interface TextFieldOptions {
  * 后端可能归一化输入（例如代理地址补 `http://`）。归一化结果只在用户已停止输入
  * 时回填输入框，否则会把正在敲的半截地址替换掉。
  *
+ * # 为什么返回访问器对象而不是 `{ value: ref }`
+ * 调用方在模板里写的是 `v-model="field.value"`。若直接返回装载 ref 的普通对象，
+ * 模板读到的是**Ref 对象本身**（`<script setup>` 只对顶层 ref 做自动解包，普通对象
+ * 的属性不在此列），于是 `<input>` 被赋成 `[object Object]`，输入也不会经 ref 的
+ * watch 落库。访问器把 `.value` 的读写都转给内部 ref，这一层差异对模板完全透明。
+ *
  * @param key - settings 表主键
  * @param fallback - 键缺失时的缺省值
  * @param options - debounce 时长与归一化函数
  * @returns `value` 为可 v-model 的本地副本；`flush` 供 blur / 显式提交调用
  */
-export function useSettingText(key: string, fallback = '', options: TextFieldOptions = {}) {
+export function useSettingText(
+  key: string,
+  fallback = '',
+  options: TextFieldOptions = {}
+): SettingTextField {
   const store = useSettingsStore()
   const normalize = options.normalize ?? ((v: string) => v.trim())
   const delay = options.debounce ?? 500
 
-  /** 输入框的本地副本（v-model 目标） */
+  /** 输入框的本地副本（真值；模板经下方访问器读写） */
   const value = ref(store.getSetting(key) ?? fallback)
   /** 最近一次成功落库的值（用于"值没变就不写"与回环判断） */
   let lastWritten = normalize(value.value)
@@ -184,5 +207,14 @@ export function useSettingText(key: string, fallback = '', options: TextFieldOpt
 
   onUnmounted(flush)
 
-  return { value, flush }
+  return {
+    // 读写都代理到内部 ref：模板拿到的是字符串，赋值仍会触发上面那条 watch
+    get value() {
+      return value.value
+    },
+    set value(next: string) {
+      value.value = next
+    },
+    flush,
+  }
 }

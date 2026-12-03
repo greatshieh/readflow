@@ -8,6 +8,7 @@
     :class="{ active, unread: !article.is_read }"
     :data-article-id="article.id"
     @click="emit('select', article)"
+    @contextmenu.prevent="onContextMenu"
   >
     <div class="feed-item-info">
       <div class="feed-item-title">{{ article.title }}</div>
@@ -126,10 +127,15 @@
  */
 
 import { computed } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { useFeedsStore } from '@/stores/feeds'
+import { useArticlesStore } from '@/stores/articles'
+import { useToastStore } from '@/stores/toast'
+import { useContextMenuStore } from '@/stores/contextMenu'
 import { tagColorVar } from '@/stores/tags'
 import { formatDistance } from '@/utils/format'
 import { getThumbnail } from '@/utils/articleThumb'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 import type { Article } from '@/types'
 
 const props = defineProps<{
@@ -164,6 +170,9 @@ const emit = defineEmits<{
 }>()
 
 const feedsStore = useFeedsStore()
+const articlesStore = useArticlesStore()
+const toastStore = useToastStore()
+const ctxMenu = useContextMenuStore()
 
 /** 来源名称：订阅源列表里查不到时退回 `Feed {id}`，保证不出现空白来源 */
 const feedName = computed<string>(() => {
@@ -207,6 +216,70 @@ function hideBrokenIcon(e: Event) {
  */
 function onPreferenceClick(preference: 'like' | 'skip') {
   emit('preference', props.article.id, preference)
+}
+
+/**
+ * 条目右键：弹出文章菜单
+ *
+ * # 为什么菜单里没有「打开」
+ * 左键单击就是打开，菜单里再放一条只是多一行、多一种到达同一结果的方式。
+ *
+ * # 为什么没有「喜欢 / 不感兴趣」
+ * 那是推荐流的反馈信号，只对推荐排序有意义。阅读列表里出现它，等于把
+ * 「我现在想读什么」和「以后该给我推什么」两个动作混在一处。
+ *
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onContextMenu(e: MouseEvent) {
+  const a = props.article
+  const link = a.link || ''
+  ctxMenu.open({
+    scope: 'article',
+    x: e.clientX,
+    y: e.clientY,
+    anchor: e.currentTarget as HTMLElement,
+    items: [
+      a.is_read
+        ? { key: 'unread', label: '标为未读', icon: CTX_ICONS.unread }
+        : { key: 'read', label: '标为已读', icon: CTX_ICONS.read },
+      a.is_bookmarked
+        ? { key: 'unbookmark', label: '取消收藏', icon: CTX_ICONS.bookmark }
+        : { key: 'bookmark', label: '收藏', icon: CTX_ICONS.bookmark },
+      { key: 'sep-1', separator: true },
+      { key: 'copyTitle', label: '复制标题', icon: CTX_ICONS.copy },
+      { key: 'copyLink', label: '复制链接', icon: CTX_ICONS.link, disabled: !link },
+      {
+        key: 'openBrowser',
+        label: '在浏览器中打开',
+        icon: CTX_ICONS.external,
+        disabled: !link,
+      },
+    ],
+    actions: {
+      read: () => articlesStore.setRead(a.id, true),
+      unread: () => articlesStore.setRead(a.id, false),
+      bookmark: async () => {
+        await articlesStore.toggleBookmark(a.id)
+        toastStore.show('已收藏')
+      },
+      unbookmark: async () => {
+        await articlesStore.toggleBookmark(a.id)
+        toastStore.show('已取消收藏')
+      },
+      copyTitle: async () => {
+        await navigator.clipboard.writeText(a.title)
+        toastStore.show('已复制标题')
+      },
+      copyLink: async () => {
+        await navigator.clipboard.writeText(link)
+        toastStore.show('已复制链接')
+      },
+      // 走 Rust 侧的 open_external：协议白名单在那边（只放行 http/https），
+      // 前端直接调 window.open 会把任意字符串交给系统打开器
+      openBrowser: () => invoke('open_external', { url: link }),
+    },
+  })
 }
 </script>
 

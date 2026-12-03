@@ -6,7 +6,7 @@
   <div class="m-body m-body-locked">
     <!-- 段一：周期报告 -->
     <div v-show="store.segment === 'period'" class="seg-pane">
-      <PeriodReports :open="open" @close="emit('close')" />
+      <PeriodReports @close="emit('close')" />
     </div>
 
     <!-- 段二：原来的研究报告（逻辑一行未改，只是被包进分段容器） -->
@@ -103,13 +103,15 @@
  *   只是被包进分段容器里，并补了两处：导出按钮、列表项的键盘可达。
  *
  * # 分段状态为什么在 store
- * 分段控件由外壳 `ResearchModal` 渲染（必须位于 `.m-body` 之外），而两段内容在这里，
- * 两者要共享同一份真源 —— 见 `stores/reportPeriod.ts` 的 `segment`。
+ * 分段控件由外壳 `ResearchWorkbench` 渲染（`ReportSegmentBar`，位于 `.m-body` 之外的
+ * `.side-main` 层），而两段内容在这里，两者要共享同一份真源 —— 见 `stores/reportPeriod.ts` 的 `segment`。
  *
  * # 挂载语义（与外壳的契约）
- * 本页签经 `v-show` 常驻挂载，**不能用 `onMounted` 当"进入页签"信号**：
- * - 每次切入本页签（`active` 翻真）→ 清空读取错误并重拉报告列表；
- * - 弹窗每次打开（`open` 翻真）→ 通道偏好重新取值，并清掉上一次的生成提示。
+ * 本页签经 `v-show` 常驻挂载，**不能用"每次切入本页签"当唯一加载信号**：
+ * - 切入本页签（`active` 翻真）→ 清空读取错误并重拉报告列表；
+ * - 进入工作台（本组件 setup，工作台随主屏视图挂载）→ 通道偏好重新取值。
+ * 报告列表在进入时未必需要重拉：落点若不是报告页签，`active` 未翻真，
+ * 重拉留到用户真正切进来时。
  */
 import { ref, computed, watch } from 'vue'
 import AppSelect, { type SelectOption } from './AppSelect.vue'
@@ -131,12 +133,10 @@ import type { ExportTarget } from '@/utils/reportExport'
 const props = defineProps<{
   /** 是否为当前显示的页签：切入时重拉报告列表 */
   active: boolean
-  /** 弹窗是否打开：打开即重取通道偏好并清掉生成提示 */
-  open: boolean
 }>()
 
 const emit = defineEmits<{
-  /** 请求关闭弹窗（周期报告跳文章时用） */
+  /** 请求离开工作台（周期报告跳文章时用） */
   (e: 'close'): void
 }>()
 
@@ -217,7 +217,7 @@ const genKind = ref<'daily' | 'weekly'>('daily')
 /** 手动生成的覆盖天数 */
 const genDays = ref(1)
 /** 手动生成的输出通道（both = 应用内 + Obsidian 双写）
- *  真实取值在弹窗打开时由 readReportChannel 覆写，此处只是兜底初值 */
+ *  真实取值在进入工作台时由 readReportChannel 覆写，此处只是兜底初值 */
 const genChannel = ref<ReportChannel>('app')
 /** 生成进行中（按钮禁用 + 文案切换） */
 const generating = ref(false)
@@ -324,21 +324,14 @@ function formatSize(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
-// 重拉报告列表的时机：切入本页签（`active` 翻真）**或**弹窗重新打开（`open` 翻真）
+// 重拉报告列表的时机：切入本页签（`active` 翻真）
 //
-// 第二个条件是「保留上次停留处」（DESIGN §4.6.2）的配套，不是冗余：
-// 页签不再随关闭复位，所以重开弹窗时 `active` 一直是 true、永远不翻真，
-// 只挂 `active` 的 watch 就再也不会触发，列表会一直停在关闭前的快照上——
-// 用户在 Obsidian / 资源管理器里新增或删掉的文件，界面上看不到。
+// 只挂 `active` 而不是"进入工作台就拉"：工作台的落点经常不是报告页签，
+// 进入即拉等于替一个没人看的页签白跑一次 IPC。真切进来时再拉也不迟。
 watch(
-  [() => props.active, () => props.open],
-  async ([vis, isOpen]) => {
-    // 两个条件缺一不可：
-    // · `vis`：不在本页签就不该关心报告列表；
-    // · `isOpen`：**关闭弹窗时也不该刷新**。数组源是"任一变化就触发"，关闭会让
-    //   `open` 翻假而 `active` 仍为真，只判 `vis` 就会在没人看的时候白跑一次 IPC，
-    //   并把"上次那份已被删除"的清理提前到关闭瞬间——看起来像关弹窗时丢东西。
-    if (!vis || !isOpen) return
+  () => props.active,
+  async vis => {
+    if (!vis) return
     reportError.value = ''
     reportsLoading.value = true
     try {
@@ -361,18 +354,11 @@ watch(
   }
 )
 
-// 弹窗每次打开：通道偏好重新取值；生成提示是"上一次操作"的残留，一并清掉
-// immediate：弹窗可能一开始就是打开态（外壳用 v-show 常驻），此时 watch 不会自己触发
-watch(
-  () => props.open,
-  val => {
-    if (!val) return
-    genChannel.value = readReportChannel(settingsStore.getSetting)
-    genMsg.value = ''
-    genError.value = false
-  },
-  { immediate: true }
-)
+// 进入工作台：通道偏好重新取值（期间用户可能已在设置里改过）；生成提示是
+// "上一次操作"的残留，一并清掉。工作台每次进入都重新挂载，所以这组赋值写在 setup 里。
+genChannel.value = readReportChannel(settingsStore.getSetting)
+genMsg.value = ''
+genError.value = false
 
 /**
  * 监听报告类型变化：把覆盖天数带回该类型的默认窗口

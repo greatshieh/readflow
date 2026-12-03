@@ -5,7 +5,7 @@
        未选中文章时显示空状态引导页。
        四个子组件各管一块：ContentToolbar（顶栏）、ArticleSummaryCard（摘要卡）、
        ResearchFab（研究事件 FAB + 面板）、HighlightPalette（高亮调色板）。 -->
-  <div class="content-column">
+  <div class="content-column" ref="columnRoot">
     <!-- 阅读进度线：2px 主色细线压在正文栏最上缘，随滚动从左向右推进。
          它是"专业阅读器"的物理反馈——长文里随时能看出还剩多少，不必回头看滚动条。
          absolute 不参与布局、pointer-events:none 不拦点击；进度为 0 时整条淡出，
@@ -115,7 +115,14 @@
             :generating="summaryGenerating"
           />
 
-          <div class="content-body" ref="contentBodyRef" v-html="displayContent" @click="onContentClick" @mouseup="onContentMouseUp"></div>
+          <div
+            class="content-body"
+            ref="contentBodyRef"
+            v-html="displayContent"
+            @click="onContentClick"
+            @mouseup="onContentMouseUp"
+            @contextmenu.prevent="onContentContextMenu"
+          ></div>
         </div>
         <div class="webview-wrap" v-if="webViewUrl">
           <iframe class="webview-iframe" :src="webViewUrl" referrerpolicy="no-referrer"></iframe>
@@ -149,6 +156,7 @@
       v-if="selectedArticle && showHighlightPalette"
       :colors="HIGHLIGHT_COLORS"
       @pick="createHighlight"
+      @annotate="annotateSelection"
       @cancel="cancelHighlight"
     >
       <template #extra>
@@ -157,6 +165,16 @@
         </button>
       </template>
     </HighlightPalette>
+
+    <!-- 批注气泡：点击正文里的高亮块浮出（定位、为什么用 fixed 见组件头注释） -->
+    <HighlightNoteBubble
+      v-if="activeHighlight && bubbleAnchor"
+      :highlight="activeHighlight"
+      :anchor="bubbleAnchor"
+      @save="(note: string) => updateNote(activeHighlight!.id, note)"
+      @remove="removeActiveHighlight"
+      @close="closeBubble"
+    />
 
     <!-- 挂到论点的二级面板：选论点 + 标立场。
          单独一层而不是塞进调色板：调色板一行放不下 6 个论点 + 3 个立场，
@@ -307,22 +325,25 @@
  * - composable useHighlights()：正文高亮（选区捕获 / 标记渲染 / 增删确认）。
  */
 
-import { ref, shallowRef, watch, computed, nextTick, onUnmounted } from 'vue'
+import { ref, shallowRef, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import AppLogo from '@/components/AppLogo.vue'
 import ArticleChat from '@/components/ArticleChat.vue'
 import ArticleSummaryCard from '@/components/ArticleSummaryCard.vue'
 import ContentToolbar from '@/components/ContentToolbar.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import HighlightPalette from '@/components/HighlightPalette.vue'
+import HighlightNoteBubble from '@/components/HighlightNoteBubble.vue'
 import ResearchFab from '@/components/ResearchFab.vue'
 import ReadingRail from '@/components/ReadingRail.vue'
 import OriginBar from '@/components/OriginBar.vue'
 import { useHighlights, HIGHLIGHT_COLORS } from '@/composables/useHighlights'
+import { useContextMenuStore } from '@/stores/contextMenu'
+import { CTX_ICONS } from '@/utils/ctxIcons'
 import { useArticlesStore } from '@/stores/articles'
 import { useThesesStore, type EvidenceStance } from '@/stores/theses'
 import { useToastStore } from '@/stores/toast'
 import { useFeedsStore } from '@/stores/feeds'
-import { useUiStore } from '@/stores/ui'
+import { useUiStore, RAIL_W_MAX, CONTENT_MIN_W } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
 import { useOriginTrailStore } from '@/stores/originTrail'
 import { formatFullDate } from '@/utils/format'
@@ -424,6 +445,12 @@ const readingRatio = ref(0)
  * 只算一次比例后交给防抖定时器。
  */
 function onReadingScroll(): void {
+  // 气泡是 fixed 定位、锚点只在打开时取一次，滚动后位置就错了；
+  // 跟着滚需要每帧重算矩形，不如关掉——重新点一下高亮比追着跑准确。
+  if (activeHighlight.value) {
+    closeBubble()
+    bubbleAnchor.value = null
+  }
   if (progressSuppressed) return
   const id = selectedArticle.value?.id
   if (id === undefined) return
@@ -520,40 +547,54 @@ const showReadingFabs = computed(
   () => !!selectedArticle.value && !webViewUrl.value && !uiStore.focusMode
 )
 
-/* ─── 右侧参考栏（目录 / 追问）───────────────────────────────────────────────
-   为什么按窗口宽度决定去留，而不是"总是显示、让它自己挤"：
-   参考栏占 300px，正文列有 600px 的行宽下限，两者加标题区留白约需 940px。
-   正文栏宽度 = 视口 − 导航 44 − 订阅栏 − 列表栏 − 两条分隔条；在默认列宽下
-   这条等式把阈值推到约 1580。低于它强行常驻，每行只剩 27~30 个汉字——
-   那是"能显示，但读不下去"，不如让追问退回右下角 FAB。
+/* ─── 右侧参考栏（目录 / 笔记 / 追问）─────────────────────────────────────────
+   为什么按**正文栏自身宽度**决定去留，而不是窗口宽度：
+   参考栏宽度可拖拽（240–420，见 ui store 的 RAIL_W_*），正文列有 600px 的行宽
+   目标。此前判据是"窗口 ≥ 1580"——那是按 300px 栏宽 + 默认列宽倒推出来的常量，
+   栏一拖宽它就失效：1580 的窗口配 420 的栏，正文只剩 492，读起来是"能显示，
+   但读不下去"。改量自身之后，"能不能放下"和"放下之后还剩多少"用的是同一个数。
 
-   用 matchMedia 而不是自己算像素：MediaQueryList 的 change 只在对折点发生时
-   回调一次，而 resize 事件每帧都来；这里只需要一个布尔值。 */
-/** 参考栏可用的最小窗口宽度（px） */
-const RAIL_MIN_VW = 1580
-const wideQuery = window.matchMedia(`(min-width: ${RAIL_MIN_VW}px)`)
-/** 窗口是否宽到足以放下"正文 + 参考栏" */
-const viewportWide = ref(wideQuery.matches)
+   阈值用"栏宽上限 420 + 460"而不是"当前栏宽 + 460"：后者会让参考栏在自己被拖宽时
+   消失——拖到临界值那一刻 railShown 变假，组件被卸载、拖拽中断，用户手上还在动，
+   栏已经没了。用上限判定等于"这扇窗最宽时放不下就整体不出现"，与拖动无关。
 
-/**
- * 同步宽窗状态
- *
- * @param e - matchMedia 的 change 事件
- */
-function onWideChange(e: MediaQueryListEvent) {
-  viewportWide.value = e.matches
-}
-wideQuery.addEventListener('change', onWideChange)
+   460 来自 ui store 的 CONTENT_MIN_W（与 App.vue 的列宽让位同一份数），
+   不取 600：600 是行宽上限，用它的话把栏从 300 拖到 320 就让参考栏整个消失，
+   读起来像"越拖越少"。
+
+   用 ResizeObserver 而不是 resize 事件：栏宽是 flex 分配的结果，窗口、订阅栏、
+   列表栏三者任一变化都会改变它，自己监听等于在别处复刻一遍布局计算。 */
+/** 正文栏根元素：宽度观测对象 */
+const columnRoot = ref<HTMLElement | null>(null)
+/** 正文栏当前宽度（布局像素，不受界面缩放影响） */
+const columnW = ref(0)
+let columnRO: ResizeObserver | null = null
 
 /**
  * 参考栏是否渲染
  *
  * 与 FAB 的可见条件**互斥**：有参考栏时追问停在栏里，右下角就不再画 FAB，
  * 否则同一份会话会有两个入口，且浮层会重新压住正文。
+ *
+ * `columnW` 首帧为 0，参考栏会晚一帧出现——ResizeObserver 首次回调在布局之后、
+ * 绘制之前，Vue 的补丁也在同一帧的微任务里完成，实际看不出闪动。
  */
 const railShown = computed(
-  () => viewportWide.value && !!selectedArticle.value && !webViewUrl.value && !uiStore.focusMode
+  () =>
+    columnW.value - RAIL_W_MAX >= CONTENT_MIN_W &&
+    !!selectedArticle.value &&
+    !webViewUrl.value &&
+    !uiStore.focusMode
 )
+
+// 观测正文栏自身宽度：参考栏去留、以及"拖宽栏时正文还剩多少"都读这一个数
+onMounted(() => {
+  if (!columnRoot.value) return
+  columnRO = new ResizeObserver(entries => {
+    columnW.value = entries[0]?.contentRect.width ?? 0
+  })
+  columnRO.observe(columnRoot.value)
+})
 
 /**
  * 是否处于"摘要生成中"
@@ -703,11 +744,90 @@ function rebuildToc(): void {
 const {
   showHighlightPalette,
   pendingSelection,
+  activeHighlight,
+  captureSelection,
   onContentMouseUp,
   createHighlight,
   cancelHighlight,
+  openBubble,
+  closeBubble,
+  updateNote,
   removeHighlight
 } = useHighlights({ contentBodyRef, displayContent })
+
+/** 批注气泡的锚点矩形：点高亮时取一次即可，滚动时气泡直接关闭 */
+const bubbleAnchor = ref<DOMRect | null>(null)
+
+/** 选中文字后写批注：颜色固定黄色（批注靠角标识别，不靠底色） */
+function annotateSelection(note: string) {
+  void createHighlight('yellow', note)
+}
+
+/** 删除当前气泡对应的那条高亮 */
+async function removeActiveHighlight() {
+  const hit = activeHighlight.value
+  if (!hit) return
+  closeBubble()
+  bubbleAnchor.value = null
+  await removeHighlight(hit.id)
+}
+
+// ─── 正文右键菜单 ────────────────────────────────────────────────────────────
+
+/** 右键菜单中央 store（全应用唯一实例） */
+const contentCtx = useContextMenuStore()
+
+/**
+ * 正文右键：**只在有选区时**弹菜单
+ *
+ * # 为什么无选区不弹
+ * 正文的整篇级动作（摘要 / 翻译 / 原文 / 专注）已经在工具条里排好了，
+ * 右键再复述一遍等于两套入口维护同一个状态——迟早出现"工具栏说已生成、
+ * 菜单里还能点生成"的分歧。没有选区时这里只吞掉原生菜单。
+ *
+ * # 为什么先收起调色板
+ * 拖选后 mouseup 已经让调色板浮出来，它固定在工具条下方，正好与菜单第一项
+ * 抢同一块屏幕。菜单里的「高亮所选」是重新唤出它的入口。
+ *
+ * @param e - contextmenu 事件
+ * @returns 无返回值
+ */
+function onContentContextMenu(e: MouseEvent) {
+  showHighlightPalette.value = false
+  if (!captureSelection()) return
+  const text = pendingSelection.value?.text ?? ''
+  // 搜索词：把换行与连续空白折成单个空格，超长截断——FTS 查询串里塞进
+  // 一整段话不会更快，只会更慢且命中更少
+  const term = text.replace(/\s+/g, ' ').trim().slice(0, 40)
+  contentCtx.open({
+    scope: 'content',
+    x: e.clientX,
+    y: e.clientY,
+    items: [
+      { key: 'highlight', label: '高亮所选', icon: CTX_ICONS.highlight },
+      { key: 'copy', label: '复制', icon: CTX_ICONS.copy },
+      { key: 'sep-1', separator: true },
+      { key: 'search', label: '搜索这个词', icon: CTX_ICONS.search, disabled: !term },
+    ],
+    actions: {
+      // 只把调色板叫回来，颜色由用户点——「高亮所选」直接落一个默认色的话，
+      // 用户会得到一个自己没选过的颜色，而且没法在同一个动作里改
+      highlight: () => {
+        showHighlightPalette.value = true
+      },
+      copy: () => navigator.clipboard.writeText(text),
+      search: () => {
+        // 先切到阅读空间：搜索结果由 ArticleColumn 渲染，在推荐 / 复盘 /
+        // 工作台下切了也看不见
+        uiStore.setMainView('articles')
+        articlesStore.search = term
+        // 显式打一次后端 FTS：ArticleColumn 的 watch 不是 immediate，
+        // 视图刚挂载时不会因初值触发
+        void articlesStore.searchArticles(term)
+      },
+    },
+  })
+}
 
 // ─── 挂到论点（阅读区的证据落点）────────────────────────────────────────────
 /** 论点台账 store：面板要用它的列表与写入方法 */
@@ -874,15 +994,19 @@ function closeWebView() { webViewUrl.value = '' }
 function onContentClick(e: MouseEvent) {
   const target = e.target as HTMLElement
 
-  // 高亮块：点击即询问是否删除。判断放在最前面——高亮块可能落在链接或图片上，
-  // 若先处理链接就会把"删高亮"变成"打开原文/放大图"。
+  // 高亮块：点击打开批注气泡（看 / 改 / 删都在里面）。
+  // 判断放在最前面——高亮块可能落在链接或图片上，若先处理链接就会把"看批注"
+  // 变成"打开原文/放大图"。早先这里直接弹删除确认，那是只有高亮没有批注时的做法。
   const mark = target.closest('mark[data-highlight-id]') as HTMLElement | null
   if (mark) {
     e.preventDefault()
     e.stopPropagation()
-    void removeHighlight(Number(mark.dataset.highlightId))
+    bubbleAnchor.value = mark.getBoundingClientRect()
+    openBubble(Number(mark.dataset.highlightId))
     return
   }
+  // 点正文空白处收起气泡（点在工具条/侧栏上不处理，避免抢掉它们的点击）
+  if (activeHighlight.value) closeBubble()
 
   const anchor = target.closest('a')
   if (anchor) {
@@ -972,6 +1096,12 @@ watch(
     tpThesisId.value = ''
     // 丢弃上一篇文章的选区快照：留着会把高亮建到新文章上
     pendingSelection.value = null
+    // 批注气泡同理：它显示的是上一篇的引文，留着会让人以为这句话在新文章里
+    closeBubble()
+    bubbleAnchor.value = null
+    // 批注气泡同理：它显示的是上一篇的引文，留着会让人以为这句话在新文章里
+    closeBubble()
+    bubbleAnchor.value = null
     // 清空上一篇文章的高亮：留着会让新文章的相同文字短暂地被标黄
     articlesStore.highlights = []
 
@@ -1010,7 +1140,8 @@ watch(
 // 而它恰恰是最有价值的那一次记录。
 // （组件内的临时提示定时器已随各自的功能搬去 ContentToolbar.vue，本组件不再持有 setTimeout 句柄。）
 onUnmounted(() => {
-  wideQuery.removeEventListener('change', onWideChange)
+  columnRO?.disconnect()
+  columnRO = null
   flushProgress()
 })
 
@@ -1443,6 +1574,22 @@ onUnmounted(() => {
 .content-body :deep(mark[data-hl-color="green"]) { background: var(--hl-green); }
 .content-body :deep(mark[data-hl-color="blue"]) { background: var(--hl-blue); }
 .content-body :deep(mark[data-hl-color="pink"]) { background: var(--hl-pink); }
+
+/* 有批注的高亮：右上角一个小三角。
+   批注是"我写过东西"的证据，不该只能靠点开才知道。用 border 画三角而不是
+   加伪元素里的字符——字符会参与行高与换行计算，在长文里可能把某一行挤歪。 */
+.content-body :deep(mark[data-has-note]) {
+  border-top: 4px solid var(--primary);
+  border-right: 4px solid transparent;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* 从右栏批注清单跳回正文时的短暂提示：滚动结束时用户未必看得出落在哪一句 */
+.content-body :deep(mark.hl-flash) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 
 /* ═══ 挂到论点：调色板里的入口 ═══ */
 .palette-thesis {

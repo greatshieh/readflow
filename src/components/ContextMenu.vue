@@ -505,10 +505,22 @@ onUnmounted(() => {
   cursor: default;
   background: none;
 }
+/* 危险项**常态即红**，不等 hover。
+   不可逆的动作要让人在移动鼠标之前就看见——此前只在悬停时变红，
+   等于把「这一项会删东西」藏在了鼠标停留之后。 */
+.ctx-item.danger {
+  color: var(--danger-text);
+}
 .ctx-item.danger:hover,
 .ctx-item.danger.active {
-  background: var(--danger-fg, var(--cap-hover-bg));
+  background: var(--danger-fg);
   color: var(--danger-text);
+}
+/* 禁用优先于危险：已归档的论点再显示一条红的「归档」会让人以为还能点。
+   两者同权重（0,2,0），靠位置决定胜负，故这条必须放在 .danger 之后。 */
+.ctx-item.danger:disabled {
+  color: var(--text-tertiary);
+  background: none;
 }
 /* 图标列恒占宽：子菜单项没有图标，靠这个占位与父菜单文字左对齐 */
 .ctx-icon {

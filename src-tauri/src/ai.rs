@@ -168,6 +168,13 @@ struct StreamDelta {
     content: Option<String>,
 }
 
+/// 默认 AI 提供商标识
+///
+/// 设置页目前只维护 `agnes` 一套凭据（`ai_agnes_url/key/model`），任何
+/// 「没传 provider 就用默认值」的调用都必须用这个常量，而不是各自手写字符串：
+/// 写错一次就会变成去读 `ai_deepseek_url`，表现为"明明填了密钥却说未配置"。
+pub const DEFAULT_PROVIDER_ID: &str = "agnes";
+
 /// AI 提供商配置
 ///
 /// 一次调用所需的全部凭据与端点信息。由于 [`AIProvider`] 持有明文 API Key，

@@ -35,6 +35,28 @@
         <label>文件夹</label>
         <AppSelect v-model="editFolderId" :options="folderOptions" />
       </div>
+      <!-- 行业标签：首页「来源分布」在过半源打标后按它合并成行业维度。多选而不是
+           单选——综合媒体天然跨行业，单选会逼用户二选一，分布当场失真。
+           未打标的源在行业维度里归「其他」。 -->
+      <div class="field">
+        <label>行业标签</label>
+        <div class="ind-chips" v-if="industries.length">
+          <button
+            v-for="ind in industries"
+            :key="ind.id"
+            type="button"
+            class="ind-chip"
+            :class="{ on: selectedIndustryIds.includes(ind.id) }"
+            @click="toggleIndustry(ind.id)"
+          >
+            {{ ind.name }}
+          </button>
+        </div>
+        <p class="field-hint" v-else>还没有行业清单</p>
+        <p class="field-hint">
+          {{ selectedIndustryIds.length ? '首页「来源分布」会按这些行业合并该源的文章' : '未设置：该源在行业维度里归入「其他」' }}
+        </p>
+      </div>
       <div class="field">
         <label>链接</label>
         <div class="url-row">
@@ -108,6 +130,7 @@
  */
 
 import { ref, computed, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import BaseModal from './BaseModal.vue'
 import AppSelect from './AppSelect.vue'
 import { useFeedsStore } from '@/stores/feeds'
@@ -144,6 +167,33 @@ const folderOptions = computed(() =>
   feedsStore.folders.map((f) => ({ value: f.id, label: f.name }))
 )
 
+// ─── 行业标签 ───────────────────────────────────────────────────────────────
+/** 行业清单（全应用共用一份，首次打开管理弹窗时拉取） */
+const industries = ref<{ id: number; name: string; feedCount: number; builtin: number }[]>([])
+/** 当前源已选的行业 ID */
+const selectedIndustryIds = ref<number[]>([])
+/** 行业清单只拉一次：弹窗可能开合多次，但行业很少变 */
+let industriesLoaded = false
+
+/** 拉行业清单（失败静默：标签是辅助信息，不该阻塞改名这种主操作） */
+async function loadIndustries() {
+  if (industriesLoaded) return
+  try {
+    industries.value = await invoke('industries_list')
+    industriesLoaded = true
+  } catch (e) {
+    console.warn('读取行业清单失败:', e)
+  }
+}
+
+/** 切换某行业的选中状态 */
+function toggleIndustry(id: number) {
+  const set = new Set(selectedIndustryIds.value)
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
+  selectedIndustryIds.value = [...set]
+}
+
 // ─── AI 配置表单 ────────────────────────────────────────────────────────────
 const editSummaryPrompt = ref('')
 const editExtractPrompt = ref('')
@@ -167,6 +217,15 @@ watch(
     editFolderId.value = feed.folder_id || 0
     manageMsg.value = ''
     activeTab.value = 'basic'
+    // 行业标签：清单只拉一次，选中项每次按源加载
+    void loadIndustries()
+    void invoke<number[]>('feed_industries_get', { feedId: feed.id })
+      .then((ids) => {
+        selectedIndustryIds.value = ids
+      })
+      .catch(() => {
+        selectedIndustryIds.value = []
+      })
     // 加载该源的 AI 配置
     feedsStore.getFeedAiConfig(feed.id).then((cfg) => {
       currentAiConfig.value = cfg
@@ -203,6 +262,11 @@ async function handleSave() {
     const id = props.feed.id
     const name = editName.value.trim() || props.feed.name
     await feedsStore.updateFeed(id, url, name, editFolderId.value)
+    // 行业标签与改名同一次提交：用户点"保存"期望的是这一屏的所有改动都生效
+    await invoke('feed_industries_set', {
+      feedId: id,
+      industryIds: selectedIndustryIds.value,
+    }).catch((e) => console.warn('保存行业标签失败:', e))
     emit('close')
   } catch (e) {
     manageMsg.value = e instanceof Error ? e.message : String(e)
@@ -390,6 +454,37 @@ async function handleSaveAi() {
   font-size: var(--fs-modal-body);
   color: var(--text-secondary);
   line-height: var(--lh-modal-body);
+}
+
+/* 行业标签 chips：可多选，选中态用主色描边 + 浅底。
+   不做成下拉多选：行业总共十来个，平铺比展开菜单少两次点击。 */
+.ind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.ind-chip {
+  border: 1px solid var(--border);
+  background: var(--fill);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition:
+    background var(--m-tap) var(--m-ease-out),
+    border-color var(--m-tap) var(--m-ease-out),
+    color var(--m-tap) var(--m-ease-out);
+}
+.ind-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+.ind-chip.on {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+  font-weight: 500;
 }
 
 /* 指令文本框 */

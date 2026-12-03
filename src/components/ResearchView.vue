@@ -1,9 +1,9 @@
 <template>
-  <!-- 研究工作台主屏形态：NavRail「研究」入口对应的全屏视图。
-       与 ResearchModal（弹窗形态）共用 ResearchWorkbench 内核，
-       本文件只提供主屏容器——没有关闭钮，退出靠 NavRail 切换或全局 Esc。 -->
+  <!-- 研究工作台主屏视图：NavRail「研究」入口对应的全屏页面。
+       内核实现在 ResearchWorkbench，本文件只提供容器与"离开"的去向——
+       工作台自己没有关闭钮，退出靠 NavRail 切换或全局 Esc。 -->
   <div class="research-view">
-    <ResearchWorkbench :active="true" :closable="false" @close="onClose" />
+    <ResearchWorkbench @close="onClose" />
   </div>
 </template>
 
@@ -12,12 +12,12 @@
  * 研究工作台全屏视图
  *
  * # 职责
- * 把共用内核 {@link ResearchWorkbench} 装进主屏：`.app-body` 在 research 视图下
+ * 把内核 {@link ResearchWorkbench} 装进主屏：`.app-body` 在 research 视图下
  * 隐藏订阅栏（见 styles.css 的 `.main-workbench` 规则），本组件占满剩余空间。
  *
  * # close 事件的语义
- * 内核在「论点打开原文」「去复盘」等场景发 close——在全屏宿主里它意味着
- * "我要去阅读区了"，所以落回文章视图而非留在原地。
+ * 内核在「论点打开原文」「去复盘」等场景发 close——在全屏视图里它意味着
+ * "我要去别处了"，所以落回文章视图而非留在原地。
  *
  * # 状态持久
  * 工作台的所有业务状态都在 Pinia store（research / reportPeriod / theses 等），

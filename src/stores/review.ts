@@ -176,6 +176,27 @@ export const useReviewStore = defineStore('review', () => {
   }
 
   /**
+   * 确保有一个进行中的会话，返回它的 ID
+   *
+   * # 为什么首页需要它
+   * 复盘页进来就 `load()`（先开会话再取四区），但首页只想"就地办一条"，
+   * 不该为了看一眼到期卡片就开一个会话——那会让复盘页凭空出现一个
+   * 「结束本次复盘」按钮，用户不知道它从哪来的。
+   * 所以首页采用**懒开会话**：只在真正提交处置的那一刻调用本方法。
+   *
+   * 会话本身是幂等的（`thesis_review_start` 有进行中的就返回它），
+   * 因此这里不必额外判断"是不是第一次"。
+   *
+   * @returns 会话 ID
+   */
+  async function ensureSessionId(): Promise<number> {
+    const existing = overview.value?.session?.id
+    if (existing !== undefined) return existing
+    const session = await invoke<ReviewSession>('thesis_review_start')
+    return session.id
+  }
+
+  /**
    * 记一次处置并刷新四区
    *
    * @param input - 处置内容（内层 snake_case）
@@ -247,6 +268,7 @@ export const useReviewStore = defineStore('review', () => {
     error,
     load,
     refresh,
+    ensureSessionId,
     mark,
     saveFalsifier,
     clearFalsifier,
