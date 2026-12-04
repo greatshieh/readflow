@@ -20,7 +20,7 @@
  * 图在微信里本来就是点开才看全，长度不构成负担。
  *
  * # 排版：页眉与字号写死，正文一路往下流
- * 页眉（品牌 / 日期 / 分隔线 / 覆盖区间）位置固定，各级字号固定，正文按
+ * 页眉（品牌 / 日期 / 分隔线）位置固定，各级字号固定，正文按
  * 标题 → 导语 → 要点 → 主题 → 事实 顺序、`y += 行数 × 行高` 往下排，
  * 页脚贴在内容末尾。**不设行数上限，也不设总高上限**——能排多少排多少，
  * 排不下是模型写太长的问题，不该由排版器替它删句子。
@@ -48,6 +48,7 @@ export interface ShareCardTopic {
   facts: string[]
 }
 
+
 export interface ShareCardStats {
   articles: number
   feeds: number
@@ -58,7 +59,7 @@ export interface ShareCardStats {
 export interface ShareCard {
   date: string
   weekday: string
-  /** 覆盖区间（12-01 全天） */
+  /** 覆盖区间（12-01 全天）。图上不画，只供应用内的说明行与降级标题使用 */
   coverage: string
   title: string
   lead: string
@@ -79,6 +80,7 @@ export interface ShareCard {
  * 每次绘制的都是同一句：品牌语一旦按内容变化，就不再是品牌语。
  */
 const SLOGAN = '从信息流，到判断'
+
 
 /** 配色：与报告/应用同一套中性阶，主色只做强调，不铺面 */
 const C = {
@@ -113,11 +115,13 @@ const M = {
   sloganSize: 21,
   /** 页眉分隔线（标语下 44px） */
   dividerY: 162,
-  /** 覆盖区间基线 */
-  metaY: 228,
-  metaSize: 21,
-  /** 标题首行基线 */
-  titleY: 308,
+  /** 标题首行基线
+      基线在分隔线下 100px（48px 标题的视觉空隙约 65px）：这段白是「署名区 /
+      正文区」的分界，比页眉内部的 44px 更宽；再近标题就压到分隔线上，
+      读起来像页眉的一部分。
+      页眉里不再画「覆盖区间」（那天的日期由右上角日期与标题本身交代），
+      所以这里的起点比留着一行小字时更靠上。 */
+  titleY: 262,
   titleSize: 48,
   titleLh: 62,
   /** 标题末行 → 导语首行 */
@@ -479,16 +483,6 @@ export async function drawShareCard(canvas: HTMLCanvasElement, card: ShareCard):
   ctx.moveTo(PAD, M.dividerY)
   ctx.lineTo(RIGHT, M.dividerY)
   ctx.stroke()
-
-  // ── 覆盖区间 ──
-  // 必须写出来：图在 12-03 早上发出，讲的是 12-02 的事。只写一个日期，
-  // 读者会当成今天的新闻。
-  if (card.coverage) {
-    ctx.fillStyle = C.accent
-    ctx.textAlign = 'left'
-    ctx.font = `600 ${M.metaSize}px ${FONT}`
-    drawTracked(ctx, `覆盖 ${card.coverage}`, PAD, M.metaY, 1.6)
-  }
 
   // ── 按 op 列表绘制 ──
   for (const op of ops) {
