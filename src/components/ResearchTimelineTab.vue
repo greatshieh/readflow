@@ -110,7 +110,14 @@
             <span class="event-sentiment" :class="getSentimentClass(ev.sentiment)">
               {{ sentimentLabel(ev.sentiment) }}
             </span>
-            <span class="event-date">{{ ev.event_date || '日期未知' }}</span>
+            <!-- 日期列显示的是 `display_date`：原文写明了事件日就用它，没写就退到
+                 报道日（后端已换算成本地时区）。回退值淡化一档并给出说明，
+                 免得把「消息出现的那天」当成「事情发生的那天」。 -->
+            <span
+              class="event-date"
+              :class="{ 'is-inferred': !ev.event_date }"
+              :title="ev.event_date ? undefined : '原文未写明事件发生日期，这里显示的是报道日期'"
+            >{{ ev.display_date || '日期未知' }}</span>
             <!-- 价格反应：宽度恒定的窄列（+99.9% 与 — 同宽），紧跟日期 -->
             <span
               class="event-market"
@@ -559,14 +566,16 @@ function marketTitle(id: number): string {
  * 分组前按排序方式排序的副本
  *
  * `entity` 模式沿用后端「按实体名 + 时间倒序」的固有顺序（已在 SQL ORDER BY 中保证）；
- * `date` 模式忽略实体边界，按事件日期倒序，便于跨实体看"最近发生的事"。
+ * `date` 模式忽略实体边界，按展示日期倒序，便于跨实体看"最近发生的事"。
  *
  * @returns 排序后的事件数组（不改动 store 中的原始顺序）
  */
 const sortedEvents = computed<ResearchEventWithContext[]>(() => {
   if (sortBy.value === 'date') {
+    // 按 `display_date` 排：六成事件没有事件日，排序若用 `event_date`，
+    // 这些条目会全部落到末尾，与界面上显示的日期先后矛盾
     return [...researchStore.events].sort((a, b) =>
-      (b.event_date || '').localeCompare(a.event_date || '')
+      (b.display_date || '').localeCompare(a.display_date || '')
     )
   }
   return researchStore.events
@@ -775,7 +784,7 @@ function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
         filterEntityId.value = ev.entity_id
       },
       copy: async () => {
-        await navigator.clipboard.writeText(`${ev.event_date || '日期未知'} ${ev.fact}`)
+        await navigator.clipboard.writeText(`${ev.display_date || '日期未知'} ${ev.fact}`)
         toast.show('已复制事件要点')
       },
       delete: () => handleDeleteEvent(ev),
@@ -1135,6 +1144,11 @@ watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () =
   font-size: var(--fs-modal-meta);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+}
+/* 回退到报道日的日期：同一个位置、同样的宽度，只把颜色再压一档。
+   不换字符（不加"约"、不加问号）——列宽恒定是这一行左边缘对齐的前提。 */
+.event-date.is-inferred {
+  opacity: 0.7;
 }
 /* 行内价格列：固定宽度是硬要求。
    左边缘只放宽度恒定的元素，这一列若随内容变宽（+9.9% 与 +99.9% 差 7px），

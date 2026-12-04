@@ -1809,8 +1809,21 @@ impl ResearchEvent {
         keyword: Option<String>,
     ) -> Result<Vec<EventWithContext>, String> {
         // 列定义段（两分支共用，避免重复书写）
+        //
+        // `display_date` 是**展示用**的日期：事件发生日优先，没有就退到报道日
+        // （文章发布日 → 入库日）。两者必须分开：`event_date` 是"事实发生在哪天"，
+        // 行情对齐、报告、来源锚点都按这个语义用，混入报道日会改变它们的含义；
+        // 而事件列表只有一列日期可放，空着就成了「日期未知」——抽取层本就有
+        // 六成事件拿不到明确日期（快讯常不写日期），列表不可能一直留白。
+        //
+        // 为什么是 `localtime`：`published_at` 存的是 UTC ISO 串
+        // （`2026-12-04T02:02:17+00:00`），直接截前 10 位得到的是 UTC 日期，
+        // 晚上发布的文章会整体差一天。`created_at` 同理。
         const COLS: &str = "e.name AS entity_name, \
             r.id, r.article_id, r.entity_id, r.event_type, r.event_date, \
+            CASE WHEN trim(r.event_date) <> '' THEN substr(r.event_date, 1, 10) \
+                 ELSE COALESCE(date(a.published_at, 'localtime'), \
+                               date(r.created_at, 'localtime'), '') END AS display_date, \
             r.fact, r.evidence, r.source_model, r.created_at, \
             a.title AS article_title, a.link AS article_link, \
             COALESCE(es.sentiment, 'neutral') AS sentiment, \
@@ -1845,7 +1858,11 @@ impl ResearchEvent {
                 sql.push_str(" AND (r.fact LIKE ? OR r.evidence LIKE ?)");
             }
         }
-        sql.push_str(" ORDER BY e.name ASC, r.event_date DESC, r.id DESC");
+        // 按 `display_date` 排而不是 `event_date`：空事件日在 SQLite 里是空串，
+        // DESC 时排在最末，每个实体分组底部都会堆一片没有日期的条目；而显示层
+        // 已经把它们落到了报道日上，再按原字段排就会出现"显示 12-03 却排在
+        // 12-01 下面"。两个字段在同一条语句里，排序表达式必须与展示口径一致。
+        sql.push_str(" ORDER BY e.name ASC, display_date DESC, r.id DESC");
 
         let mut query = sqlx::query_as::<_, EventWithContext>(&sql);
         if days > 0 {
@@ -1900,6 +1917,11 @@ pub struct EventWithContext {
     pub event_type: String,
     /// 事件发生日期（空串表示未知）
     pub event_date: String,
+    /// 展示用日期（`YYYY-MM-DD`）：事件发生日优先，没有则退到报道日
+    ///
+    /// 与 `event_date` 分开保存，前端才能把"原文写明的日期"和"只是报道日"
+    /// 区分开（后者淡化显示并给出说明）。查询里已做时区换算，直接可显示。
+    pub display_date: String,
     /// 客观事实一句话
     pub fact: String,
     /// 原文片段（证据）
@@ -8812,5 +8834,60 @@ mod tests {
             "来源计数取全量，不受 per_feed 的展示上限影响"
         );
         assert_eq!(out.sources[0].industry, None, "没有打标时不应编出一个行业");
+    }
+
+    /// 事件列表的展示日期：事件日缺失时退到报道日，排序用同一口径
+    ///
+    /// 抽取层六成事件拿不到 `event_date`（快讯几乎不写日期）。若列表直接显示它，
+    /// 每个实体分组底部都会堆一片「日期未知」；而只改显示、不改排序，又会出现
+    /// "显示今天却排在 2026-01-01 下面"。这条测试同时锁住这两件事。
+    ///
+    /// 用例里没有真实文章（`article_id` 指向不存在的行），走的是"回退到入库日"
+    /// 那一支；`localtime` 换算与报道日优先已在真实库上核对过。
+    #[tokio::test]
+    async fn timeline_display_date_falls_back_and_sorts_by_it() {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        create_tables(&pool).await.expect("建表失败");
+        sqlx::query("INSERT INTO entities (name, entity_type) VALUES ('实体A', 'company')")
+            .execute(&pool)
+            .await
+            .expect("插入实体失败");
+        // 外键是开的（sqlx 连接默认开），事件必须挂在一篇真实文章上
+        sqlx::query("INSERT INTO feeds (id, name, url) VALUES (1, '测试源', 'https://e.com/f')")
+            .execute(&pool)
+            .await
+            .expect("插入订阅源失败");
+        sqlx::query(
+            "INSERT INTO articles (id, feed_id, guid, link, title) \
+             VALUES (1, 1, 'g1', 'https://e.com/a', '一篇没有发布时间的文章')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入文章失败");
+        sqlx::query(
+            "INSERT INTO research_events \
+               (article_id, entity_id, event_type, event_date, fact, created_at) \
+             VALUES (1, 1, 'product', '2026-01-01', '有日期的事件', '2026-01-01 12:00:00'), \
+                    (1, 1, 'industry_signal', '', '没有日期的事件', '2026-06-01 12:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入事件失败");
+
+        let rows = ResearchEvent::list_with_context(&pool, 0, None, None, None)
+            .await
+            .expect("查询失败");
+
+        assert_eq!(rows.len(), 2);
+        // 没有事件日的那条排在最前：展示日期退到了入库日 2026-06-01。
+        // 若排序仍用 `event_date`，空串会垫底，这条断言就会失败。
+        assert_eq!(rows[0].event_date, "", "排序应看展示日期而不是原字段");
+        assert_eq!(
+            rows[0].display_date, "2026-06-01",
+            "事件日缺失时应回退到入库日本地日期"
+        );
+        assert_eq!(rows[1].display_date, "2026-01-01", "写明事件日时原样使用");
     }
 }

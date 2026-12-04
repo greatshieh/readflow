@@ -1629,6 +1629,7 @@ mod tests {
             entity_id: 3,
             event_type: "product".to_string(),
             event_date: "2026-10-05".to_string(),
+            display_date: "2026-10-05".to_string(),
             fact: "发布新一代加速卡".to_string(),
             evidence: String::new(),
             source_model: "agnes".to_string(),

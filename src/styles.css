@@ -1966,6 +1966,11 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+/* 回退到报道日的日期：位置与宽度不变，只压一档颜色 */
+.tech-meta-time.is-inferred {
+  opacity: 0.7;
+}
+
 /* 摘要正文 */
 .tech-summary {
   font-size: var(--fs-sm);

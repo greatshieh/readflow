@@ -499,7 +499,8 @@ async function loadTimeline() {
         id: Number(r.id),
         eventType: String(r.event_type ?? ''),
         fact: String(r.fact ?? ''),
-        eventDate: String(r.event_date ?? ''),
+        // 与事件时间线同一口径：原文没写事件日就显示报道日（后端在 display_date 里算好）
+        eventDate: String(r.display_date ?? r.event_date ?? ''),
       }))
       // 后端按时间倒序返回；这里只保留最近 N 条，够"供血"且不让列表压过证据区
       .slice(0, TIMELINE_LIMIT)

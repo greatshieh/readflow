@@ -493,6 +493,14 @@ export interface ResearchEvent {
 
 /** 带上下文的研究事件行（JOIN 实体名与文章标题，时间线展示用） */
 export interface ResearchEventWithContext extends ResearchEvent {
+  /**
+   * 展示用日期（`YYYY-MM-DD`）
+   *
+   * 事件发生日优先，为空时退回报道日（文章发布日 → 入库日），查询里已换算成本地时区。
+   * 与 `event_date` 的区别只在"这个日期是不是原文写明的"：`event_date` 为空即表示
+   * 这一列显示的是报道日，展示时淡化并给出说明。
+   */
+  display_date: string
   /** 实体规范名（如 "字节跳动"） */
   entity_name: string
   /** 来源文章标题（文章可能已被保留策略清理，此时为 null） */

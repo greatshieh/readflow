@@ -143,6 +143,7 @@ const MAX_CONTENT_CHARS: usize = 8000;
 ///
 /// # 参数
 /// * `title` - 文章标题
+/// * `published` - 文章发布日（`YYYY-MM-DD`，空串表示未知）——相对时间折算的基准
 /// * `content` - 纯文本正文（调用方已做 HTML 剥离与截断）
 /// * `event_types` - 生效的事件类型枚举（预设领域并集 + 自定义类型）
 /// * `known` - 已知实体清单段落（见 `research::aliases::render_known`），空串表示跳过
@@ -151,6 +152,7 @@ const MAX_CONTENT_CHARS: usize = 8000;
 /// 完整提示词
 fn build_extract_prompt(
     title: &str,
+    published: &str,
     content: &str,
     event_types: &[String],
     known: &str,
@@ -171,6 +173,14 @@ fn build_extract_prompt(
     // 这段是"自动不分裂"的主路径——模型看到清单就会照抄规范名，
     // 归一化随即命中已有实体，`aliases` 自动累积（见 research::aliases 模块头）。
     let known_section = render_known_section(known);
+    // 发布日期是相对时间折算的基准：「昨日」「上周五」「三天前」这类写法要靠它
+    // 才落得成绝对日期。空串时整行不出现——没有基准就别摆一个空的参照物，
+    // 模型只会更倾向于自己编一个日期。
+    let published_line = if published.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n发布日期：{}", published.trim())
+    };
     format!(
         "你是一名严格的信息抽取员，负责从行业与公司研究类文章中抽取结构化事件。\
 你不是分析师：禁止概括、禁止情绪判断、禁止推测，只抽取原文明确陈述的事实。\
@@ -180,7 +190,9 @@ fn build_extract_prompt(
    {enum_list}
 2. fact 是一句客观事实（50字以内），不得改写为评价或概括
 3. evidence 必须是原文中连续的片段（原样复制，不得超过60字），用于溯源
-4. event_date 为事件发生日期（YYYY-MM-DD）；原文未明确提到日期时留空字符串
+4. event_date 为事件发生日期（YYYY-MM-DD）。文中写「昨日」「今日」「本周一」「三天前」\
+「上季度」这类相对时间时，**按文末给出的文章发布日期折算成绝对日期**；\
+只有全文完全没有时间线索时才留空字符串
 5. canonical_name 为实体规范名（用最通用的完整名称）；\
 aliases 列出文中出现的其他写法；entity_type 从 company/person/product/industry/other 中选择。\
 **aliases 只收同一实体的其他写法**（音译、缩写、全称、旧名）；\
@@ -209,22 +221,22 @@ revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值�
 \"financial_metrics\": [[\"metric_key\", \"metric_value\"]}}]}}
 
 示例：
-文章：OpenAI 宣布以 30 亿美元收购 io Devices，CEO 奥特曼称将进军硬件领域。
+文章（发布于 2025-04-10）：OpenAI 宣布以 30 亿美元收购 io Devices，CEO 奥特曼称将进军硬件领域。
 输出：{{\"events\": [{{\"canonical_name\": \"OpenAI\", \"aliases\": [], \
-\"entity_type\": \"company\", \"event_type\": \"{ex_a}\", \"event_date\": \"\", \
+\"entity_type\": \"company\", \"event_type\": \"{ex_a}\", \"event_date\": \"2025-04-10\", \
 \"fact\": \"OpenAI 以30亿美元收购io Devices\", \
 \"evidence\": \"OpenAI 宣布以 30 亿美元收购 io Devices\", \
 \"sentiment\": \"positive\", \"sentiment_confidence\": 0.9, \
 \"financial_metrics\": [[\"acquisition_price\", \"30亿美元\"]}}, \
 {{\"canonical_name\": \"OpenAI\", \"aliases\": [], \"entity_type\": \"company\", \
-\"event_type\": \"{ex_b}\", \"event_date\": \"\", \
+\"event_type\": \"{ex_b}\", \"event_date\": \"2025-04-10\", \
 \"fact\": \"OpenAI 将进军硬件领域\", \"evidence\": \"奥特曼称将进军硬件领域\", \
 \"sentiment\": \"neutral\", \"sentiment_confidence\": 0.7, \
 \"financial_metrics\": []}}]}}
 
 现在处理以下文章。
 
-标题：{title}
+标题：{title}{published_line}
 
 正文：
 {content}"
@@ -350,16 +362,35 @@ pub async fn extract_article(
         text
     };
 
+    // 相对时间折算的基准：用本地日期（与界面显示一致）。按 UTC 取会在晚上发布的
+    // 文章上整体差一天，而「昨日」正是最容易差在这一天上。
+    let published = article
+        .published_at
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default();
+
     let prompt = if let Some(custom) = custom_extract_prompt {
+        // 自定义提示词里通常没写「发布日期」这一行，但模型仍可用它折算相对时间；
+        // 用户自己写的要求与这一行并存，不冲突。
+        let published_line = if published.is_empty() {
+            String::new()
+        } else {
+            format!("\n发布日期：{}", published)
+        };
         format!(
-            "{}{}\n\n现在处理以下文章。\n\n标题：{}\n\n正文：\n{}",
+            "{}{}\n\n现在处理以下文章。\n\n标题：{}{}\n\n正文：\n{}",
             custom,
             render_known_section(known),
             article.title,
+            published_line,
             truncated
         )
     } else {
-        build_extract_prompt(&article.title, &truncated, effective, known)
+        build_extract_prompt(&article.title, &published, &truncated, effective, known)
     };
     let raw_output = ai::chat_completion(provider, &prompt, Some(0.1)).await?;
 
@@ -648,11 +679,32 @@ mod tests {
     /// 提示词里的三件事缺一不可——枚举清单、禁止自造、枚举外用中文。
     #[test]
     fn prompt_pins_financial_metric_keys() {
-        let prompt = build_extract_prompt("标题", "正文", &[], "");
+        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "");
         assert!(prompt.contains("revenue_growth"), "应列出标准键");
         assert!(prompt.contains("market_cap"));
         assert!(prompt.contains("不要自造新键"));
         assert!(prompt.contains("直接用中文写指标名"), "枚举外应保留为中文");
+    }
+
+    /// 相对时间必须有折算基准
+    ///
+    /// 抽取层六成事件拿不到 `event_date`：快讯几乎全用「昨日」「本周一」这类
+    /// 相对写法，而旧提示词只说"未明确提到就留空"，示例里两条事件也把
+    /// `event_date` 写成空串——等于在教模型留空。发布日期是唯一能把相对时间
+    /// 落成绝对日期的基准，示例必须示范一个真实日期。
+    #[test]
+    fn prompt_anchors_relative_dates() {
+        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "");
+        assert!(prompt.contains("发布日期：2026-12-04"), "应传入折算基准");
+        assert!(prompt.contains("折算成绝对日期"));
+        assert!(
+            !prompt.contains("\"event_date\": \"\""),
+            "示例不应示范空日期"
+        );
+
+        // 没有发布日时整行不出现，不摆一个空的参照物
+        let bare = build_extract_prompt("标题", "", "正文", &[], "");
+        assert!(!bare.contains("发布日期："));
     }
 
     /// 构造一条测试事件（仅填充 `is_significant` 关心的字段）

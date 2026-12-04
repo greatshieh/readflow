@@ -140,7 +140,11 @@
                       <div class="tech-card-body">
                         <h5 class="tech-card-title">{{ ev.fact }}</h5>
                         <div class="tech-meta">
-                          <span class="tech-meta-time">{{ ev.event_date || '日期未知' }}</span>
+                          <span
+                            class="tech-meta-time"
+                            :class="{ 'is-inferred': !ev.event_date }"
+                            :title="ev.event_date ? undefined : '原文未写明事件发生日期，这里显示的是报道日期'"
+                          >{{ ev.display_date || '日期未知' }}</span>
                           <span class="badge" :class="`type-${ev.event_type}`">
                             {{ typeLabel(ev.event_type) }}
                           </span>
@@ -417,17 +421,16 @@ function pad2(n: number): string {
  * 近期事件按「事件类型」分组，组内按日期倒序
  *
  * # 为什么在前端分组
- * `events` 已是 `getEntityEvents` 拉回的完整列表（含 event_type / event_date），
+ * `events` 已是 `getEntityEvents` 拉回的完整列表（含 event_type / display_date），
  * 分组只是换个展示顺序，**不需要任何新增查询**——这与项目「零新增请求」的边界一致。
  *
  * # 排序规则
  * 组间：保持后端返回的顺序（即按该类型的最新事件聚在一起，语义稳定，
- * 不做二次排序以免与用户对"主要类型"的直觉错位）；组内：`event_date` 倒序，
- * 日期为空的事件排在最后（空值统一兜底成空串，避免 `''` 排在最前）。
+ * 不做二次排序以免与用户对"主要类型"的直觉错位）；组内：`display_date` 倒序。
  *
  * # 日期解析
- * `event_date` 形如 `YYYY-MM-DD`（可能为空）。用字符串比较即可——
- * 该格式字典序与时间序一致，无需 `new Date()`（避免时区把日期偏移一天）。
+ * `display_date` 形如 `YYYY-MM-DD`（后端已把缺事件日的行回退到报道日）。
+ * 用字符串比较即可——该格式字典序与时间序一致，无需 `new Date()`（避免时区把日期偏移一天）。
  */
 const groupedEvents = computed(() => {
   const map = new Map<string, ResearchEventWithContext[]>()
@@ -440,7 +443,9 @@ const groupedEvents = computed(() => {
   return Array.from(map.entries()).map(([type, items]) => ({
     type,
     label: typeLabel(type),
-    items: items.slice().sort((a, b) => (b.event_date ?? '').localeCompare(a.event_date ?? ''))
+    items: items
+      .slice()
+      .sort((a, b) => (b.display_date || '').localeCompare(a.display_date || ''))
   }))
 })
 
