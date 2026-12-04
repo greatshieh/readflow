@@ -99,6 +99,25 @@ const MAX_SUMMARY_CHARS: usize = 260;
 ///
 /// 24px 字号下每行 38 字，两行装得下「主体 + 数字 + 对谁」。
 const MAX_FACT_CHARS: usize = 46;
+/// 国内市场主线上限（字）
+///
+/// 27px 字号下每行 33 字，两句以内正好。这是一句判断，不是一段分析——写到
+/// 60 字以上就该拆成 facts 里的一条。
+const MAX_DOMESTIC_HEADLINE_CHARS: usize = 60;
+/// 国内市场事实条数上限
+const MAX_DOMESTIC_FACTS: usize = 3;
+/// 中文素材少于这个数就不再尝试单独归纳国内市场
+///
+/// 十来篇撑不起一段「国内主线」，硬写出来的只会是某一条研报的复述。低于这个
+/// 量时宁可图上的这一块直接不出现，也不给读者一句似是而非的判断。
+const MIN_ZH_ARTICLES: usize = 20;
+/// 补写国内市场时送模型的中文文章上限
+///
+/// 这一轮只要一段话、三条事实，素材不必铺满：60 篇 × 240 字约 1.5 万字，
+/// 是主调用预算的十分之一，换来的是「主调用漏掉国内」时还有一次机会。
+const DOMESTIC_MAX_ARTICLES: usize = 60;
+/// 补写国内市场时每篇摘要的长度（字）
+const DOMESTIC_SUMMARY_INPUT: usize = 240;
 /// 兜底分组的桶名
 const OTHER: &str = "其他";
 /// 降级时单个主题展示的标题条数
@@ -128,6 +147,26 @@ pub struct ShareCardTopic {
     pub facts: Vec<String>,
 }
 
+/// 国内市场（A 股）当天的关注点
+///
+/// # 为什么要单列一块
+/// 主线的取舍按「当天最主要的共振点」排，海外大事（央行、巨头、加密资产）天然
+/// 更响，3–5 条要点与 2–4 个主题很容易被占满，国内一条也进不去。素材其实够
+/// （财经媒体与券商研报占了窗口里的一大半），缺的是**配额**——所以给它单独的
+/// 结构，而不是指望模型在同一个列表里雨露均沾。
+///
+/// # 为什么只写判断与数字，不写分析
+/// 图上这一块是「读者扫一眼知道国内昨天怎么走」，不是一段策略报告。方向 +
+/// 两三条带数字的事实，足够了；写长会和下面的主题段落撞在一起。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareCardDomestic {
+    /// 一句主线（涨跌 / 缩量放量 / 结构分化）
+    pub headline: String,
+    /// 2–3 条带数字的事实（指数成交 / 资金面 / 政策 / 板块）
+    pub facts: Vec<String>,
+}
+
 /// 图上的统计（只给弹窗用，不画到图上）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,6 +191,13 @@ pub struct ShareCard {
     /// 导语（一句结论，可为空）
     pub lead: String,
     pub highlights: Vec<ShareCardHighlight>,
+    /// 国内市场关注点
+    ///
+    /// `default` 是给存档用的：12-03 之前落的那几期 JSON 里没有这个字段，
+    /// 缺了它整条存档就解析不出来——用户点开就是一张空白图，而不是「少一块」。
+    /// 它同时表达真实语义：模型判断中文素材撑不起一段主线时，这块本来就不该有。
+    #[serde(default)]
+    pub domestic: Option<ShareCardDomestic>,
     pub topics: Vec<ShareCardTopic>,
     pub stats: ShareCardStats,
     /// 是否真的用上了模型
@@ -168,6 +214,13 @@ struct DayArticle {
     feed_id: i64,
     #[allow(dead_code)]
     feed_name: String,
+    /// 是否中文素材
+    ///
+    /// 不来自 SQL：库里没有语言字段，而「标题里有没有汉字」这件事在 Rust 侧判断
+    /// 比在库里可靠得多（SQLite 没有正则，靠 `GLOB` 蹭字符区间既慢又难读）。
+    /// 用途只有一个——把素材分成两栏，让模型知道哪些能用来写国内市场。
+    #[sqlx(default)]
+    is_zh: bool,
 }
 
 /// 模型返回的结构（原样解析，清洗在 [`parse_draft`] 里）
@@ -181,6 +234,18 @@ struct RawDraft {
     highlights: Vec<RawHighlight>,
     #[serde(default)]
     topics: Vec<RawTopic>,
+    /// 主调用可能不给这块（模型漏答 / 中文素材里确实没有国内市场内容）
+    #[serde(default)]
+    domestic: Option<RawDomestic>,
+}
+
+/// 模型返回的国内市场块
+#[derive(Debug, Deserialize)]
+struct RawDomestic {
+    #[serde(default)]
+    headline: String,
+    #[serde(default)]
+    facts: Vec<String>,
 }
 
 /// 模型返回的一条要点
@@ -208,6 +273,7 @@ struct Draft {
     title: String,
     lead: String,
     highlights: Vec<ShareCardHighlight>,
+    domestic: Option<ShareCardDomestic>,
     topics: Vec<ShareCardTopic>,
 }
 
@@ -251,6 +317,7 @@ pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, Strin
             title: String::new(),
             lead: String::new(),
             highlights: Vec::new(),
+            domestic: None,
             topics: Vec::new(),
             stats: ShareCardStats {
                 articles: 0,
@@ -273,6 +340,7 @@ pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, Strin
                     title: draft.title,
                     lead: draft.lead,
                     highlights: draft.highlights,
+                    domestic: draft.domestic,
                     topics: draft.topics,
                     stats: ShareCardStats {
                         articles: rows.len() as i64,
@@ -316,7 +384,7 @@ async fn fetch_window_articles(
     pool: &SqlitePool,
     day: chrono::NaiveDate,
 ) -> Result<Vec<DayArticle>, String> {
-    sqlx::query_as::<_, DayArticle>(
+    let rows = sqlx::query_as::<_, DayArticle>(
         r#"
         WITH ranked AS (
             SELECT a.id AS aid,
@@ -345,7 +413,31 @@ async fn fetch_window_articles(
     .bind(MAX_ARTICLES as i64)
     .fetch_all(pool)
     .await
-    .map_err(|e| format!("读取昨天的文章失败: {e}"))
+    .map_err(|e| format!("读取昨天的文章失败: {e}"))?;
+
+    // 语言标记在取回之后补：它是素材的**用途属性**，不是库里的事实。
+    // 放在 SQL 里会让这条查询多一个与筛选无关的输出列，测试也得跟着造列。
+    Ok(rows
+        .into_iter()
+        .map(|mut r| {
+            r.is_zh = has_cjk(&r.title);
+            r
+        })
+        .collect())
+}
+
+/// 文本里是否含汉字
+///
+/// 判据只用标题：中文源的标题几乎必然含汉字，英文源（含 Twitter / YouTube）
+/// 几乎必然不含。混合标题（英文源偶尔转中文）按中文算——它确实能提供国内视角
+/// 的材料，误判的代价只是多一篇素材进中文栏。
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+        )
+    })
 }
 
 /// 读回某一期的存档
@@ -477,18 +569,112 @@ async fn compose_with_ai(
     // 一样"由存档负责，这里只是让首次生成更稳、重跑时不会面目全非。
     let raw = ai::chat_completion(provider, &prompt, Some(0.0)).await?;
     let corpus = number_corpus(rows);
-    parse_draft(&raw, &corpus, coverage)
-        .ok_or_else(|| "模型返回的内容无法解析成日报结构".to_string())
+    let mut draft = parse_draft(&raw, &corpus, coverage)
+        .ok_or_else(|| "模型返回的内容无法解析成日报结构".to_string())?;
+
+    // 主调用没写国内市场：用中文素材单独补一轮。
+    //
+    // # 为什么不重跑整份提示词
+    // temperature 0 下同一份材料多半给出同一份取舍，重跑一次既多花一倍 token，
+    // 又可能把已经合格的标题与要点换掉。这一轮只发中文素材、只讨一段话，
+    // 预算约为主调用的十分之一，失败也只是少一块（图上不留空壳）。
+    if draft.domestic.is_none() {
+        draft.domestic = compose_domestic(provider, rows, &corpus, coverage).await;
+    }
+    Ok(draft)
+}
+
+/// 只用中文素材补写国内市场块
+///
+/// 返回 `None` 的三种情况都是正常的：中文素材不够 [`MIN_ZH_ARTICLES`]、调用失败、
+/// 或模型认为素材里没有可写的国内市场内容。调用方一律当作「这块不出现」。
+async fn compose_domestic(
+    provider: &AIProvider,
+    rows: &[DayArticle],
+    corpus: &str,
+    coverage: &str,
+) -> Option<ShareCardDomestic> {
+    let zh: Vec<&DayArticle> = rows.iter().filter(|r| r.is_zh).take(DOMESTIC_MAX_ARTICLES).collect();
+    if zh.len() < MIN_ZH_ARTICLES {
+        return None;
+    }
+    let prompt = build_domestic_prompt(&zh, coverage);
+    let raw = ai::chat_completion(provider, &prompt, Some(0.0)).await.ok()?;
+    parse_domestic(&raw, corpus)
 }
 
 /// 拼装提示词
 ///
-/// 每篇给「标题 + 摘要前 600 字」：写要点需要主体、数字与时间，只有标题不够；
+/// 每篇给「标题 + 摘要前 420 字」：写要点需要主体、数字与时间，只有标题不够；
 /// 全文送进去则必然超预算。摘要为空时只给标题并让模型自己判断信息量——
 /// 硬凑出来的要点比空白更难发现。
+///
+/// # 为什么素材要分两栏
+/// 国内市场那一块只许取自中文素材。要让模型「知道哪些是中文素材」，最省事的
+/// 办法是在提示词里分开——比让它靠标题语言自己猜稳，也省得它在英文源里找
+/// 「中国」两个字拼出一段二手评论。
 fn build_prompt(rows: &[DayArticle], coverage: &str) -> String {
+    let zh: Vec<&DayArticle> = rows.iter().filter(|r| r.is_zh).collect();
+    let en: Vec<&DayArticle> = rows.iter().filter(|r| !r.is_zh).collect();
+
     let mut list = String::with_capacity(rows.len() * 220);
-    for (idx, r) in rows.iter().enumerate() {
+    if !zh.is_empty() {
+        list.push_str(&format!("【中文素材】（{} 篇）\n", zh.len()));
+        push_articles(&mut list, &zh);
+        list.push('\n');
+    }
+    if !en.is_empty() {
+        list.push_str(&format!("【外文素材】（{} 篇）\n", en.len()));
+        push_articles(&mut list, &en);
+        list.push('\n');
+    }
+
+    format!(
+        "你是一位资深行业研究员，正在为「要闻晨报」写一份面向同行的综述。\n\
+         覆盖范围：{coverage}（共 {count} 篇，其中中文素材 {zh} 篇、外文素材 {en} 篇）。\n\n\
+         下面是这批文章的标题与摘要：\n{list}\n\
+         请完成五件事，只输出 JSON：\n\
+         1) title：一句话标题，点出这一天最主要的共振点，不超过 {max_title} 字；\n\
+         2) lead：一句话结论，不超过 {max_lead} 字；\n\
+         3) highlights：3–5 条当天最值得知道的要点，每条 60–{max_hl} 字，按重要性排序，\
+         level 取值只能是 high / medium / low；\n\
+         4) topics：2–4 个主题，把内容相近的文章聚在一起，\
+         每个主题含 name（不超过 {max_topic} 字）、summary（3–4 句）、\
+         facts（2–5 条带数字的关键事实，每条不超过 {max_fact} 字）；\n\
+         5) domestic：国内市场（A 股）当天的关注点，**只能取自【中文素材】**，\
+         结构为 {{\"headline\":\"...\",\"facts\":[\"...\"]}}：\n\
+         · headline：一句话点出当天国内主线，不超过 {max_dh} 字，写清方向\
+         （涨跌、缩量还是放量、结构分化在哪），不要写“值得关注”“需留意”这类空话；\n\
+         · facts：2–{max_df} 条带数字的事实，每条不超过 {max_fact} 字，\
+         至少覆盖下面两类：指数与成交（点位、涨跌幅、成交额）、资金面（北向、两融、ETF）、\
+         政策与监管（会议、文件、表态）、板块与个股（领涨领跌、龙头动作）；\n\
+         · 中文素材里没有对应的内容就给空数组，不要用外文素材里的说法拼凑。\n\n\
+         硬约束：\n\
+         - 这是**成品文字**：不要写来源、媒体名、「据 XX 报道」「相关报道」这类字样，\
+         也不要输出编号、引用或参考文献；\n\
+         - 只能依据上述材料，材料没写的数据一律不提；\n\
+         - 不要输出 Markdown 代码块或任何解释文字，直接输出 JSON：\n\
+         {{\"title\":\"...\",\"lead\":\"...\",\"highlights\":[{{\"level\":\"high\",\"text\":\"...\"}}],\
+         \"domestic\":{{\"headline\":\"...\",\"facts\":[\"...\"]}},\
+         \"topics\":[{{\"name\":\"...\",\"summary\":\"...\",\"facts\":[\"...\"]}}]}}",
+        coverage = coverage,
+        count = rows.len(),
+        zh = zh.len(),
+        en = en.len(),
+        list = list,
+        max_title = MAX_TITLE_CHARS,
+        max_lead = MAX_LEAD_CHARS,
+        max_hl = MAX_HIGHLIGHT_CHARS,
+        max_topic = MAX_TOPIC_NAME_CHARS,
+        max_fact = MAX_FACT_CHARS,
+        max_dh = MAX_DOMESTIC_HEADLINE_CHARS,
+        max_df = MAX_DOMESTIC_FACTS,
+    )
+}
+
+/// 往素材列表里追加一组文章（编号组内从 1 开始）
+fn push_articles(list: &mut String, group: &[&DayArticle]) {
+    for (idx, r) in group.iter().enumerate() {
         list.push_str(&format!("{}. {}\n", idx + 1, r.title.trim()));
         let summary = plain_text(&r.summary);
         if !summary.is_empty() {
@@ -498,32 +684,42 @@ fn build_prompt(rows: &[DayArticle], coverage: &str) -> String {
             ));
         }
     }
+}
+
+/// 补写国内市场块的提示词
+///
+/// 只给中文素材、只要一段话。措辞与主提示词的第 5 项保持一致——两处口径不同
+/// 会让「第一次漏了、第二次补上」的这块和主调用产的截然两种写法。
+fn build_domestic_prompt(rows: &[&DayArticle], coverage: &str) -> String {
+    let mut list = String::with_capacity(rows.len() * 200);
+    for (idx, r) in rows.iter().enumerate() {
+        list.push_str(&format!("{}. {}\n", idx + 1, r.title.trim()));
+        let summary = plain_text(&r.summary);
+        if !summary.is_empty() {
+            list.push_str(&format!(
+                "   摘要：{}\n",
+                clip(&summary, DOMESTIC_SUMMARY_INPUT)
+            ));
+        }
+    }
     format!(
-        "你是一位资深行业研究员，正在为「要闻晨报」写一份面向同行的综述。\n\
-         覆盖范围：{coverage}（共 {count} 篇，编号 1–{count}）。\n\n\
-         下面是这批文章的标题与摘要：\n{list}\n\
-         请完成四件事，只输出 JSON：\n\
-         1) title：一句话标题，点出这一天最主要的共振点，不超过 {max_title} 字；\n\
-         2) lead：一句话结论，不超过 {max_lead} 字；\n\
-         3) highlights：3–5 条当天最值得知道的要点，每条 60–{max_hl} 字，按重要性排序，\
-         level 取值只能是 high / medium / low；\n\
-         4) topics：2–4 个主题，把内容相近的文章聚在一起，\
-         每个主题含 name（不超过 {max_topic} 字）、summary（3–4 句）、\
-         facts（2–5 条带数字的关键事实，每条不超过 {max_fact} 字）。\n\n\
-         硬约束：\n\
-         - 这是**成品文字**：不要写来源、媒体名、「据 XX 报道」「相关报道」这类字样，\
-         也不要输出编号、引用或参考文献；\n\
-         - 只能依据上述材料，材料没写的数据一律不提；\n\
-         - 不要输出 Markdown 代码块或任何解释文字，直接输出 JSON：\n\
-         {{\"title\":\"...\",\"lead\":\"...\",\"highlights\":[{{\"level\":\"high\",\"text\":\"...\"}}],\
-         \"topics\":[{{\"name\":\"...\",\"summary\":\"...\",\"facts\":[\"...\"]}}]}}",
+        "你是一位 A 股策略研究员。下面是 {coverage} 的国内财经素材（共 {count} 篇）。\n\n\
+         {list}\n\
+         请只依据这些素材，写一段国内市场回顾，只输出 JSON：\n\
+         {{\"headline\":\"...\",\"facts\":[\"...\"]}}\n\n\
+         要求：\n\
+         - headline：一句话点出当天国内主线，不超过 {max_dh} 字，写清方向\
+         （涨跌、缩量还是放量、结构分化在哪），不要写“值得关注”“需留意”这类空话；\n\
+         - facts：2–{max_df} 条带数字的事实，每条不超过 {max_fact} 字，\
+         至少覆盖两类：指数与成交、资金面（北向、两融、ETF）、政策与监管、板块与个股；\n\
+         - 不要写来源、媒体名、「据 XX 报道」；材料没写的数据一律不提；\n\
+         - 素材里确实没有国内市场的内容时，facts 返回空数组；\n\
+         - 不要输出 Markdown 代码块或任何解释文字。",
         coverage = coverage,
         count = rows.len(),
         list = list,
-        max_title = MAX_TITLE_CHARS,
-        max_lead = MAX_LEAD_CHARS,
-        max_hl = MAX_HIGHLIGHT_CHARS,
-        max_topic = MAX_TOPIC_NAME_CHARS,
+        max_dh = MAX_DOMESTIC_HEADLINE_CHARS,
+        max_df = MAX_DOMESTIC_FACTS,
         max_fact = MAX_FACT_CHARS,
     )
 }
@@ -611,8 +807,44 @@ fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
         title,
         lead,
         highlights,
+        domestic: clean_domestic(parsed.domestic, corpus),
         topics,
     })
+}
+
+/// 解析二次调用（只写国内市场）的返回
+fn parse_domestic(raw: &str, corpus: &str) -> Option<ShareCardDomestic> {
+    let json = extract_json(raw)?;
+    let parsed: RawDomestic = serde_json::from_str(json).ok()?;
+    clean_domestic(Some(parsed), corpus)
+}
+
+/// 清洗国内市场块
+///
+/// 三条规则，缺一不可：
+/// 1. **没有事实就不出块**——只有一句「缩量整理、结构分化」而没有数字支撑，
+///    读者无从判断这是真的还是模型的套话；图上少一块，好过多一句空话。
+/// 2. facts 逐条裁长并做数字接地，剩下的才留；数字对不上素材的整条丢弃
+///    （与要点、主题事实同一把尺子，不能这块松一档）。
+/// 3. headline 不做数字校验：它是方向判断，「缩量」「结构分化」这类词天然
+///    不带数，硬校验会把合格的判断整句扔掉。
+fn clean_domestic(raw: Option<RawDomestic>, corpus: &str) -> Option<ShareCardDomestic> {
+    let raw = raw?;
+    let headline = strip_attribution(&clip(&raw.headline, MAX_DOMESTIC_HEADLINE_CHARS));
+    if headline.is_empty() {
+        return None;
+    }
+    let facts: Vec<String> = raw
+        .facts
+        .iter()
+        .map(|f| strip_attribution(&clip(f, MAX_FACT_CHARS)))
+        .filter(|f| !f.is_empty() && numbers_grounded(f, corpus))
+        .take(MAX_DOMESTIC_FACTS)
+        .collect();
+    if facts.is_empty() {
+        return None;
+    }
+    Some(ShareCardDomestic { headline, facts })
 }
 
 /// 剥掉正文开头的电头
@@ -734,6 +966,7 @@ async fn fallback(
         title: format!("{coverage}收录 {} 篇", rows.len()),
         lead: String::new(),
         highlights: Vec::new(),
+        domestic: None,
         stats: ShareCardStats {
             articles: rows.len() as i64,
             feeds,
@@ -972,7 +1205,72 @@ mod tests {
             summary: summary.into(),
             feed_id: 1,
             feed_name: "测试源".into(),
+            is_zh: has_cjk(title),
         }
+    }
+
+    /// 语言判定只看标题里的汉字：中文源一定有，英文源一定没有
+    ///
+    /// 判错的代价不对称——把英文源当中文只是多一篇素材进国内栏，
+    /// 反过来会让中文源被排除在国内市场之外。所以区间给宽，只认汉字本体。
+    #[test]
+    fn has_cjk_detects_chinese_titles() {
+        assert!(has_cjk("沪指缩量收跌 0.42%"));
+        assert!(has_cjk("东方财富：券商晨报"));
+        assert!(!has_cjk("Nvidia unveils next-gen GPU"));
+        assert!(!has_cjk(""));
+        // 全角标点与间隔号不是汉字，不能被当成中文证据
+        assert!(!has_cjk("—— · “ ”"));
+    }
+
+    /// 国内市场块只保留数字有出处的事实，没有事实就整块不出
+    #[test]
+    fn domestic_keeps_only_grounded_facts() {
+        let corpus = normalize_digits("沪指收跌0.42%，两市成交1.18万亿元。");
+        let raw = |headline: &str, facts: Vec<&str>| RawDomestic {
+            headline: headline.into(),
+            facts: facts.into_iter().map(|s| s.to_string()).collect(),
+        };
+
+        let kept = clean_domestic(
+            Some(raw(
+                "沪指缩量收跌",
+                vec!["沪指跌 0.42%，两市成交 1.18 万亿元", "北向资金净卖出 37 亿元"],
+            )),
+            &corpus,
+        )
+        .expect("应保留有据可查的那一条");
+        assert_eq!(kept.facts.len(), 1, "37 亿在素材里找不到，必须丢掉");
+        assert!(kept.facts[0].contains("1.18"));
+
+        // 全部对不上素材 → 整块丢弃，不留一句没有数字支撑的主线
+        assert!(clean_domestic(
+            Some(raw("沪指缩量收跌", vec!["北向资金净卖出 37 亿元"])),
+            &corpus
+        )
+        .is_none());
+        // 没有事实 / 没有主线的块同样不出
+        assert!(clean_domestic(Some(raw("沪指缩量收跌", vec![])), &corpus).is_none());
+        assert!(clean_domestic(Some(raw("", vec!["沪指跌 0.42%"])), &corpus).is_none());
+    }
+
+    /// 素材必须分栏，且中文在前
+    ///
+    /// 模型是按顺序读提示词的：先看到国内素材，写 domestic 时才会想到它。
+    #[test]
+    fn prompt_splits_domestic_material() {
+        let rows = vec![
+            row("Fed holds rates steady", ""),
+            row("沪指缩量收跌，两市成交 1.18 万亿", ""),
+        ];
+        let prompt = build_prompt(&rows, "12-02 全天");
+        assert!(prompt.contains("【中文素材】（1 篇）"));
+        assert!(prompt.contains("【外文素材】（1 篇）"));
+        assert!(prompt.contains("domestic"));
+        assert!(
+            prompt.find("【中文素材】").unwrap() < prompt.find("【外文素材】").unwrap(),
+            "中文素材应排在前面"
+        );
     }
 
     /// PNG 头（base64 的 "iVBORw0KGgo="）能还原出 8 字节签名
@@ -1265,6 +1563,7 @@ mod tests {
             title: "标题".into(),
             lead: String::new(),
             highlights: Vec::new(),
+            domestic: None,
             topics: vec![ShareCardTopic {
                 name: "半导体与设备".into(),
                 summary: String::new(),

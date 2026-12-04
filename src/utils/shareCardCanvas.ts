@@ -8,8 +8,9 @@
  * 三者天然一致。
  *
  * # 版式：日报体例
- * 标题（主线）→ 导语（一句结论）→ 要点（重点 / 关注 / 留意）→ 主题
- * （主题名 + 段落 + 带数字的事实）。与阅读区里的日报同构，读到哪一段都认得。
+ * 标题（主线）→ 导语（一句结论）→ 要点（重点 / 关注 / 留意）→ 国内市场
+ * （一句方向判断 + 带数字的事实）→ 主题（主题名 + 段落 + 带数字的事实）。
+ * 与阅读区里的日报同构，读到哪一段都认得。
  * 图上**不出现来源**：媒体名、"据 XX 报道"、引用编号一概没有——这是一份
  * 成品文字，不是一份索引。
  *
@@ -48,6 +49,16 @@ export interface ShareCardTopic {
   facts: string[]
 }
 
+/**
+ * 国内市场关注点
+ *
+ * 与主题不同：主题是「哪几件事」，这块是「国内昨天怎么走」——一句方向判断
+ * 加两三条带数字的事实。它单独成块，是因为海外大事会占满要点与主题的配额。
+ */
+export interface ShareCardDomestic {
+  headline: string
+  facts: string[]
+}
 
 export interface ShareCardStats {
   articles: number
@@ -64,6 +75,8 @@ export interface ShareCard {
   title: string
   lead: string
   highlights: ShareCardHighlight[]
+  /** 国内市场块；模型判断素材撑不起一段主线时可能不存在（旧存档也没有） */
+  domestic?: ShareCardDomestic | null
   topics: ShareCardTopic[]
   stats: ShareCardStats
   aiUsed: boolean
@@ -81,6 +94,13 @@ export interface ShareCard {
  */
 const SLOGAN = '从信息流，到判断'
 
+/**
+ * 国内市场块的眉标
+ *
+ * 写「国内市场」而不是「A 股」：这张图会在朋友圈被非专业读者看到，
+ * 后者要先知道 A 股是什么。
+ */
+const DOMESTIC_LABEL = '国内市场'
 
 /** 配色：与报告/应用同一套中性阶，主色只做强调，不铺面 */
 const C = {
@@ -138,6 +158,19 @@ const M = {
   /** 要点标签字号、与正文的间距 */
   hlLabelSize: 20,
   hlLabelGap: 18,
+  /** 上一条要点 → 国内市场标签
+      与 ruleGap 相当：这是一个换节的位置，隔断要比条目间距（40）明显更大，
+      否则读者会把它当成又一条要点。 */
+  domesticGap: 54,
+  domesticLabelSize: 20,
+  /** 标签 → 主线首行
+      42 比「标签字号 + 行高」略紧：标签是这块的眉标，不该和判断句平起平坐。 */
+  domesticLabelToHeadline: 42,
+  /** 主线：比主题段落（26/400）重一档，因为它是判断而不是叙述 */
+  domesticHeadlineSize: 27,
+  domesticHeadlineLh: 46,
+  /** 主线 → 首条事实 */
+  domesticHeadlineToFacts: 22,
   /** 要点块 → 主题分隔线 */
   ruleGap: 54,
   /** 分隔线 → 第一个主题名基线 */
@@ -340,6 +373,8 @@ type Op =
       lines: string[]
     }
   | { kind: 'rule'; y: number }
+  | { kind: 'domesticLabel'; y: number }
+  | { kind: 'domesticHeadline'; y: number; lines: string[] }
   | { kind: 'topicName'; y: number; text: string }
   | { kind: 'summary'; y: number; lines: string[] }
   | { kind: 'fact'; y: number; lines: string[] }
@@ -396,6 +431,31 @@ export async function drawShareCard(canvas: HTMLCanvasElement, card: ShareCard):
     const lines = wrapWithIndent(ctx, h.text, labelW, CONTENT_W)
     ops.push({ kind: 'highlight', y, label: level.label, color: level.color, indent: labelW, lines })
     y += lines.length * M.hlLh
+  }
+
+  // ── 国内市场：独立一块，排在要点之后、主题之前 ──
+  //
+  // 位置的理由是阅读顺序：上面是「全球发生了什么」，下面是「几件值得展开的事」，
+  // 中间这一块回答「对国内意味着什么」。放进主题里会被淹没，放到最末又会被
+  // 页脚截断阅读节奏。
+  const domestic = card.domestic
+  if (domestic && domestic.headline && domestic.facts.length) {
+    y += M.domesticGap
+    ops.push({ kind: 'domesticLabel', y })
+    y += M.domesticLabelToHeadline
+
+    ctx.font = `600 ${M.domesticHeadlineSize}px ${FONT}`
+    const lines = wrapWithIndent(ctx, domestic.headline, 0, CONTENT_W)
+    ops.push({ kind: 'domesticHeadline', y, lines })
+    y += lines.length * M.domesticHeadlineLh
+
+    domestic.facts.forEach((fact, i) => {
+      y += i === 0 ? M.domesticHeadlineToFacts : M.factGap
+      ctx.font = `400 ${M.factSize}px ${FONT}`
+      const flines = wrapWithIndent(ctx, fact, 0, CONTENT_W - M.factIndent)
+      ops.push({ kind: 'fact', y, lines: flines })
+      y += flines.length * M.factLh
+    })
   }
 
   if (card.topics.length) {
@@ -517,6 +577,32 @@ export async function drawShareCard(canvas: HTMLCanvasElement, card: ShareCard):
         ctx.font = `400 ${M.hlSize}px ${FONT}`
         op.lines.forEach((line, i) =>
           ctx.fillText(line, PAD + (i === 0 ? op.indent : 0), op.y + i * M.hlLh),
+        )
+        break
+      }
+
+      case 'domesticLabel': {
+        // 眉标 + 一条拉到右缘的细线：这块读起来是「一节」，与主题名的竖条标记
+        // 是两种不同的分节方式，不会互相混淆。
+        ctx.textAlign = 'left'
+        ctx.fillStyle = C.accent
+        ctx.font = `600 ${M.domesticLabelSize}px ${FONT}`
+        drawTracked(ctx, DOMESTIC_LABEL, PAD, op.y, 2)
+        ctx.strokeStyle = C.hair
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(PAD + ctx.measureText(DOMESTIC_LABEL).width + 2 * DOMESTIC_LABEL.length + 16, op.y - 7)
+        ctx.lineTo(RIGHT, op.y - 7)
+        ctx.stroke()
+        break
+      }
+
+      case 'domesticHeadline': {
+        ctx.textAlign = 'left'
+        ctx.fillStyle = C.ink
+        ctx.font = `600 ${M.domesticHeadlineSize}px ${FONT}`
+        op.lines.forEach((line, i) =>
+          ctx.fillText(line, PAD, op.y + i * M.domesticHeadlineLh),
         )
         break
       }
