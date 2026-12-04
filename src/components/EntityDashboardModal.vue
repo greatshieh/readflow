@@ -274,6 +274,7 @@ import { useEntitiesStore } from '@/stores/entities'
 import { useEventTypesStore } from '@/stores/eventTypes'
 import { useToastStore } from '@/stores/toast'
 import { entityTypeLabel as labelOf } from '@/utils/entityLabels'
+import { metricLabel } from '@/utils/metricLabel'
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import type { EventSentiment, FinancialData, CrossReferenceEntry, ArticlePreview, ResearchEventWithContext } from '@/types'
 
@@ -501,67 +502,6 @@ function sentClass(s: string): string {
   return `sentiment-${s === 'positive' || s === 'negative' || s === 'neutral' ? s : 'neutral'}`
 }
 
-/**
- * 财务指标键 → 中文标签
- *
- * `metric_key` 由 AI 抽取时自由生成（英文 snake_case，无固定枚举），为保证财务快照区
- * 对中文用户可读，这里维护一份常见键的中文映射。命中即显示中文；未命中（模型产出
- * 的非预期键）回退原键，避免空白或乱码。新增常见键只需在此表补充。
- */
-const METRIC_LABELS: Record<string, string> = {
-  revenue: '营收',
-  revenue_growth: '营收增速',
-  net_revenue: '净营收',
-  sales: '销售额',
-  income: '收入',
-  gross_profit: '毛利',
-  gross_margin: '毛利率',
-  operating_profit: '营业利润',
-  operating_margin: '营业利润率',
-  net_profit: '净利润',
-  net_margin: '净利率',
-  profit: '利润',
-  eps: '每股收益',
-  roe: '净资产收益率',
-  roa: '总资产收益率',
-  roi: '投资回报率',
-  market_cap: '市值',
-  market_value: '市值',
-  total_assets: '总资产',
-  total_liabilities: '总负债',
-  total_equity: '净资产',
-  debt_ratio: '资产负债率',
-  pe: '市盈率',
-  pb: '市净率',
-  ps: '市销率',
-  pct: '市现率',
-  growth_rate: '增长率',
-  growth: '增长',
-  acquisition_price: '收购价格',
-  valuation: '估值',
-  funding: '融资额',
-  investment: '投资额',
-  cost: '成本',
-  expense: '费用',
-  rd_spend: '研发费用',
-  rd_expense: '研发费用',
-  rd_intensity: '研发费用率',
-  cash_flow: '现金流',
-  free_cash_flow: '自由现金流',
-  dividend: '股息',
-  dividend_yield: '股息率',
-  users: '用户数',
-  subscribers: '订阅用户数',
-  mau: '月活用户',
-  dau: '日活用户',
-  orders: '订单数',
-  shipments: '出货量',
-  production: '产量',
-  guidance: '业绩指引'
-}
-function metricLabel(k: string): string {
-  return METRIC_LABELS[k] ?? k
-}
 
 /**
  * 按当前 entityId 并行聚合五类数据

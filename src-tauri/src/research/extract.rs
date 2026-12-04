@@ -188,7 +188,17 @@ aliases 列出文中出现的其他写法；entity_type 从 company/person/produ
 5.1 canonical_name 必须**恰好是一个实体**。一句话涉及多家公司（如“英特尔、高通、AMD 同时涨价”）时\
 拆成多条事件，每家一条，不得把几个名字拼成一个 canonical_name
 6. sentiment 判断事件对市场的影响倾向（positive/negative/neutral），置信度 0-1
-7. 若文章涉及财务数据（营收、利润、增长率等），提取 financial_metrics 列表，每项为键值对
+7. 若文章涉及财务数据（营收、利润、增长率等），提取 financial_metrics 列表，\
+每项为 [指标, 数值]。指标**优先从以下枚举中选择**（左边是唯一允许的写法，右边是含义）：\
+revenue 营收、revenue_growth 营收增速、net_profit 净利润、net_profit_growth 净利润增速、\
+gross_margin 毛利率、operating_margin 营业利润率、eps 每股收益、market_cap 总市值、\
+pe 市盈率、pb 市净率、capex 资本开支、free_cash_flow 自由现金流、\
+operating_cash_flow 经营现金流、debt_ratio 资产负债率、roe 净资产收益率、\
+price_change 股价涨跌幅、guidance 业绩指引、acquisition_price 收购金额。\
+枚举内必须**原样使用上面的英文键**，不要自造新键——不要写 capex_2026、q3_revenue、\
+revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值或忽略，同一篇文章里同一指标只抽一条）；\
+确不属于以上枚举的指标（如用户数、出货量、数据中心营收），**直接用中文写指标名**，\
+不要译成英文。数值保留原文写法（含单位），不要换算、不要补单位
 8. 文章中没有可抽取的事件时输出 {{\"events\": []}}；某个维度没有事实就不要编造
 {known_section}
 输出格式（只输出 JSON，不要任何其他文字或代码围栏）：
@@ -630,6 +640,20 @@ mod tests {
     //! 文章级实体粗筛不在此模块，由调用方的 entity_score WHERE 条件负责。
 
     use super::*;
+
+    /// 财务指标键必须收口到固定枚举
+    ///
+    /// 这条锁的是"界面不再出现英文键"的上游保证：键由模型自由生成时会繁殖出
+    /// `capex_2026` / `q3_revenue` 这种一次性变体，前端只能靠词根拼装猜中文。
+    /// 提示词里的三件事缺一不可——枚举清单、禁止自造、枚举外用中文。
+    #[test]
+    fn prompt_pins_financial_metric_keys() {
+        let prompt = build_extract_prompt("标题", "正文", &[], "");
+        assert!(prompt.contains("revenue_growth"), "应列出标准键");
+        assert!(prompt.contains("market_cap"));
+        assert!(prompt.contains("不要自造新键"));
+        assert!(prompt.contains("直接用中文写指标名"), "枚举外应保留为中文");
+    }
 
     /// 构造一条测试事件（仅填充 `is_significant` 关心的字段）
     fn make(sentiment: Option<&str>, conf: Option<f64>) -> ExtractedEvent {
