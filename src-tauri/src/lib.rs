@@ -592,10 +592,12 @@ pub fn run() {
             industries_list,
             feed_industries_get,
             feed_industries_set,
-            // 本地研究 Agent（Phase 2 竖切片：只读工具 + 有界循环）
+            // 本地研究 Agent（只读工具 + 有界循环 + 写侧提案）
             agent_ask,
             agent_trace_list,
             agent_trace_detail,
+            agent_proposals_list,
+            agent_proposal_decide,
         ])
         // 启动失败属于不可恢复错误，直接 panic 而不是静默退出，
         // 便于在日志里看到明确原因
@@ -3987,6 +3989,52 @@ async fn agent_trace_detail(
 ) -> Result<agent::history::TraceDetail, String> {
     let pool = db_pool().await?;
     agent::history::detail(&pool, &trace_id).await
+}
+
+/// 列出待确认的 Agent 提案
+///
+/// 顺带把超过 14 天仍未处理的提案置为 `expired`——过期只改状态，**不代用户落库**。
+/// 清理放在读路径而不是启动钩子：用户打开面板的时刻才是需要列表干净的时刻。
+///
+/// # 参数
+/// * `limit` - 最多返回条数，缺省 50（内部夹到 1–100）
+///
+/// # 返回值
+/// 待确认提案，时间倒序
+///
+/// # 错误
+/// 数据库查询失败
+#[tauri::command]
+async fn agent_proposals_list(
+    limit: Option<u32>,
+) -> Result<Vec<agent::proposal::ProposalRow>, String> {
+    let pool = db_pool().await?;
+    agent::proposal::list_pending(&pool, limit).await
+}
+
+/// 确认或拒绝一条 Agent 提案
+///
+/// # 参数
+/// * `id` - 提案 ID
+/// * `accept` - true 执行并落库；false 只标拒绝
+///
+/// # 返回值
+/// `{ applied, targetId, message }`；`applied=false` 表示这条已处理过或已过期，
+/// 不是错误
+///
+/// # 错误
+/// 提案不存在、payload 损坏、业务命令执行失败（失败时状态回滚为 pending）
+///
+/// # 副作用
+/// 接受时走 `research::thesis` / `research::coverage` 的既有函数，因此会自动
+/// 获得数字校验与审计链留痕
+#[tauri::command]
+async fn agent_proposal_decide(
+    id: i64,
+    accept: bool,
+) -> Result<agent::proposal::Decision, String> {
+    let pool = db_pool().await?;
+    agent::proposal::decide(&pool, id, accept).await
 }
 
 // ─── 研究事件提取命令 ─────────────────────────────────────────────────────────

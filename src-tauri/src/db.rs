@@ -4339,6 +4339,38 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     )
     .execute(pool)
     .await?;
+
+    // Agent 提案：模型唯一的写入通道是"提交一条待用户确认的建议"，而不是写业务表。
+    //
+    // `payload` 存 JSON 而不是按 kind 拆列：四种提案（论点 / 证据 / 覆盖 / 论点修改）
+    // 的入参结构完全不同（NewThesis / NewEvidence / CoverageInput / ThesisPatch），
+    // 拆列会造出一张到处可空的大宽表；存 JSON 能直接反序列化回既有结构体，零映射代码。
+    //
+    // 与 agent_traces 一样不设外键：trace 可能因为观测失败没落库，提案不该因此写不进来。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS agent_proposals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trace_id TEXT NOT NULL DEFAULT '',      -- 哪次运行提出的，可回放
+            kind TEXT NOT NULL,                     -- thesis / evidence / coverage / thesis_patch
+            entity_id INTEGER,                      -- 标的，仅 thesis / coverage 有值
+            payload TEXT NOT NULL,                  -- 业务入参 JSON 原文
+            rationale TEXT NOT NULL DEFAULT '',     -- 为什么提这条：列表页直接显示，不解析 JSON
+            status TEXT NOT NULL DEFAULT 'pending', -- pending / accepted / rejected / expired
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            decided_at DATETIME
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 待确认列表只有一条主查询：按状态 + 时间倒序
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_agent_proposals_status ON agent_proposals(status, created_at DESC)",
+    )
+    .execute(pool)
+    .await?;
     // 统计"哪类错误最多"：按分类聚合，故单独建索引
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS idx_agent_steps_error ON agent_trace_steps(error_kind)",

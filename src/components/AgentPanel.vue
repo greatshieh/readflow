@@ -33,6 +33,28 @@
               </svg>
             </button>
             <button
+              class="ad-icon-btn"
+              :class="{ 'is-on': store.view === 'proposal' }"
+              type="button"
+              :title="
+                store.view === 'proposal'
+                  ? '返回问答'
+                  : `待确认建议${store.proposals.length ? `（${store.proposals.length} 条）` : ''}`
+              "
+              :aria-label="`待确认建议，当前 ${store.proposals.length} 条`"
+              :aria-pressed="store.view === 'proposal'"
+              @click="store.setView(store.view === 'proposal' ? 'chat' : 'proposal')"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M4 5h16v14H4z"></path>
+                <path d="M8 12l2.5 2.5L16 9"></path>
+              </svg>
+              <!-- 角标只在本面未展开时出现：已经站在待确认面上，"还有 N 条"是废话 -->
+              <span v-if="store.proposals.length && store.view !== 'proposal'" class="ad-badge">
+                {{ store.proposals.length > 99 ? '99+' : store.proposals.length }}
+              </span>
+            </button>
+            <button
               v-if="store.turns.length && store.view === 'chat'"
               class="ad-icon-btn"
               type="button"
@@ -126,7 +148,7 @@
           </template>
 
           <!-- 轨迹面：最近 30 次运行。点一行展开该次的逐步调用 -->
-          <template v-else>
+          <template v-else-if="store.view === 'trace'">
             <p v-if="store.tracesError" class="ad-tr-err">{{ store.tracesError }}</p>
             <p v-else-if="store.tracesLoading && !store.traces.length" class="ad-tr-hint">
               正在读取运行记录…
@@ -193,6 +215,111 @@
                 </div>
               </li>
             </ul>
+          </template>
+
+          <!-- 待确认面：助手只提建议，采纳后前端才调业务命令落库。
+               反驳证据单独置顶一组——它是最容易被整体通过时顺手漏掉的一类。 -->
+          <template v-else>
+            <p v-if="store.proposalsError" class="ad-tr-err">{{ store.proposalsError }}</p>
+            <p v-else-if="store.proposalsLoading && !store.proposals.length" class="ad-tr-hint">
+              正在读取待确认建议…
+            </p>
+
+            <div v-else-if="!store.proposals.length" class="ad-empty">
+              <p class="ad-empty-lead">没有待确认的建议。</p>
+              <p class="ad-empty-note">
+                助手在问答里提出的论点、证据与覆盖建议会先落在这里，你逐条采纳后才会写进台账。
+                超过 14 天没处理会自动失效，不会悄悄写库。
+              </p>
+            </div>
+
+            <template v-else>
+              <p v-if="store.decisionNote" class="ad-pr-note">{{ store.decisionNote }}</p>
+
+              <section v-for="g in proposalGroups" :key="g.key" class="ad-pr-group">
+                <h3 class="ad-pr-group-head" :class="{ 'is-oppose': g.key === 'oppose' }">
+                  <span>{{ g.title }}</span>
+                  <span class="ad-num">{{ g.items.length }}</span>
+                </h3>
+                <p class="ad-pr-group-hint">{{ g.hint }}</p>
+
+                <ul class="ad-pr-list">
+                  <li v-for="p in g.items" :key="p.id" class="ad-pr-card">
+                    <div class="ad-pr-top">
+                      <span v-if="p.entityName" class="ad-pr-entity">{{ p.entityName }}</span>
+                      <span v-if="p.kind === 'evidence'" class="ad-pr-stance">
+                        {{ stanceLabel(p.payload.stance) }}
+                      </span>
+                      <span class="ad-pr-time">{{ formatTime(p.createdAt) }}</span>
+                    </div>
+
+                    <!-- 每类提案只显示"确认前必须看的那一句"，其余参数折进下面的 facts -->
+                    <p v-if="p.kind === 'thesis'" class="ad-pr-main">{{ p.payload.statement }}</p>
+                    <p v-else-if="p.kind === 'evidence'" class="ad-pr-main">
+                      <template v-if="p.payload.note">{{ p.payload.note }}</template>
+                      <template v-else>挂一条证据，未写说明</template>
+                    </p>
+                    <p v-else-if="p.kind === 'coverage'" class="ad-pr-main">{{ p.payload.reason }}</p>
+                    <p v-else class="ad-pr-main">
+                      {{ p.payload.patch?.reason || '（未写变更理由）' }}
+                    </p>
+
+                    <dl class="ad-pr-facts">
+                      <template v-if="p.kind === 'thesis'">
+                        <div><dt>建议置信</dt><dd>{{ p.payload.confidence }} / 5</dd></div>
+                      </template>
+                      <template v-else-if="p.kind === 'evidence'">
+                        <div><dt>来源</dt><dd>{{ evidenceSourceLabel(p.payload) }}</dd></div>
+                        <div><dt>论点</dt><dd>#{{ p.payload.thesisId }}</dd></div>
+                      </template>
+                      <template v-else-if="p.kind === 'coverage'">
+                        <div><dt>层级</dt><dd>{{ tierLabel(p.payload.tier) }}</dd></div>
+                        <div>
+                          <dt>退出条件</dt>
+                          <dd :class="{ 'is-warn': !p.payload.exitCondition }">
+                            {{ p.payload.exitCondition || '未写——以后没有退出依据' }}
+                          </dd>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div><dt>论点</dt><dd>#{{ p.payload.id }}</dd></div>
+                        <div><dt>改动</dt><dd>{{ patchSummary(p.payload.patch) }}</dd></div>
+                      </template>
+                    </dl>
+
+                    <p class="ad-pr-why"><span class="ad-pr-why-tag">依据</span>{{ p.rationale }}</p>
+
+                    <div class="ad-pr-actions">
+                      <button
+                        class="ad-pr-btn is-accept"
+                        type="button"
+                        :disabled="!!store.decidingId"
+                        @click="store.decideProposal(p.id, true)"
+                      >
+                        {{ store.decidingId === p.id ? '处理中…' : '采纳' }}
+                      </button>
+                      <button
+                        class="ad-pr-btn"
+                        type="button"
+                        :disabled="!!store.decidingId"
+                        @click="store.decideProposal(p.id, false)"
+                      >
+                        忽略
+                      </button>
+                      <button
+                        v-if="p.traceId"
+                        class="ad-pr-trace"
+                        type="button"
+                        :title="`查看产生这条建议的运行 ${p.traceId}`"
+                        @click="store.showTrace(p.traceId)"
+                      >
+                        看运行
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+              </section>
+            </template>
           </template>
         </div>
 
@@ -262,7 +389,9 @@ import {
   useAgentStore,
   stopReasonLabel,
   traceStatusLabel,
-  errorKindLabel
+  errorKindLabel,
+  stanceLabel,
+  type ProposalRow
 } from '@/stores/agent'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -402,11 +531,16 @@ watch(
     if (!open) return
     void nextTick(() => inputEl.value?.focus())
     void scrollToBottom()
+    // 顺带刷新待确认数量：角标要在抽屉打开的第一眼就准
+    void store.loadProposals()
   }
 )
 
 onMounted(() => {
-  if (store.open) void nextTick(() => inputEl.value?.focus())
+  if (store.open) {
+    void nextTick(() => inputEl.value?.focus())
+    void store.loadProposals()
+  }
   // 抽屉打开时应用可能已在跑一轮（合上又打开），秒表要接上而不是从 0 开始
   if (store.busy) startTick()
 })
@@ -452,6 +586,110 @@ function formatTime(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/* ─── 待确认面 ──────────────────────────────────────────────────────────────
+   分组的意义不是排版，是**防止整体通过时漏掉反驳**：反驳证据单独置顶一组，
+   不与"补证据"混排，也不提供全选。 */
+
+/** 一组提案 */
+interface ProposalGroup {
+  key: string
+  title: string
+  hint: string
+  items: ProposalRow[]
+}
+
+/**
+ * 按"确认时该怎么看"分组
+ *
+ * 顺序：反驳证据 → 新建论点 → 补证据 → 纳入覆盖 → 调整论点。
+ * opposite 排第一，是因为它最容易被"我提的都对"这种默认心态跳过。
+ */
+const proposalGroups = computed<ProposalGroup[]>(() => {
+  const pick = (fn: (p: ProposalRow) => boolean) => store.proposals.filter(fn)
+  const groups: ProposalGroup[] = [
+    {
+      key: 'oppose',
+      title: '反驳证据',
+      hint: '会削弱已有判断。这类最容易被顺手漏掉，逐条过一遍。',
+      items: pick((p) => p.kind === 'evidence' && p.payload.stance === 'oppose'),
+    },
+    {
+      key: 'thesis',
+      title: '新建论点',
+      hint: '先看 statement 能不能被推翻，再看置信度。',
+      items: pick((p) => p.kind === 'thesis'),
+    },
+    {
+      key: 'evidence',
+      title: '补证据',
+      hint: '支持或部分支持的证据，可连着看。',
+      items: pick((p) => p.kind === 'evidence' && p.payload.stance !== 'oppose'),
+    },
+    {
+      key: 'coverage',
+      title: '纳入覆盖',
+      hint: '进清单意味着以后每天都要看它，先确认退出条件写得出来。',
+      items: pick((p) => p.kind === 'coverage'),
+    },
+    {
+      key: 'thesis_patch',
+      title: '调整论点',
+      hint: '改动会写进变更留痕，理由必须具体到某条证据。',
+      items: pick((p) => p.kind === 'thesis_patch'),
+    },
+  ]
+  return groups.filter((g) => g.items.length > 0)
+})
+
+/**
+ * 覆盖层级的中文说明
+ *
+ * @param tier - core / watch / exit
+ * @returns 中文层级名
+ */
+function tierLabel(tier: string): string {
+  switch (tier) {
+    case 'core':
+      return '核心'
+    case 'watch':
+      return '观察'
+    case 'exit':
+      return '准备退出'
+    default:
+      return tier || '未指定'
+  }
+}
+
+/**
+ * 证据来源的可读写法
+ *
+ * @param payload - 证据提案的入参
+ * @returns 例如 `事件#123`；缺字段时说明缺什么
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function evidenceSourceLabel(payload: Record<string, any>): string {
+  const map: Record<string, string> = { event: '事件', highlight: '高亮', article: '文章' }
+  const name = map[payload?.kind] ?? payload?.kind ?? '未知'
+  if (payload?.refId === undefined || payload?.refId === null) return `${name}（缺 ID）`
+  return `${name}#${payload.refId}`
+}
+
+/**
+ * 论点修改的一行摘要
+ *
+ * @param patch - `ThesisPatch` 结构（可能缺项）
+ * @returns 例如 `状态→confirmed · 置信→4`；无改动时提示
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function patchSummary(patch: Record<string, any> | undefined): string {
+  if (!patch) return '（无改动）'
+  const parts: string[] = []
+  if (patch.status) parts.push(`状态→${patch.status}`)
+  if (patch.confidence !== undefined) parts.push(`置信→${patch.confidence}`)
+  if (patch.statement) parts.push('措辞有调整')
+  return parts.length ? parts.join(' · ') : '（无改动）'
 }
 </script>
 
@@ -1107,5 +1345,223 @@ function formatTime(iso: string): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── 待确认面 ──────────────────────────────────────────────────────────────
+   卡片不做成"通知条"：通知条让人只想划掉，而这里每一条都要人做判断。
+   所以按组给出"该怎么看"的提示，并把依据放在按钮正上方——手指落下之前
+   视线必然经过它。 */
+
+/* 角标：贴在图标右上角。尺寸压到 14px，只为"有没有东西"，不承担阅读 */
+.ad-icon-btn {
+  position: relative;
+}
+
+.ad-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--text-primary);
+  color: var(--surface);
+  font-family: var(--font-num);
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ad-pr-note {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-1) var(--sp-15);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.ad-pr-group {
+  margin-bottom: var(--sp-3);
+}
+
+.ad-pr-group-head {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--ls-base);
+  color: var(--text-secondary);
+}
+
+/* 反驳组用一道实心竖条标记：它是这份列表里唯一"与人直觉相反"的一组 */
+.ad-pr-group-head.is-oppose {
+  padding-left: 6px;
+  border-left: 2px solid var(--danger-text);
+}
+
+.ad-pr-group-hint {
+  margin: 2px 0 var(--sp-15);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.ad-pr-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-15);
+}
+
+.ad-pr-card {
+  padding: var(--sp-15);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.ad-pr-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ad-pr-entity {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ad-pr-stance {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--fill);
+  color: var(--text-secondary);
+}
+
+.ad-pr-time {
+  margin-left: auto;
+  font-family: var(--font-num);
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+/* 主句：这是"要不要采纳"的判据本身，字号用正文级，不跟着元信息缩小 */
+.ad-pr-main {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.ad-pr-facts {
+  margin: var(--sp-1) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-2);
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.ad-pr-facts div {
+  display: flex;
+  gap: 4px;
+}
+
+.ad-pr-facts dt {
+  opacity: 0.8;
+}
+
+.ad-pr-facts dd {
+  margin: 0;
+  font-family: var(--font-num);
+  color: var(--text-secondary);
+}
+
+/* 缺退出条件要在确认前就显出代价：覆盖清单的价值一半在退出，另一半在盯 */
+.ad-pr-facts dd.is-warn {
+  color: var(--danger-text);
+}
+
+.ad-pr-why {
+  margin: var(--sp-15) 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.ad-pr-why-tag {
+  margin-right: 4px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--fill);
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.ad-pr-actions {
+  margin-top: var(--sp-15);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ad-pr-btn {
+  padding: 3px 10px;
+  font-size: var(--fs-xs);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--m-tap) var(--m-ease-out),
+    color var(--m-tap) var(--m-ease-out);
+}
+
+.ad-pr-btn:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text-primary);
+}
+
+.ad-pr-btn.is-accept {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.ad-pr-btn.is-accept:hover:not(:disabled) {
+  background: var(--text-primary);
+  color: var(--surface);
+}
+
+.ad-pr-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ad-pr-trace {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ad-pr-trace:hover {
+  color: var(--text-secondary);
 }
 </style>

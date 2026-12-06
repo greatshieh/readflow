@@ -14,10 +14,10 @@
 //! 模型只能看到 200 字摘要就下结论——而研究场景里结论恰恰藏在正文细节和
 //! 反驳证据里。
 //!
-//! # 为什么写操作一个都不放
-//! 写操作需要 human-in-the-loop 确认链路（挂起 → 前端弹窗 → 用户确认 → 落库），
-//! 那条链路属于 Phase 3 的活。先放只读工具，能让循环在"零副作用"的前提下跑通，
-//! 验证模型选工具、改参数、收敛这些行为是否正常——出问题也只烧 token，不动数据。
+//! # 写侧在哪
+//! 警告：本文件**一个写操作都没有**。四个 `propose_*` 工具（提案）在
+//! [`super::proposal`]，它们也只写 `agent_proposals`，不碰业务表。真正的落库
+//! 发生在用户点确认之后，走 `research::thesis` / `research::coverage` 的既有函数。
 //!
 //! # 输出体积是硬约束
 //! 每个工具的返回都会被塞进下一轮上下文，一次几万字符的正文会直接吃掉会话预算。
@@ -44,6 +44,10 @@ pub fn default_registry() -> Result<ToolRegistry, String> {
     registry.register(std::sync::Arc::new(GetThesisDetail))?;
     registry.register(std::sync::Arc::new(GetCoverage))?;
     registry.register(std::sync::Arc::new(SearchNotes))?;
+    // 提案工具：写侧的唯一通道，执行时只写 agent_proposals
+    for tool in super::proposal::registry_entries() {
+        registry.register(tool)?;
+    }
     Ok(registry)
 }
 
@@ -72,7 +76,7 @@ struct ArticleRow {
 /// 模型给 `"limit": "10"`（字符串）或 `limit: 1e9` 都是常见情况。这里统一宽松解析：
 /// 能转就转，转不了就用默认值——**不为参数类型问题浪费一整步**，因为重试一步的
 /// 成本远高于按默认值先给出结果。
-fn take_u32(args: &Value, key: &str, default: u32, min: u32, max: u32) -> u32 {
+pub(crate) fn take_u32(args: &Value, key: &str, default: u32, min: u32, max: u32) -> u32 {
     let raw = args.get(key).and_then(|v| {
         v.as_u64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
@@ -84,7 +88,7 @@ fn take_u32(args: &Value, key: &str, default: u32, min: u32, max: u32) -> u32 {
 }
 
 /// 取字符串参数并去空白
-fn take_str(args: &Value, key: &str) -> String {
+pub(crate) fn take_str(args: &Value, key: &str) -> String {
     args.get(key)
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
@@ -96,7 +100,7 @@ fn take_str(args: &Value, key: &str) -> String {
 /// 与 [`take_u32`] 分开，是因为 ID 不该被 clamp——把 `article_id=0` 悄悄改成 1
 /// 会返回一篇**完全无关**的文章，模型据此下结论比报错更糟。这里只做"能解析就解析"，
 /// 解析不出来交给调用方决定是 bad_args 还是用默认值。
-fn take_i64(args: &Value, key: &str) -> Option<i64> {
+pub(crate) fn take_i64(args: &Value, key: &str) -> Option<i64> {
     args.get(key).and_then(|v| {
         v.as_i64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
@@ -119,7 +123,7 @@ fn truncate_chars(raw: &str, max: usize) -> (String, bool) {
 /// 返回 `None` 有两种含义：没给名字，或名字没匹配上——调用方需要区分，
 /// 所以这里用 `Result<Option<i64>, ToolError>` 表达"查库失败"，
 /// 用 `Ok(None)` 表达"没对上"。
-async fn resolve_entity_id(
+pub(crate) async fn resolve_entity_id(
     pool: &sqlx::SqlitePool,
     name: &str,
 ) -> Result<Option<i64>, ToolError> {
@@ -778,10 +782,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_seven_tools_and_unique_names() {
+    fn registry_has_eleven_tools_and_unique_names() {
         let registry = default_registry().expect("默认工具集应能构造");
         let names = registry.names();
-        assert_eq!(names.len(), 7, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 11, "工具数量变化必须同步这条断言");
         for expected in [
             "list_recent_articles",
             "list_events",
@@ -790,6 +794,10 @@ mod tests {
             "get_thesis_detail",
             "get_coverage",
             "search_notes",
+            "propose_thesis",
+            "propose_evidence",
+            "propose_coverage",
+            "propose_thesis_patch",
         ] {
             assert!(names.contains(&expected.to_string()), "缺少工具 {expected}");
         }

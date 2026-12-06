@@ -541,7 +541,7 @@ async fn execute_tool(
     usage: Usage,
 ) -> Result<ToolOutput, ToolError> {
     let started = Instant::now();
-    let outcome = dispatch(registry, pool, call).await;
+    let outcome = dispatch(registry, pool, trace_id, call).await;
     let duration_ms = started.elapsed().as_millis() as u64;
 
     let error_kind = outcome.as_ref().err().map(|e| e.kind.as_str());
@@ -567,6 +567,7 @@ async fn execute_tool(
 async fn dispatch(
     registry: &ToolRegistry,
     pool: &SqlitePool,
+    trace_id: &str,
     call: &ToolCallReq,
 ) -> Result<ToolOutput, ToolError> {
     let tool = registry.get(&call.name).ok_or_else(|| {
@@ -586,7 +587,7 @@ async fn dispatch(
         ));
     }
 
-    let ctx = ToolCtx { pool };
+    let ctx = ToolCtx { pool, trace_id };
     match tokio::time::timeout(TOOL_TIMEOUT, tool.call(ctx, args)).await {
         Ok(result) => result,
         Err(_) => Err(ToolError::upstream(format!(

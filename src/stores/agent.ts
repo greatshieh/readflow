@@ -110,6 +110,67 @@ export interface TraceDetail {
   steps: TraceStep[]
 }
 
+/** 一条待确认提案（后端 `agent::proposal::ProposalRow`） */
+export interface ProposalRow {
+  /** 提案 ID */
+  id: number
+  /** 来源于哪次运行，空串表示不在循环里产生 */
+  traceId: string
+  /** thesis / evidence / coverage / thesis_patch */
+  kind: string
+  /** 标的 ID（仅 thesis / coverage 有） */
+  entityId: number | null
+  /** 标的名称；join 出来的，空串表示未关联实体 */
+  entityName: string
+  /** 业务入参原文：四种 kind 结构不同，卡片按 kind 分支渲染 */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  payload: Record<string, any>
+  /** 为什么提这条 */
+  rationale: string
+  /** 创建时间（ISO 8601，UTC） */
+  createdAt: string
+}
+
+/** 一次确认 / 拒绝的结果（后端 `agent::proposal::Decision`） */
+export interface ProposalDecision {
+  /** 是否真的执行了业务写入；拒绝、重复点击、已过期都是 false */
+  applied: boolean
+  /** 业务写入产生的行 ID */
+  targetId: number | null
+  /** 给用户看的一句话 */
+  message: string
+}
+
+/** 提案类型的中文说明 */
+export function proposalKindLabel(kind: string): string {
+  switch (kind) {
+    case 'thesis':
+      return '新建论点'
+    case 'evidence':
+      return '补证据'
+    case 'coverage':
+      return '纳入覆盖'
+    case 'thesis_patch':
+      return '调整论点'
+    default:
+      return kind
+  }
+}
+
+/** 证据立场的中文说明：反驳单独一色，避免混在"补证据"里被整体通过 */
+export function stanceLabel(stance: string): string {
+  switch (stance) {
+    case 'support':
+      return '支持'
+    case 'oppose':
+      return '反驳'
+    case 'mixed':
+      return '部分支持'
+    default:
+      return stance
+  }
+}
+
 /** 轨迹状态的中文说明 */
 export function traceStatusLabel(status: string): string {
   switch (status) {
@@ -182,12 +243,12 @@ export const useAgentStore = defineStore('agent', () => {
   const error = ref('')
 
   /**
-   * 当前展示哪一面：问答 / 轨迹
+   * 当前展示哪一面：问答 / 轨迹 / 待确认
    *
    * 放在 store 而不是组件局部：答案元信息里那行 trace 也能跳到轨迹，
    * 两处入口改同一份状态。切走再切回不重置，符合"我刚才在看哪"的预期。
    */
-  const view = ref<'chat' | 'trace'>('chat')
+  const view = ref<'chat' | 'trace' | 'proposal'>('chat')
 
   /** 最近的运行记录（按时间倒序，最多 30 条） */
   const traces = ref<TraceSummary[]>([])
@@ -206,6 +267,26 @@ export const useAgentStore = defineStore('agent', () => {
 
   /** 详情加载失败的提示 */
   const detailError = ref('')
+
+  /**
+   * 待确认提案
+   *
+   * 只存 pending 的：采纳 / 拒绝后立刻从这份列表移除，而不是改本地状态。
+   * 后端 `list_pending` 只返回 pending，前端若保留已处理项，两份"待确认"迟早会打架。
+   */
+  const proposals = ref<ProposalRow[]>([])
+
+  /** 提案列表是否在加载 */
+  const proposalsLoading = ref(false)
+
+  /** 提案列表加载失败的提示 */
+  const proposalsError = ref('')
+
+  /** 正在处理的提案 ID；0 = 无在途操作 */
+  const decidingId = ref(0)
+
+  /** 上一次采纳 / 拒绝的结果提示（成功后展示一次，下次操作覆盖） */
+  const decisionNote = ref('')
 
   /**
    * 提一个问题，等 Agent 自主查完再回答
@@ -239,6 +320,9 @@ export const useAgentStore = defineStore('agent', () => {
       turns.value.push({ question, answer: msg, report: null, error: true })
     } finally {
       busy.value = false
+      // 一轮问答可能刚产生提案。不刷新的话，用户根本不知道"待确认"里有东西，
+      // 提案就成了散落在聊天里无人处理的消息（这是提案制最大的失效模式）。
+      void loadProposals()
     }
   }
 
@@ -274,13 +358,71 @@ export const useAgentStore = defineStore('agent', () => {
   /**
    * 切换展示面
    *
-   * @param next - 'chat' 问答 / 'trace' 轨迹
-   * @returns 无返回值；切到轨迹时自动拉一次列表（每次都拉，因为刚跑完的一轮
+   * @param next - 'chat' 问答 / 'trace' 轨迹 / 'proposal' 待确认
+   * @returns 无返回值；切到轨迹或待确认时自动拉一次（每次都拉，因为刚跑完的一轮
    *          必须立刻可见——缓存住反而会让用户以为没记录）
    */
-  function setView(next: 'chat' | 'trace'): void {
+  function setView(next: 'chat' | 'trace' | 'proposal'): void {
     view.value = next
     if (next === 'trace') void loadTraces()
+    if (next === 'proposal') void loadProposals()
+  }
+
+  /**
+   * 拉取待确认提案
+   *
+   * 顺带刷新数量：后端在读路径上清理超过 14 天的 pending（`expire_stale`），
+   * 所以这个调用本身也是"打开面板即整理收件箱"。
+   *
+   * @returns 无返回值；失败写入 proposalsError 并保留上一次的列表
+   */
+  async function loadProposals(): Promise<void> {
+    proposalsLoading.value = true
+    proposalsError.value = ''
+    try {
+      proposals.value = await invoke<ProposalRow[]>('agent_proposals_list', { limit: 50 })
+    } catch (e) {
+      proposalsError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      proposalsLoading.value = false
+    }
+  }
+
+  /**
+   * 采纳 / 拒绝一条提案
+   *
+   * 采纳时后端才真去调业务命令落库；拒绝只改状态。两种情况下这条都应从待确认
+   * 列表移除（已不是 pending）——只有抛错时保留，因为后端已把状态退回 pending，
+   * 用户重试即可。
+   *
+   * @param id - 提案 ID
+   * @param accept - true 采纳 / false 拒绝
+   * @returns 无返回值；失败写入 proposalsError
+   */
+  async function decideProposal(id: number, accept: boolean): Promise<void> {
+    if (decidingId.value) return
+    decidingId.value = id
+    proposalsError.value = ''
+    try {
+      const res = await invoke<ProposalDecision>('agent_proposal_decide', { id, accept })
+      proposals.value = proposals.value.filter((p) => p.id !== id)
+      decisionNote.value = res.message
+    } catch (e) {
+      proposalsError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      decidingId.value = 0
+    }
+  }
+
+  /**
+   * 打开待确认面
+   *
+   * 问答底部那条「有 N 条待确认」的入口调这里：它既要切面，也要拉数据。
+   *
+   * @returns 无返回值
+   */
+  function openProposals(): void {
+    setView('proposal')
   }
 
   /**
@@ -350,6 +492,11 @@ export const useAgentStore = defineStore('agent', () => {
     detail,
     detailLoading,
     detailError,
+    proposals,
+    proposalsLoading,
+    proposalsError,
+    decidingId,
+    decisionNote,
     ask,
     clear,
     openDrawer,
@@ -358,7 +505,10 @@ export const useAgentStore = defineStore('agent', () => {
     setView,
     loadTraces,
     openTrace,
-    showTrace
+    showTrace,
+    loadProposals,
+    decideProposal,
+    openProposals
   }
 })
 

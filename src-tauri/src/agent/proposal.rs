@@ -1,0 +1,976 @@
+//! 提案：模型唯一被允许的"写入"是提交一条待用户确认的建议
+//!
+//! # 为什么不让 Agent 直接写业务表
+//! 论点台账的价值在于"谁在什么时候因为什么改了这个判断"。模型直接写表会让
+//! 三个问题同时消失：人写的还是模型写的分不清、写错了没法回退到上一版、
+//! 提案被拒绝这件事本身（一条有价值的负反馈）无处记录。所以写操作拆成两段：
+//! 段一模型只能 `propose_*`（本模块），段二用户在前端点确认，前端调**已有**业务命令落库。
+//!
+//! # 为什么不挂起等确认
+//! `runner::run` 是一次性纯循环，没有 checkpoint。若在循环中途等用户点确认，
+//! 就要引入会话持久化、恢复、中断续跑，复杂度翻倍，还与"触发上限即强制收敛"
+//! 的语义冲突。提案制对循环零改动——工具执行只是多写一行表。
+//!
+//! # 落表而不是放内存
+//! 提案要跨会话可见（用户第二天回来还能处理）、要能按 trace 回查、要能过期清理。
+//! 内存里的 `Vec` 三者都做不到，且前端一旦崩溃，模型那条建议就白烧了 token。
+//!
+//! # 确认链路的顺序（重要）
+//! 先用 CAS（`WHERE status='pending'`）把状态抢成 `accepted`，再执行业务命令；
+//! 业务失败则把状态回滚成 `pending`。反过来做（先写业务再改状态）会让重复点击
+//! 创建两条一模一样的论点——而 `theses` 没有唯一约束，不会报错，只会静默重复。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::{Row, SqlitePool};
+
+use super::error::ToolError;
+use super::tool::{Tool, ToolCtx, ToolFuture, ToolOutput, ToolSpec};
+use super::tools::{resolve_entity_id, take_i64, take_str, take_u32};
+use crate::research::thesis::ThesisPatch;
+
+/// 允许的提案类型
+///
+/// 与 [`apply`] 的分派分支一一对应：加一种提案必须同时加一个 `propose_*` 工具，
+/// 否则用户点了确认也没有代码去执行它。
+pub const KINDS: [&str; 4] = ["thesis", "evidence", "coverage", "thesis_patch"];
+
+/// 提案过期天数：14 天
+///
+/// 依据是"研究节奏"：一周内没处理的提案，多半是当时的临时兴趣；留一个月会让
+/// 待确认列表变成没人看的收件箱。过期只改状态，**绝不代用户落库**。
+pub const EXPIRE_DAYS: i64 = 14;
+
+/// 一条提案（列表出参）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalRow {
+    /// 提案 ID
+    pub id: i64,
+    /// 来源于哪次运行
+    pub trace_id: String,
+    /// 类型：thesis / evidence / coverage / thesis_patch
+    pub kind: String,
+    /// 标的 ID（仅 thesis / coverage 有）
+    pub entity_id: Option<i64>,
+    /// 标的名称（join 出来的，列表页直接显示）
+    pub entity_name: String,
+    /// 业务入参原文，前端据此渲染卡片
+    pub payload: Value,
+    /// 为什么提这条
+    pub rationale: String,
+    /// 创建时间（ISO 8601，UTC）
+    pub created_at: String,
+}
+
+/// 一次确认 / 拒绝的结果
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    /// 是否真的执行了业务写入（拒绝、重复点击、已过期都是 false）
+    pub applied: bool,
+    /// 业务写入产生的行 ID（论点 / 证据 / 覆盖行）；修改类提案为被改的那条 ID
+    pub target_id: Option<i64>,
+    /// 给用户看的一句话
+    pub message: String,
+}
+
+/// 写入一条待确认提案
+///
+/// # 参数
+/// * `trace_id` - 本次运行的标识，空串表示不在 Agent 循环里（例如后续手工补录）
+/// * `kind` - 必须是 [`KINDS`] 之一
+/// * `entity_id` - 标的 ID，仅 thesis / coverage 传
+/// * `payload` - 业务命令的入参 JSON
+/// * `rationale` - 为什么提这条
+///
+/// # 返回
+/// 新提案的行 ID
+///
+/// # 错误
+/// kind 非法、payload 不是对象、数据库写入失败
+pub async fn insert(
+    pool: &SqlitePool,
+    trace_id: &str,
+    kind: &str,
+    entity_id: Option<i64>,
+    payload: &Value,
+    rationale: &str,
+) -> Result<i64, String> {
+    if !KINDS.contains(&kind) {
+        return Err(format!("提案类型非法：{kind}"));
+    }
+    if !payload.is_object() {
+        return Err("提案 payload 必须是 JSON 对象".to_string());
+    }
+    // rationale 必须有内容：卡片上如果只说"建议创建论点"而没有依据，
+    // 用户只能靠猜，那这条提案就没有确认价值
+    if rationale.trim().is_empty() {
+        return Err("提案必须给出 rationale（为什么值得采纳）".to_string());
+    }
+
+    sqlx::query_scalar(
+        "INSERT INTO agent_proposals (trace_id, kind, entity_id, payload, rationale) \
+         VALUES (?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(trace_id)
+    .bind(kind)
+    .bind(entity_id)
+    .bind(payload.to_string())
+    .bind(rationale.trim())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("写入提案失败：{e}"))
+}
+
+/// 列出待确认提案（顺带清理过期行）
+///
+/// 过期清理放在读路径而不是启动钩子：启动钩子只在应用启动时跑一次，
+/// 而"打开面板"才是用户真正需要列表干净的时刻（与 `todo_snooze` 的处理一致）。
+///
+/// # 参数
+/// * `limit` - 最多返回多少条，内部夹到 1–100
+///
+/// # 返回
+/// 待确认提案，时间倒序
+pub async fn list_pending(pool: &SqlitePool, limit: Option<u32>) -> Result<Vec<ProposalRow>, String> {
+    let limit = limit.unwrap_or(50).clamp(1, 100) as i64;
+
+    expire_stale(pool, EXPIRE_DAYS).await?;
+
+    let rows = sqlx::query(
+        r#"SELECT p.id, p.trace_id, p.kind, p.entity_id, p.payload, p.rationale,
+                  COALESCE(e.name, '') AS entity_name,
+                  strftime('%Y-%m-%dT%H:%M:%SZ', p.created_at) AS created_at
+           FROM agent_proposals p
+           LEFT JOIN entities e ON e.id = p.entity_id
+           WHERE p.status = 'pending'
+           ORDER BY p.created_at DESC, p.id DESC
+           LIMIT ?"#,
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("查询提案失败：{e}"))?;
+
+    Ok(rows
+        .iter()
+        .map(|r| ProposalRow {
+            id: r.get::<i64, _>("id"),
+            trace_id: r.get::<String, _>("trace_id"),
+            kind: r.get::<String, _>("kind"),
+            entity_id: r.get::<Option<i64>, _>("entity_id"),
+            entity_name: r.get::<String, _>("entity_name"),
+            payload: serde_json::from_str(&r.get::<String, _>("payload")).unwrap_or(Value::Null),
+            rationale: r.get::<String, _>("rationale"),
+            created_at: r.get::<String, _>("created_at"),
+        })
+        .collect())
+}
+
+/// 把超过 `days` 天仍未处理的提案置为 expired
+///
+/// # 返回
+/// 本次过期的行数（仅供日志与测试断言，不参与决策）
+pub async fn expire_stale(pool: &SqlitePool, days: i64) -> Result<u64, String> {
+    let res = sqlx::query(
+        "UPDATE agent_proposals SET status = 'expired', decided_at = CURRENT_TIMESTAMP \
+         WHERE status = 'pending' AND created_at < datetime('now', ?)",
+    )
+    .bind(format!("-{days} days"))
+    .execute(pool)
+    .await
+    .map_err(|e| format!("清理过期提案失败：{e}"))?;
+    Ok(res.rows_affected())
+}
+
+/// 确认或拒绝一条提案
+///
+/// # 参数
+/// * `id` - 提案 ID
+/// * `accept` - true = 执行并落库；false = 只标拒绝
+///
+/// # 返回
+/// [`Decision`]；`applied=false` 不是错误，而是"这条已经处理过 / 已过期"
+///
+/// # 错误
+/// 提案不存在、业务命令执行失败（此时状态会回滚为 pending，用户可重试）
+pub async fn decide(pool: &SqlitePool, id: i64, accept: bool) -> Result<Decision, String> {
+    let row = sqlx::query("SELECT kind, payload, status FROM agent_proposals WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("查询提案失败：{e}"))?
+        .ok_or_else(|| format!("提案 #{id} 不存在"))?;
+
+    let status: String = row.get("status");
+    if status != "pending" {
+        return Ok(Decision {
+            applied: false,
+            target_id: None,
+            message: format!("该提案已处理过（当前状态 {status}），未重复执行"),
+        });
+    }
+
+    let kind: String = row.get("kind");
+    let payload: String = row.get("payload");
+
+    if !accept {
+        let res = sqlx::query(
+            "UPDATE agent_proposals SET status = 'rejected', decided_at = CURRENT_TIMESTAMP \
+             WHERE id = ? AND status = 'pending'",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("更新提案状态失败：{e}"))?;
+        return Ok(Decision {
+            applied: false,
+            target_id: None,
+            message: if res.rows_affected() == 0 {
+                "该提案刚被处理过".to_string()
+            } else {
+                "已拒绝，未写入任何数据".to_string()
+            },
+        });
+    }
+
+    // CAS 抢占：两个并发请求只有一个能把 pending 改成 accepted，
+    // 第二个在这里就被挡住，不会造成重复写入
+    let claimed = sqlx::query(
+        "UPDATE agent_proposals SET status = 'accepted', decided_at = CURRENT_TIMESTAMP \
+         WHERE id = ? AND status = 'pending'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("更新提案状态失败：{e}"))?;
+    if claimed.rows_affected() == 0 {
+        return Ok(Decision {
+            applied: false,
+            target_id: None,
+            message: "该提案刚被处理过".to_string(),
+        });
+    }
+
+    let parsed: Value = serde_json::from_str(&payload)
+        .map_err(|e| format!("提案 payload 损坏，无法执行：{e}"))?;
+
+    match apply(pool, &kind, parsed).await {
+        Ok(target_id) => Ok(Decision {
+            applied: true,
+            target_id: Some(target_id),
+            message: message_for(&kind).to_string(),
+        }),
+        Err(e) => {
+            // 业务失败必须把状态退回去，否则用户既没拿到数据、提案又消失了
+            let _ = sqlx::query(
+                "UPDATE agent_proposals SET status = 'pending', decided_at = NULL WHERE id = ?",
+            )
+            .bind(id)
+            .execute(pool)
+            .await;
+            Err(format!("执行失败，提案已退回待确认：{e}"))
+        }
+    }
+}
+
+/// 按提案类型分派到既有业务命令
+///
+/// 刻意调用 `research::*` 而不是自己写 SQL：提案被采纳后必须与人手写入走**同一条**
+/// 路径，才能自动获得 `verify` 数字校验与 `audit` 哈希链留痕。两条路径分叉，
+/// 审计记录就会有两种格式。
+async fn apply(pool: &SqlitePool, kind: &str, payload: Value) -> Result<i64, String> {
+    use crate::research::thesis::{self, NewEvidence, NewThesis};
+    use crate::research::coverage::{self, CoverageInput};
+
+    match kind {
+        "thesis" => {
+            let input: NewThesis =
+                serde_json::from_value(payload).map_err(|e| format!("论点参数不合法：{e}"))?;
+            thesis::create(pool, input).await
+        }
+        "evidence" => {
+            let input: NewEvidence =
+                serde_json::from_value(payload).map_err(|e| format!("证据参数不合法：{e}"))?;
+            thesis::add_evidence(pool, input).await
+        }
+        "coverage" => {
+            let input: CoverageInput =
+                serde_json::from_value(payload).map_err(|e| format!("覆盖参数不合法：{e}"))?;
+            coverage::upsert(pool, input).await
+        }
+        "thesis_patch" => {
+            let parsed: PatchPayload =
+                serde_json::from_value(payload).map_err(|e| format!("论点修改参数不合法：{e}"))?;
+            thesis::update(pool, parsed.id, parsed.patch).await?;
+            Ok(parsed.id)
+        }
+        other => Err(format!("未知的提案类型：{other}")),
+    }
+}
+
+/// `thesis_patch` 的 payload：要改哪条 + 改什么
+#[derive(Debug, Deserialize)]
+struct PatchPayload {
+    /// 论点 ID
+    id: i64,
+    /// 改动内容（各字段 None = 不改）
+    #[serde(default)]
+    patch: ThesisPatch,
+}
+
+/// 确认成功后给用户看的一句话
+fn message_for(kind: &str) -> &'static str {
+    match kind {
+        "thesis" => "已创建论点",
+        "evidence" => "已挂载证据",
+        "coverage" => "已写入覆盖清单",
+        "thesis_patch" => "已更新论点",
+        _ => "已执行",
+    }
+}
+
+// ─── 工具：propose_thesis ─────────────────────────────────────────────────────
+
+/// 提交"新建论点"提案
+struct ProposeThesis;
+
+impl Tool for ProposeThesis {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_thesis".to_string(),
+            description: "提交一条「新建论点」的待确认建议（不写入台账）。\
+                当你从文章 / 事件里归纳出一个**可以被推翻的具体判断**时使用，例如「二线储能厂商排产环比下滑」。\
+                只提交不落库：用户会在界面上看到这条建议并决定是否采纳，所以回答里**不得**说「已创建」。\
+                statement 必须是能被证据推翻的句子，不要写「行业景气度持续上行」这类无法证伪的表述。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "statement": {
+                        "type": "string",
+                        "description": "一句话判断，不超过 200 字；必须具体到可以被反驳"
+                    },
+                    "entity": {
+                        "type": "string",
+                        "description": "标的实体名（公司 / 产品 / 人物），支持别名；必须已收录"
+                    },
+                    "confidence": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5,
+                        "description": "建议的初始置信 1–5，缺省 3"
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "为什么这条值得形成论点：引用查到的事实，一句话说清"
+                    }
+                },
+                "required": ["statement", "entity", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let statement = take_str(&args, "statement");
+            let entity = take_str(&args, "entity");
+            let rationale = take_str(&args, "rationale");
+            let confidence = take_u32(&args, "confidence", 3, 1, 5) as i64;
+
+            if statement.is_empty() {
+                return Err(ToolError::bad_args("statement 不能为空"));
+            }
+            if statement.chars().count() > 200 {
+                return Err(ToolError::bad_args("statement 超过 200 字，请压缩成一句判断"));
+            }
+            if rationale.is_empty() {
+                return Err(ToolError::bad_args(
+                    "rationale 不能为空：用户要靠它判断值不值得采纳",
+                ));
+            }
+
+            let entity_id = match resolve_entity_id(ctx.pool, &entity).await? {
+                Some(id) => id,
+                None => {
+                    // 实体不存在时不能拿 0 顶上去：那会写出一条挂在空标的上的论点。
+                    // 返回结构化提示而不是报错，模型多半会换成更短的名字再试
+                    return Ok(ToolOutput::json(
+                        json!({
+                            "ok": false,
+                            "note": format!(
+                                "没有收录实体「{entity}」，无法提交论点提案。可先 list_events / get_coverage 确认名称，或换更短的名字"
+                            )
+                        })
+                        .to_string(),
+                    ));
+                }
+            };
+
+            let payload = json!({
+                "statement": statement,
+                "entity_id": entity_id,
+                "confidence": confidence
+            });
+            let id = insert(
+                ctx.pool,
+                ctx.trace_id,
+                "thesis",
+                Some(entity_id),
+                &payload,
+                &rationale,
+            )
+            .await
+            .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "thesis"))
+        })
+    }
+}
+
+// ─── 工具：propose_evidence ───────────────────────────────────────────────────
+
+/// 提交"挂载证据"提案
+struct ProposeEvidence;
+
+impl Tool for ProposeEvidence {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_evidence".to_string(),
+            description: "提交一条「给已有论点挂证据」的待确认建议（不写入台账）。\
+                用于补反证：stance=oppose 表示这条证据削弱该判断，mixed 表示部分支持。\
+                ref_id 取自 list_events / list_recent_articles 返回的 items[].id。\
+                只提交不落库，回答里不得说「已添加」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "thesis_id": {
+                        "type": "integer",
+                        "description": "论点 ID，取自 list_theses 返回的 items[].id"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["event", "highlight", "article"],
+                        "description": "证据来源类型"
+                    },
+                    "ref_id": {
+                        "type": "integer",
+                        "description": "来源行 ID（事件 ID / 高亮 ID / 文章 ID）"
+                    },
+                    "stance": {
+                        "type": "string",
+                        "enum": ["support", "oppose", "mixed"],
+                        "description": "这条证据对该论点的作用"
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "为什么认/不认这条证据，一句话"
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "为什么现在补这条证据（例如「反驳证据此前为零」）"
+                    }
+                },
+                "required": ["thesis_id", "kind", "ref_id", "stance", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let thesis_id = take_i64(&args, "thesis_id")
+                .ok_or_else(|| ToolError::bad_args("缺少 thesis_id，或它不是整数"))?;
+            let kind = take_str(&args, "kind");
+            let stance = take_str(&args, "stance");
+            let note = take_str(&args, "note");
+            let rationale = take_str(&args, "rationale");
+            let ref_id = take_i64(&args, "ref_id")
+                .ok_or_else(|| ToolError::bad_args("缺少 ref_id，或它不是整数"))?;
+
+            if rationale.is_empty() {
+                return Err(ToolError::bad_args("rationale 不能为空"));
+            }
+            if !["event", "highlight", "article"].contains(&kind.as_str()) {
+                return Err(ToolError::bad_args(
+                    "kind 只能是 event / highlight / article",
+                ));
+            }
+            if !["support", "oppose", "mixed"].contains(&stance.as_str()) {
+                return Err(ToolError::bad_args(
+                    "stance 只能是 support / oppose / mixed",
+                ));
+            }
+
+            // 论点必须存在：悬空证据在确认执行时会被业务层拦住，但那时用户已经
+            // 点过一次确认，体验很差；在提案阶段就挡住
+            let exists = crate::research::thesis::get_thesis(ctx.pool, thesis_id)
+                .await
+                .is_ok();
+            if !exists {
+                return Ok(ToolOutput::json(
+                    json!({
+                        "ok": false,
+                        "note": format!("没有 ID 为 {thesis_id} 的论点，可先用 list_theses 重新找")
+                    })
+                    .to_string(),
+                ));
+            }
+
+            let mut payload = json!({
+                "thesis_id": thesis_id,
+                "kind": kind,
+                "ref_id": ref_id,
+                "stance": stance
+            });
+            if !note.is_empty() {
+                payload["note"] = json!(note);
+            }
+
+            let id = insert(ctx.pool, ctx.trace_id, "evidence", None, &payload, &rationale)
+                .await
+                .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "evidence"))
+        })
+    }
+}
+
+// ─── 工具：propose_coverage ───────────────────────────────────────────────────
+
+/// 提交"纳入覆盖清单"提案
+struct ProposeCoverage;
+
+impl Tool for ProposeCoverage {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_coverage".to_string(),
+            description: "提交一条「把某个标的纳入覆盖清单」的待确认建议（不写入清单）。\
+                exit_condition 是可证伪的退出条件，例如「装机增速连续两季低于 20%」；\
+                空着会被业务层记成「未写退出条件」并在界面上告警，所以尽量给出。\
+                只提交不落库，回答里不得说「已加入」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "entity": { "type": "string", "description": "标的实体名，支持别名" },
+                    "tier": {
+                        "type": "string",
+                        "enum": ["core", "watch", "exit"],
+                        "description": "核心 / 观察 / 准备退出"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "为什么盯，一句话"
+                    },
+                    "exit_condition": {
+                        "type": "string",
+                        "description": "什么条件下不再盯；尽量写成可观测的量化条件"
+                    },
+                    "position_note": {
+                        "type": "string",
+                        "description": "产业链位置，一句话；不确定就留空，不要推断"
+                    },
+                    "rationale": { "type": "string", "description": "为什么现在建议纳入" }
+                },
+                "required": ["entity", "tier", "reason", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let entity = take_str(&args, "entity");
+            let tier = take_str(&args, "tier");
+            let reason = take_str(&args, "reason");
+            let exit_condition = take_str(&args, "exit_condition");
+            let position_note = take_str(&args, "position_note");
+            let rationale = take_str(&args, "rationale");
+
+            if !["core", "watch", "exit"].contains(&tier.as_str()) {
+                return Err(ToolError::bad_args("tier 只能是 core / watch / exit"));
+            }
+            if reason.is_empty() || rationale.is_empty() {
+                return Err(ToolError::bad_args("reason 与 rationale 都不能为空"));
+            }
+
+            let entity_id = match resolve_entity_id(ctx.pool, &entity).await? {
+                Some(id) => id,
+                None => {
+                    return Ok(ToolOutput::json(
+                        json!({
+                            "ok": false,
+                            "note": format!("没有收录实体「{entity}」，无法提交覆盖提案")
+                        })
+                        .to_string(),
+                    ));
+                }
+            };
+
+            let payload = json!({
+                "entity_id": entity_id,
+                "tier": tier,
+                "reason": reason,
+                "exit_condition": exit_condition,
+                "position_note": position_note
+            });
+            let id = insert(
+                ctx.pool,
+                ctx.trace_id,
+                "coverage",
+                Some(entity_id),
+                &payload,
+                &rationale,
+            )
+            .await
+            .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "coverage"))
+        })
+    }
+}
+
+// ─── 工具：propose_thesis_patch ───────────────────────────────────────────────
+
+/// 提交"修改论点"提案
+struct ProposeThesisPatch;
+
+impl Tool for ProposeThesisPatch {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_thesis_patch".to_string(),
+            description: "提交一条「调整已有论点的状态 / 置信 / 措辞」的待确认建议（不改台账）。\
+                用于证据积累到一定程度后的复核建议。reason 会被写进变更留痕，\
+                所以必须写清「因为哪条新证据」而不是「觉得不太对」。\
+                只提交不落库，回答里不得说「已修改」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "thesis_id": { "type": "integer", "description": "论点 ID" },
+                    "status": {
+                        "type": "string",
+                        "enum": ["active", "confirmed", "refuted", "archived"],
+                        "description": "新状态；不改就留空"
+                    },
+                    "confidence": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5,
+                        "description": "新置信 1–5；不改就留空"
+                    },
+                    "statement": {
+                        "type": "string",
+                        "description": "新的措辞（仅当原判断需要收窄/放宽时）；不改就留空"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "变更理由，会进 thesis_revisions.reason"
+                    },
+                    "rationale": { "type": "string", "description": "为什么现在提这条修改" }
+                },
+                "required": ["thesis_id", "reason", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let thesis_id = take_i64(&args, "thesis_id")
+                .ok_or_else(|| ToolError::bad_args("缺少 thesis_id，或它不是整数"))?;
+            let reason = take_str(&args, "reason");
+            let rationale = take_str(&args, "rationale");
+            let status = take_str(&args, "status");
+            let statement = take_str(&args, "statement");
+            let confidence = args.get("confidence").and_then(|v| v.as_i64());
+
+            if reason.is_empty() || rationale.is_empty() {
+                return Err(ToolError::bad_args("reason 与 rationale 都不能为空"));
+            }
+            if status.is_empty() && statement.is_empty() && confidence.is_none() {
+                return Err(ToolError::bad_args(
+                    "至少要改一项：status / confidence / statement",
+                ));
+            }
+
+            let mut patch = json!({ "reason": reason });
+            if !status.is_empty() {
+                patch["status"] = json!(status);
+            }
+            if !statement.is_empty() {
+                patch["statement"] = json!(statement);
+            }
+            if let Some(c) = confidence {
+                patch["confidence"] = json!(c.clamp(1, 5));
+            }
+
+            let payload = json!({ "id": thesis_id, "patch": patch });
+            let entity_id: Option<i64> =
+                sqlx::query_scalar("SELECT entity_id FROM theses WHERE id = ?")
+                    .bind(thesis_id)
+                    .fetch_optional(ctx.pool)
+                    .await
+                    .map_err(|e| ToolError::upstream(format!("查询论点失败：{e}")))?;
+
+            if entity_id.is_none() {
+                return Ok(ToolOutput::json(
+                    json!({
+                        "ok": false,
+                        "note": format!("没有 ID 为 {thesis_id} 的论点，可先用 list_theses 重新找")
+                    })
+                    .to_string(),
+                ));
+            }
+
+            let id = insert(
+                ctx.pool,
+                ctx.trace_id,
+                "thesis_patch",
+                entity_id,
+                &payload,
+                &rationale,
+            )
+            .await
+            .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "thesis_patch"))
+        })
+    }
+}
+
+/// 提案写入成功后的统一回执
+///
+/// `note` 里那句"不要说已经创建"是**给模型看的硬约束**：不写这句，模型十次里有
+/// 三次会回"已帮你创建论点"，而用户很可能直接相信。这是本模块最隐蔽的幻觉，
+/// 比编造数字更容易漏过人工检查。
+fn proposed(id: i64, kind: &str) -> ToolOutput {
+    ToolOutput::json(
+        json!({
+            "ok": true,
+            "proposal_id": id,
+            "kind": kind,
+            "note": "已提交为待确认提案，尚未写入。用户会在界面上决定是否采纳；回复时不得说「已创建 / 已添加 / 已修改」，应说「已提交一条待确认建议」。"
+        })
+        .to_string(),
+    )
+}
+
+/// 构造默认提案工具集（供 `tools::default_registry` 合并）
+pub fn registry_entries() -> Vec<std::sync::Arc<dyn Tool>> {
+    vec![
+        std::sync::Arc::new(ProposeThesis),
+        std::sync::Arc::new(ProposeEvidence),
+        std::sync::Arc::new(ProposeCoverage),
+        std::sync::Arc::new(ProposeThesisPatch),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use serde_json::json;
+
+    /// 建一个带最小夹具的内存库
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.expect("建内存库失败");
+        db::create_tables(&pool).await.expect("建表失败");
+        sqlx::query("INSERT INTO entities (id, name, entity_type, aliases) VALUES (1, '宁德时代', 'company', '[\"CATL\"]')")
+            .execute(&pool)
+            .await
+            .expect("插入实体失败");
+        sqlx::query("INSERT INTO theses (id, statement, entity_id, status, confidence) VALUES (1, '储能装机量将继续超预期', 1, 'active', 4)")
+            .execute(&pool)
+            .await
+            .expect("插入论点失败");
+        pool
+    }
+
+    #[tokio::test]
+    async fn propose_thesis_writes_proposal_not_thesis() {
+        let pool = setup().await;
+        let registry = crate::agent::default_registry().expect("工具集应可构造");
+        let tool = registry.get("propose_thesis").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "t-1",
+                },
+                json!({
+                    "statement": "二线储能厂商排产环比下滑",
+                    "entity": "CATL",
+                    "confidence": 4,
+                    "rationale": "三家二线厂商调研口径一致"
+                }),
+            )
+            .await
+            .expect("提案应成功");
+        assert!(out.content.contains("\"ok\":true"));
+
+        // 关键断言：业务表零变化
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM theses")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 1, "提案不得写入 theses");
+        let pending: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_proposals WHERE status = 'pending'")
+                .fetch_one(&pool)
+                .await
+                .expect("计数失败");
+        assert_eq!(pending, 1);
+    }
+
+    #[tokio::test]
+    async fn proposal_records_alias_as_entity_id() {
+        let pool = setup().await;
+        let id = insert(
+            &pool,
+            "t-1",
+            "thesis",
+            Some(1),
+            &json!({ "statement": "x", "entity_id": 1, "confidence": 3 }),
+            "理由",
+        )
+        .await
+        .expect("写入提案失败");
+        let rows = list_pending(&pool, None).await.expect("查询失败");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].entity_name, "宁德时代");
+    }
+
+    #[tokio::test]
+    async fn decide_accepts_and_is_idempotent() {
+        let pool = setup().await;
+        let id = insert(
+            &pool,
+            "t-1",
+            "thesis",
+            Some(1),
+            &json!({ "statement": "新判断", "entity_id": 1, "confidence": 3 }),
+            "理由",
+        )
+        .await
+        .expect("写入提案失败");
+
+        let first = decide(&pool, id, true).await.expect("确认失败");
+        assert!(first.applied, "首次确认应写入");
+
+        let second = decide(&pool, id, true).await.expect("重复确认不应报错");
+        assert!(!second.applied, "重复确认不得再次写入");
+
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM theses")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 2, "只应新增一条论点");
+    }
+
+    #[tokio::test]
+    async fn decide_reject_touches_nothing() {
+        let pool = setup().await;
+        let id = insert(
+            &pool,
+            "t-1",
+            "thesis",
+            Some(1),
+            &json!({ "statement": "新判断", "entity_id": 1, "confidence": 3 }),
+            "理由",
+        )
+        .await
+        .expect("写入提案失败");
+
+        let d = decide(&pool, id, false).await.expect("拒绝失败");
+        assert!(!d.applied);
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM theses")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 1, "拒绝不得写入业务表");
+        let status: String = sqlx::query_scalar("SELECT status FROM agent_proposals WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("读状态失败");
+        assert_eq!(status, "rejected");
+    }
+
+    #[tokio::test]
+    async fn stale_proposals_expire_without_writing() {
+        let pool = setup().await;
+        let id = insert(
+            &pool,
+            "t-1",
+            "thesis",
+            Some(1),
+            &json!({ "statement": "旧判断", "entity_id": 1, "confidence": 3 }),
+            "理由",
+        )
+        .await
+        .expect("写入提案失败");
+        sqlx::query("UPDATE agent_proposals SET created_at = datetime('now', '-20 days') WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("改时间失败");
+
+        let n = expire_stale(&pool, EXPIRE_DAYS).await.expect("清理失败");
+        assert_eq!(n, 1);
+        let status: String = sqlx::query_scalar("SELECT status FROM agent_proposals WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("读状态失败");
+        assert_eq!(status, "expired");
+        let theses: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM theses")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(theses, 1, "过期不得自动落库");
+    }
+
+    #[tokio::test]
+    async fn unknown_entity_returns_note_not_proposal() {
+        let pool = setup().await;
+        let registry = crate::agent::default_registry().expect("工具集应可构造");
+        let tool = registry.get("propose_thesis").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "t-1",
+                },
+                json!({ "statement": "x", "entity": "不存在的公司", "rationale": "y" }),
+            )
+            .await
+            .expect("应返回结构化提示而不是报错");
+        assert!(out.content.contains("\"ok\":false"));
+        assert!(out.content.contains("没有收录实体"));
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_proposals")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 0, "实体没对上时不得写提案");
+    }
+
+    #[tokio::test]
+    async fn rationale_is_required() {
+        let pool = setup().await;
+        let err = insert(&pool, "t", "thesis", Some(1), &json!({"statement":"x"}), "  ")
+            .await
+            .expect_err("空 rationale 应被拒绝");
+        assert!(err.contains("rationale"));
+    }
+
+    #[tokio::test]
+    async fn invalid_kind_is_rejected() {
+        let pool = setup().await;
+        let err = insert(&pool, "t", "delete_everything", Some(1), &json!({}), "理由")
+            .await
+            .expect_err("非法类型应被拒绝");
+        assert!(err.contains("提案类型非法"));
+    }
+}

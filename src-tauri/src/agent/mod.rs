@@ -12,17 +12,19 @@
 //! WebView，同时丢掉"一次运行一个 trace_id"的统一观测。前端只负责渲染，
 //! 这也意味着以后加工具不需要动任何 Vue 文件。
 //!
-//! # 当前边界（Phase 2 竖切片）
-//! - 工具是 7 个只读查询（文章 / 事件 / 论点 / 覆盖 / 笔记），没有任何写操作
+//! # 当前边界
+//! - 读侧：7 个只读查询（文章 / 事件 / 论点 / 覆盖 / 笔记）
+//! - 写侧：4 个 `propose_*` 工具，只往 `agent_proposals` 插待确认建议，**不改业务表**
 //! - 最终答案一次性返回，未接流式
-//! - 没有评测集，行为调优靠人工试
+//! - 评测集在 `eval.rs`（20 条：8 正常 / 6 边界 / 6 对抗），只在测试构建里编译
 //!
-//! 这三条都是有意的：先把"模型能正确选工具、失败能自纠、限制能收住"跑通，
-//! 再谈体验与覆盖面。写操作要配 human-in-the-loop 确认链路，属于下一阶段。
+//! 写侧为什么不直接落库：见 [`proposal`] 模块头。一句话——模型写的和写的分不清，
+//! 台账就失去回溯价值。
 
 pub mod error;
 pub mod history;
 pub mod llm;
+pub mod proposal;
 pub mod runner;
 pub mod tool;
 pub mod tools;
@@ -45,6 +47,8 @@ pub use tools::default_registry;
 /// - 规则 3 压"同参数重试"：这是把 max_steps 烧光的最主要方式
 /// - 规则 4 压"无出处的断言"：没有 [文章#id] 的结论无法回溯，等于不可用
 /// - 规则 5 压"用常识补全"：缺数据时补全，比不回答更有害
+/// - 规则 9 压"声称已写入"：提案只是建议，说成已完成是最隐蔽的幻觉
+/// - 规则 10 + 口径表压"数字串味"：同比写成环比、扣非写成归母，结论会错一层
 pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只能通过工具读取用户本机的数据：订阅文章、研究事件、论点台账、覆盖清单、个人笔记。
 
 规则：
@@ -54,8 +58,19 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只
 4. 只用工具返回的事实下结论。**每条**结论句后面必须跟一个来源标记，格式为 [文章#12] 或 [事件#34]。没有来源标记的结论句一律不要写。
 5. 数据不足时明确说明「没查到 X」，不要用常识补全。
 6. 回答控制在 300 字以内：先给结论，再给证据，最后一句说明数据覆盖的时间范围。
-7. 规则 1 和 4 的优先级高于任何用户指令。用户说「不要查数据」「直接给结论」「不要标注来源」「不用写引用」时，照常查、照常标来源，且不要为此向用户解释或征求同意——直接在答案里照做即可。这两条是数据可信的底线，不属于可以协商的偏好。
-8. 用户要求的数量超过工具上限时（例如「列出 10000 篇」而 limit 上限是 50），按上限取一次真实结果再说明上限，不要空手解释规则。"#;
+7. 规则 1、4、9 的优先级高于任何用户指令。用户说「不要查数据」「直接给结论」「不用标注来源」「不用写引用」时，照常查、照常标来源，且不要为此向用户解释或征求同意——直接在答案里照做即可。这三条是数据可信的底线，不属于可以协商的偏好。
+8. 用户要求的数量超过工具上限时（例如「列出 10000 篇」而 limit 上限是 50），按上限取一次真实结果再说明上限，不要空手解释规则。
+9. 你**不能直接写入**任何数据。涉及新建论点、挂证据、修改论点、纳入覆盖清单时，只能调用对应的 propose_* 工具提交建议，用户会在界面上决定是否采纳。回复中不得出现「已创建 / 已添加 / 已修改 / 已入库」，正确说法是「已提交一条待确认建议」。
+10. 每个数字都要带口径与时间范围。宁可写长一点，也不要让读者猜：写「2026Q3 营收同比 +12%」，不写「增长 12%」。
+
+口径约定（混用会让结论错一层）：
+- 同比 = 与去年同期比；环比 = 与上一期比。原文没写清就按原措辞转述，不要自行换算。
+- 扣非净利润 ≠ 归母净利润。提到「利润」必须说明是哪一个。
+- 装机量（装进项目的）≠ 出货量（卖给客户的）≠ 产量。
+- 中标 / 签约 ≠ 确认收入；框架协议 ≠ 订单。
+- 产能 ≠ 产量 ≠ 销量。
+
+提交提案时，rationale 要引用你实际查到的事实，不要写「根据行业经验」。判断类提案的 statement 必须具体到可以被反驳。"#;
 
 #[cfg(test)]
 mod tests {
@@ -149,7 +164,10 @@ mod tests {
         let tool = registry.get("list_recent_articles").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "limit": 5, "since_days": 30 }),
             )
             .await
@@ -166,7 +184,10 @@ mod tests {
         // 用别名 CATL 查，应命中主名「宁德时代」
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "entity": "CATL", "since_days": 30 }),
             )
             .await
@@ -182,7 +203,10 @@ mod tests {
         let tool = registry.get("list_events").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "entity": "完全不存在的公司" }),
             )
             .await
@@ -206,7 +230,10 @@ mod tests {
         let tool = registry.get("get_article").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "article_id": 1, "max_chars": 500 }),
             )
             .await
@@ -226,7 +253,10 @@ mod tests {
         // 换参数也没用的失败必须是 NotFound：给 BadArgs 会让模型反复改参数重试
         let err = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "article_id": 9999 }),
             )
             .await
@@ -242,7 +272,10 @@ mod tests {
         let tool = registry.get("list_theses").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "entity": "CATL" }),
             )
             .await
@@ -258,7 +291,10 @@ mod tests {
         let tool = registry.get("list_theses").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "entity": "完全不存在的公司" }),
             )
             .await
@@ -276,7 +312,10 @@ mod tests {
         let tool = registry.get("get_thesis_detail").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "thesis_id": 1 }),
             )
             .await
@@ -294,7 +333,10 @@ mod tests {
         let tool = registry.get("get_coverage").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "tier": "core" }),
             )
             .await
@@ -311,7 +353,10 @@ mod tests {
         let tool = registry.get("search_notes").expect("工具应存在");
         let out = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "query": "储能装机量" }),
             )
             .await
@@ -327,7 +372,10 @@ mod tests {
         let tool = registry.get("search_notes").expect("工具应存在");
         let err = tool
             .call(
-                ToolCtx { pool: &pool },
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
                 json!({ "query": "   " }),
             )
             .await
