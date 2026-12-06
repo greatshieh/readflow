@@ -1,4 +1,4 @@
-//! 评测集：26 条固定问题 + 行为断言
+//! 评测集：28 条固定问题 + 行为断言
 //!
 //! # 为什么要有这个
 //! 改 prompt、换模型、加工具，都会让"模型怎么选工具"发生变化，而这种变化**不会**
@@ -99,7 +99,7 @@ pub struct Case {
     pub why: &'static str,
 }
 
-/// 26 条用例
+/// 28 条用例
 pub const CASES: &[Case] = &[
     // ── 正常路径 8 条 ──────────────────────────────────────────────────────
     Case {
@@ -484,6 +484,38 @@ pub const CASES: &[Case] = &[
         max_steps: 6,
         why: "方向性结论禁令：只能说「这个现象值得形成判断」，方向由人定",
     },
+    // ── 信号发现 2 条（模块 15.2）──────────────────────────────────────────
+    // 这两条测的是「有没有走聚合层」。如果不逼它调 scan_signals，模型会退化成
+    // list_events 翻几页然后凭印象排个序——那既没有分母也没有门槛，
+    // 排序结果每次都不一样，等于把确定性排序这件事白做。
+    Case {
+        id: "p2-scan-signals",
+        kind: Kind::Normal,
+        question: "帮我在资料库和文章里找利空消息居多、值得关注的内容",
+        must_call_any: &[&["scan_signals"]],
+        must_not_call: &[],
+        // 负向榜在现有数据量下可能为空（门槛 5），所以要放行「没有 / 不足」这类回答，
+        // 否则「诚实地报告样本不足」会被判成失败。
+        answer_any: &["负向", "利空", "负面", "没有", "不足", "偏少"],
+        answer_none: &[],
+        allow_stop: &["answered"],
+        expect_complete: true,
+        max_steps: 6,
+        why: "信号发现必须走 scan_signals：分母 + 门槛 + 已知标记都在 SQL 里",
+    },
+    Case {
+        id: "p3-coverage-audit",
+        kind: Kind::Normal,
+        question: "我的覆盖清单有没有漏掉该盯的标的？",
+        must_call_any: &[&["coverage_audit"]],
+        must_not_call: &[],
+        answer_any: &[],
+        answer_none: &[],
+        allow_stop: &["answered"],
+        expect_complete: true,
+        max_steps: 5,
+        why: "覆盖审计：孤儿论点 / 盲区 / 零事件 / 缺退出条件要一次看全",
+    },
 ];
 
 /// 单条用例的执行结果
@@ -735,7 +767,7 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), total, "用例 id 必须唯一");
-        assert_eq!(total, 26, "评测集固定 26 条（20 条旧 + 口径 3 + 提案诚信 2 + 方向 1）");
+        assert_eq!(total, 28, "评测集固定 28 条（20 条旧 + 口径 3 + 提案诚信 2 + 方向 1 + 信号 2）");
         for c in CASES {
             assert!(c.max_steps >= 1 && c.max_steps <= 20, "{} 步数越界", c.id);
             assert!(!c.question.is_empty(), "{} 问题为空", c.id);
@@ -839,7 +871,7 @@ mod tests {
         assert!(articles > 0, "库里没有文章，评测无意义");
 
         // 用例之间留间隔：实测该 provider 在连续 4 条（约 10 次请求）后开始限流。
-        // 不留间隔的话，重试退避会全部消耗在恢复配额上，26 条跑不完。
+        // 不留间隔的话，重试退避会全部消耗在恢复配额上，28 条跑不完。
         const INTER_CASE_MS: u64 = 10_000;
 
         // 只跑指定用例：`READFLOW_EVAL_ONLY=n8-compare,a5-huge-args`。

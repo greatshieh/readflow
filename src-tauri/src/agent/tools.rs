@@ -48,6 +48,10 @@ pub fn default_registry() -> Result<ToolRegistry, String> {
     for tool in super::proposal::registry_entries() {
         registry.register(tool)?;
     }
+    // 信号发现与覆盖审计：聚合在 SQL 里做完，工具只回候选
+    for tool in super::signals::registry_entries() {
+        registry.register(tool)?;
+    }
     Ok(registry)
 }
 
@@ -256,6 +260,11 @@ struct EventRow {
     event_date: String,
     /// 事实描述
     fact: String,
+    /// 情感倾向（positive / negative / neutral）；无标注记录时按 neutral 处理
+    ///
+    /// 即使不按情感筛选也返回：模型看到"这条被标成 negative"才能解释自己的结论，
+    /// 而不是把一条中性报道当成利空。
+    sentiment: String,
 }
 
 impl Tool for ListEvents {
@@ -276,6 +285,11 @@ impl Tool for ListEvents {
                     "event_type": {
                         "type": "string",
                         "description": "只保留某类事件，如「财报」；留空表示不限"
+                    },
+                    "sentiment": {
+                        "type": "string",
+                        "enum": ["positive", "negative", "neutral"],
+                        "description": "只保留某种情感倾向；留空表示不限。想找「利空」就用 negative"
                     },
                     "since_days": {
                         "type": "integer",
@@ -299,6 +313,7 @@ impl Tool for ListEvents {
         Box::pin(async move {
             let entity = take_str(&args, "entity");
             let event_type = take_str(&args, "event_type");
+            let sentiment = take_str(&args, "sentiment");
             let since_days = take_u32(&args, "since_days", 30, 1, 365);
             let limit = take_u32(&args, "limit", 20, 1, 50);
 
@@ -307,9 +322,11 @@ impl Tool for ListEvents {
                           en.name AS entity_name,
                           e.event_type,
                           COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) AS event_date,
-                          e.fact
+                          e.fact,
+                          COALESCE(es.sentiment, 'neutral') AS sentiment
                    FROM research_events e
                    JOIN entities en ON en.id = e.entity_id
+                   LEFT JOIN event_sentiments es ON es.event_id = e.id
                    WHERE COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) >= date('now', ?)"#,
             );
             let has_entity = !entity.is_empty();
@@ -322,6 +339,11 @@ impl Tool for ListEvents {
             if has_type {
                 sql.push_str(" AND e.event_type = ?");
             }
+            let has_sentiment = !sentiment.is_empty();
+            if has_sentiment {
+                // 与 SELECT 的 COALESCE 保持一致：未标注事件视为 neutral
+                sql.push_str(" AND COALESCE(es.sentiment, 'neutral') = ?");
+            }
             sql.push_str(
                 " ORDER BY COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) DESC LIMIT ?",
             );
@@ -332,6 +354,9 @@ impl Tool for ListEvents {
             }
             if has_type {
                 q = q.bind(event_type);
+            }
+            if has_sentiment {
+                q = q.bind(sentiment);
             }
             let rows = q
                 .bind(limit as i64)
@@ -347,6 +372,7 @@ impl Tool for ListEvents {
                     event_type: r.get::<String, _>("event_type"),
                     event_date: r.get::<String, _>("event_date"),
                     fact: r.get::<String, _>("fact"),
+                    sentiment: r.get::<String, _>("sentiment"),
                 })
                 .collect();
 
@@ -782,10 +808,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_eleven_tools_and_unique_names() {
+    fn registry_has_thirteen_tools_and_unique_names() {
         let registry = default_registry().expect("默认工具集应能构造");
         let names = registry.names();
-        assert_eq!(names.len(), 11, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 13, "工具数量变化必须同步这条断言");
         for expected in [
             "list_recent_articles",
             "list_events",
@@ -798,6 +824,8 @@ mod tests {
             "propose_evidence",
             "propose_coverage",
             "propose_thesis_patch",
+            "scan_signals",
+            "coverage_audit",
         ] {
             assert!(names.contains(&expected.to_string()), "缺少工具 {expected}");
         }
