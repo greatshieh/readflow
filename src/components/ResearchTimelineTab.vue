@@ -269,6 +269,7 @@ import { useEntitiesStore } from '@/stores/entities'
 import { useEventTypesStore } from '@/stores/eventTypes'
 import { useOriginTrailStore, type OriginRestore, type OriginRestoreResult } from '@/stores/originTrail'
 import { useThesesStore, type EvidenceStance } from '@/stores/theses'
+import { useAgentStore } from '@/stores/agent'
 import { useToastStore } from '@/stores/toast'
 import { timelineLabel } from '@/utils/originLabel'
 import { formatPct } from '@/utils/format'
@@ -291,6 +292,7 @@ const entitiesStore = useEntitiesStore()
 const eventTypesStore = useEventTypesStore()
 const originTrail = useOriginTrailStore()
 const thesesStore = useThesesStore()
+const agentStore = useAgentStore()
 const toast = useToastStore()
 const ctxMenu = useContextMenuStore()
 
@@ -775,6 +777,13 @@ function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
       { key: 'sep-1', separator: true },
       { key: 'copy', label: '复制事件要点', icon: CTX_ICONS.copy },
       { key: 'sep-2', separator: true },
+      {
+        key: 'agentFix',
+        label: '让 Agent 改这条',
+        icon: CTX_ICONS.edit,
+        disabled: !ev.id,
+      },
+      { key: 'sep-3', separator: true },
       { key: 'delete', label: '删除事件', icon: CTX_ICONS.trash, danger: true },
     ],
     actions: {
@@ -787,9 +796,29 @@ function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
         await navigator.clipboard.writeText(`${ev.display_date || '日期未知'} ${ev.fact}`)
         toast.show('已复制事件要点')
       },
+      agentFix: () => openAgentFix(ev),
       delete: () => handleDeleteEvent(ev),
     },
   })
+}
+
+/**
+ * 打开 Agent 抽屉并预填「改这条事件」的问题
+ *
+ * 预填里带 id、实体、类型和事实原文：少了这些，模型得先花一轮查到这条事件，
+ * 而它完全可能查到另一条相似事件上去。**不预填具体改法**——用户想怎么改是他的判断，
+ * 替他猜一个"应该改成财报"反而会引导他接受模型的第一个建议。
+ *
+ * @param ev - 被右键的事件
+ * @returns 无返回值
+ */
+function openAgentFix(ev: ResearchEventWithContext): void {
+  const parts = [`事件 #${ev.id}`, ev.entity_name || '未知实体', ev.event_type]
+  if (ev.display_date) parts.push(ev.display_date)
+  const fact = ev.fact.length > 80 ? `${ev.fact.slice(0, 80)}…` : ev.fact
+  agentStore.openWithDraft(
+    `把事件 #${ev.id}（${parts.slice(1).join(' · ')}，${fact}）改一下：`
+  )
 }
 
 /**

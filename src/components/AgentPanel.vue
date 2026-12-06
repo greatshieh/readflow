@@ -136,6 +136,18 @@
               >
                 {{ t.report.unverifiedCount }} 处数字待核
               </span>
+              <!-- 存为笔记：只在这一轮真的答完后才给。失败的轮次存进去是一篇废纸，
+                   用户过半年翻到会以为是当时的结论 -->
+              <button
+                v-if="!t.error && t.answer.trim()"
+                class="ad-meta-btn ad-save-note"
+                type="button"
+                :disabled="savingTurn >= 0"
+                :title="savingTurn === i ? '正在写入' : '把这一轮存成一篇笔记（落在笔记根目录）'"
+                @click="saveAsNote(t, i)"
+              >
+                {{ savingTurn === i ? '保存中…' : '存为笔记' }}
+              </button>
             </p>
           </article>
 
@@ -260,6 +272,13 @@
                       <template v-else>挂一条证据，未写说明</template>
                     </p>
                     <p v-else-if="p.kind === 'coverage'" class="ad-pr-main">{{ p.payload.reason }}</p>
+                    <p v-else-if="p.kind === 'event_fix'" class="ad-pr-main">
+                      事件 #{{ p.payload.eventId }}：{{ eventFixSummary(p.payload) }}
+                    </p>
+                    <p v-else-if="p.kind === 'entity_alias'" class="ad-pr-main">
+                      给「{{ p.entityName || `#${p.payload.entityId}` }}」补
+                      {{ (p.payload.aliases || []).join('、') }}
+                    </p>
                     <p v-else class="ad-pr-main">
                       {{ p.payload.patch?.reason || '（未写变更理由）' }}
                     </p>
@@ -280,6 +299,31 @@
                             {{ p.payload.exitCondition || '未写——以后没有退出依据' }}
                           </dd>
                         </div>
+                      </template>
+                      <template v-else-if="p.kind === 'event_fix'">
+                        <div><dt>事件</dt><dd>#{{ p.payload.eventId }}</dd></div>
+                        <div>
+                          <dt>类型</dt>
+                          <dd>
+                            {{ p.payload.before?.eventType || '（原值缺失）' }}
+                            <template v-if="p.payload.eventType"> → {{ p.payload.eventType }}</template>
+                            <!-- 新类型必须显式标红：它会进你的分类体系，以后抽取都按它算 -->
+                            <span v-if="p.payload.newEventType" class="ad-pr-newtype">
+                              新类型 · 会写入事件类型表
+                            </span>
+                          </dd>
+                        </div>
+                        <div v-if="p.payload.fact">
+                          <dt>事实</dt>
+                          <dd>{{ p.payload.fact }}</dd>
+                        </div>
+                        <div v-if="p.payload.eventDate">
+                          <dt>日期</dt><dd>{{ p.payload.eventDate }}</dd>
+                        </div>
+                      </template>
+                      <template v-else-if="p.kind === 'entity_alias'">
+                        <div><dt>实体</dt><dd>#{{ p.payload.entityId }}</dd></div>
+                        <div><dt>新增</dt><dd>{{ (p.payload.aliases || []).join('、') }}</dd></div>
                       </template>
                       <template v-else>
                         <div><dt>论点</dt><dd>#{{ p.payload.id }}</dd></div>
@@ -391,11 +435,17 @@ import {
   traceStatusLabel,
   errorKindLabel,
   stanceLabel,
+  type AgentTurn,
   type ProposalRow
 } from '@/stores/agent'
 import { renderMarkdown } from '@/utils/markdown'
+import { useToastStore } from '@/stores/toast'
+import { useNotesStore } from '@/stores/notes'
+import { invoke } from '@tauri-apps/api/core'
 
 const store = useAgentStore()
+const toast = useToastStore()
+const notesStore = useNotesStore()
 
 /** 空态推荐问题：每条都对应一个真能答的工具，不举例答不了的 */
 const SUGGESTIONS = [
@@ -468,6 +518,92 @@ function submit() {
  */
 function askWith(text: string) {
   void store.ask(text)
+}
+
+/**
+ * 取走外部预填的问题
+ *
+ * 「事件行右键 → 让 Agent 改这条」把拼好的问题放进 store，这里取到输入框。
+ * 取走后立即清空 store：留着的话，下次打开抽屉会把上一个事件的问题又灌进来，
+ * 用户很可能在没注意的情况下把它发出去。
+ */
+watch(
+  () => store.pendingQuestion,
+  (text) => {
+    if (!text) return
+    draft.value = text
+    store.pendingQuestion = ''
+    void nextTick(() => {
+      inputEl.value?.focus()
+      // 光标放到末尾：预填的是前缀（"把事件 #123 改一下："），用户接着往下写
+      const el = inputEl.value
+      if (el) el.setSelectionRange(el.value.length, el.value.length)
+    })
+  },
+  { immediate: true }
+)
+
+/** 正在存为笔记的轮次索引；-1 = 无在途保存 */
+const savingTurn = ref(-1)
+
+/**
+ * 从答案里抽出引用标记，转成可点的行内链接
+ *
+ * 模型按规则 4 写的是 `[文章#12]` / `[事件#34]`。文章有 URI（`readflow://article/12`），
+ * 事件没有——所以事件只保留纯文本，不编一个点不开的链接。
+ * 去重按标记原文：同一篇文章被引用三次，引用区不该出现三行。
+ *
+ * @param answer - 答案原文
+ * @returns Markdown 列表行（已去重）；没有任何标记时返回空数组
+ */
+function citationLines(answer: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const re = /\[(文章|事件)#(\d+)\]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(answer)) !== null) {
+    const [raw, kind, id] = m
+    if (seen.has(raw)) continue
+    seen.add(raw)
+    out.push(kind === '文章' ? `- [${raw}](readflow://article/${id})` : `- ${raw}`)
+  }
+  return out
+}
+
+/**
+ * 把一轮问答存成笔记
+ *
+ * 正文由前端拼（问题 / 结论 / 引用），frontmatter 由后端生成——`readflow_id`
+ * 是笔记的稳定身份，前端自己编会与后端格式分叉。
+ *
+ * @param turn - 一轮问答（问题 / 答案 / 运行报告）
+ * @param index - 该轮在列表中的位置，用于按钮的 loading 态
+ * @returns 无返回值；失败时 toast 报错，不写半篇笔记
+ */
+async function saveAsNote(turn: AgentTurn, index: number): Promise<void> {
+  if (savingTurn.value >= 0) return
+  savingTurn.value = index
+  try {
+    const q = turn.question.trim().replace(/\s+/g, ' ')
+    // 标题取问题前 40 字：够区分，也不会把整段问题塞进文件名
+    const title = `对话 · ${Array.from(q).slice(0, 40).join('')}`
+    const parts: string[] = ['## 问题', '', turn.question.trim(), '', '## 结论', '', turn.answer.trim()]
+    const cites = citationLines(turn.answer)
+    if (cites.length) {
+      parts.push('', '## 引用', '', ...cites)
+    }
+    if (turn.report?.traceId) {
+      parts.push('', `> 由 ReadFlow 对话沉淀 · trace ${turn.report.traceId}`)
+    }
+    const rel = await invoke<string>('notes_save_digest', { title, body: parts.join('\n') })
+    // 刷新列表：不刷新的话侧栏要等下次扫描才出现这篇，用户会以为没存上
+    await notesStore.refresh(false)
+    toast.show(`已存为笔记：${rel}`)
+  } catch (e) {
+    toast.show(String(e))
+  } finally {
+    savingTurn.value = -1
+  }
 }
 
 /**
@@ -639,6 +775,18 @@ const proposalGroups = computed<ProposalGroup[]>(() => {
       hint: '改动会写进变更留痕，理由必须具体到某条证据。',
       items: pick((p) => p.kind === 'thesis_patch'),
     },
+    {
+      key: 'event_fix',
+      title: '修正事件',
+      hint: '抽取结果改的是事实本身，改完原文仍能对上才算改对。',
+      items: pick((p) => p.kind === 'event_fix'),
+    },
+    {
+      key: 'entity_alias',
+      title: '补别名',
+      hint: '别名会立刻影响后续抽取与事件归属，确认前先想清楚它是不是同一个东西。',
+      items: pick((p) => p.kind === 'entity_alias'),
+    },
   ]
   return groups.filter((g) => g.items.length > 0)
 })
@@ -689,6 +837,28 @@ function patchSummary(patch: Record<string, any> | undefined): string {
   if (patch.status) parts.push(`状态→${patch.status}`)
   if (patch.confidence !== undefined) parts.push(`置信→${patch.confidence}`)
   if (patch.statement) parts.push('措辞有调整')
+  return parts.length ? parts.join(' · ') : '（无改动）'
+}
+
+/**
+ * 事件纠错的一行摘要
+ *
+ * 只列**改了什么**，不重复卡片 facts 里已经展示的新值。实体变化写成
+ * `#旧 → #新`：卡片上不给这两个 ID 的话，用户无法判断"改到谁身上去了"。
+ *
+ * @param payload - `event_fix` 提案的入参
+ * @returns 例如 `实体 #3 → #7 · 改事实描述`；无改动时提示
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function eventFixSummary(payload: Record<string, any>): string {
+  if (!payload) return '（无改动）'
+  const parts: string[] = []
+  if (payload.entityId) {
+    parts.push(`实体 #${payload.before?.entityId ?? '?'} → #${payload.entityId}`)
+  }
+  if (payload.eventType) parts.push(`类型→${payload.eventType}`)
+  if (payload.fact) parts.push('改事实描述')
+  if (payload.eventDate) parts.push(`日期→${payload.eventDate}`)
   return parts.length ? parts.join(' · ') : '（无改动）'
 }
 </script>
@@ -1485,6 +1655,33 @@ function patchSummary(patch: Record<string, any> | undefined): string {
   margin: 0;
   font-family: var(--font-num);
   color: var(--text-secondary);
+}
+
+/* 「新类型」提示：会被写进事件类型表，以后抽取都按它算。
+   与普通 facts 同排版但带底色——它是这一条提案里唯一有副作用的部分 */
+.ad-pr-newtype {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--danger-text);
+  font-family: var(--font-ui);
+}
+
+/* 存为笔记：与轨迹跳转同排，但它是动作不是链接，所以不加下划线 */
+.ad-save-note {
+  margin-left: var(--sp-2);
+  color: var(--text-tertiary);
+}
+
+.ad-save-note:hover {
+  text-decoration: none;
+  color: var(--text-primary);
+}
+
+.ad-save-note:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 /* 缺退出条件要在确认前就显出代价：覆盖清单的价值一半在退出，另一半在盯 */

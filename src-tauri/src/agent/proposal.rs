@@ -33,7 +33,14 @@ use crate::research::thesis::ThesisPatch;
 ///
 /// 与 [`apply`] 的分派分支一一对应：加一种提案必须同时加一个 `propose_*` 工具，
 /// 否则用户点了确认也没有代码去执行它。
-pub const KINDS: [&str; 4] = ["thesis", "evidence", "coverage", "thesis_patch"];
+pub const KINDS: [&str; 6] = [
+    "thesis",
+    "evidence",
+    "coverage",
+    "thesis_patch",
+    "event_fix",
+    "entity_alias",
+];
 
 /// 提案过期天数：14 天
 ///
@@ -306,8 +313,78 @@ async fn apply(pool: &SqlitePool, kind: &str, payload: Value) -> Result<i64, Str
             thesis::update(pool, parsed.id, parsed.patch).await?;
             Ok(parsed.id)
         }
+        "event_fix" => {
+            let parsed: EventFixPayload =
+                serde_json::from_value(payload).map_err(|e| format!("事件纠错参数不合法：{e}"))?;
+            // 「新类型」在提案阶段已被用户确认过（卡片上单独标注、不参与批量通过），
+            // 所以这里补进自定义类型表：不补的话这条事件会挂在一个抽取流程不认识的
+            // 类型上，下次重跑抽取时同一事实会以旧类型再落一条，形成重复。
+            if parsed.new_event_type && !parsed.event_type.is_empty() {
+                crate::db::CustomEventType::add(pool, &parsed.event_type, &parsed.event_type)
+                    .await
+                    .map_err(|e| format!("新增事件类型失败：{e}"))?;
+            }
+            crate::db::ResearchEvent::update_fields(
+                pool,
+                parsed.event_id,
+                if parsed.event_type.is_empty() {
+                    None
+                } else {
+                    Some(parsed.event_type.as_str())
+                },
+                parsed.entity_id,
+                parsed.fact.as_deref(),
+                parsed.event_date.as_deref(),
+            )
+            .await?;
+            Ok(parsed.event_id)
+        }
+        "entity_alias" => {
+            let parsed: AliasPayload =
+                serde_json::from_value(payload).map_err(|e| format!("别名参数不合法：{e}"))?;
+            // add_aliases 是**追加**语义且会剔除被别的实体占用的键，
+            // 与被补别名走同一条路径，不会覆盖已有别名
+            crate::db::Entity::add_aliases(pool, parsed.entity_id, &parsed.aliases).await?;
+            Ok(parsed.entity_id)
+        }
         other => Err(format!("未知的提案类型：{other}")),
     }
+}
+
+/// `event_fix` 的 payload
+///
+/// 字段名与入库 JSON 都用 camelCase：前端四类既有提案的 payload 全是 camelCase，
+/// 这里跟 snake_case 混着来，卡片模板就得为每类单独猜字段名。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventFixPayload {
+    /// 要改的事件 ID
+    event_id: i64,
+    /// 新事件类型；空串表示不改
+    #[serde(default)]
+    event_type: String,
+    /// 是否是一个当前枚举里没有的新类型（提案阶段就已标注，确认时补进自定义类型表）
+    #[serde(default)]
+    new_event_type: bool,
+    /// 新实体 ID；None 表示不改
+    #[serde(default)]
+    entity_id: Option<i64>,
+    /// 新事实描述；None 表示不改
+    #[serde(default)]
+    fact: Option<String>,
+    /// 新事件日期；None 表示不改（空串 = 未知，是合法值）
+    #[serde(default)]
+    event_date: Option<String>,
+}
+
+/// `entity_alias` 的 payload
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AliasPayload {
+    /// 要补别名的实体 ID
+    entity_id: i64,
+    /// 待新增的别名（追加语义，已被别的实体占用会被自动剔除）
+    aliases: Vec<String>,
 }
 
 /// `thesis_patch` 的 payload：要改哪条 + 改什么
@@ -327,6 +404,8 @@ fn message_for(kind: &str) -> &'static str {
         "evidence" => "已挂载证据",
         "coverage" => "已写入覆盖清单",
         "thesis_patch" => "已更新论点",
+        "event_fix" => "已修正事件",
+        "entity_alias" => "已补别名",
         _ => "已执行",
     }
 }
@@ -739,6 +818,287 @@ impl Tool for ProposeThesisPatch {
     }
 }
 
+// ─── 工具：propose_event_fix ─────────────────────────────────────────────────
+
+/// 提交"修正抽取结果"提案
+struct ProposeEventFix;
+
+impl Tool for ProposeEventFix {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_event_fix".to_string(),
+            description: "提交一条「修正某条事件」的待确认建议（不写入）。\
+                用于抽取结果明显不对：事件类型判错（把产品发布判成财报）、挂到错误的实体、\
+                事实描述写歪、日期写错。只改你填了的字段，没填的一律不动。\
+                event_type 必须是现有事件类型之一；若确实需要新类型，照实填并在 rationale 里说明，\
+                系统会把它标成「新类型」由用户单独确认。\
+                只提交不落库，回答里不得说「已修改 / 已更正」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "event_id": {
+                        "type": "integer",
+                        "description": "事件 ID，取自 list_events / research_events_timeline 返回的 id"
+                    },
+                    "event_type": {
+                        "type": "string",
+                        "description": "新事件类型；不改就留空（可用值见系统提示词的事件类型约定）"
+                    },
+                    "entity": {
+                        "type": "string",
+                        "description": "应挂到哪个实体（名字或别名）；不改就留空"
+                    },
+                    "fact": {
+                        "type": "string",
+                        "description": "新的事实描述（客观一句话，非概括非评价）；不改就留空"
+                    },
+                    "event_date": {
+                        "type": "string",
+                        "description": "新日期 YYYY-MM-DD；不改就留空"
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "为什么这条抽错了：引用原文里的依据，一句话说清"
+                    }
+                },
+                "required": ["event_id", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let event_id = take_i64(&args, "event_id")
+                .ok_or_else(|| ToolError::bad_args("缺少 event_id，或它不是整数"))?;
+            let event_type = take_str(&args, "event_type");
+            let entity = take_str(&args, "entity");
+            let fact = take_str(&args, "fact");
+            let event_date = take_str(&args, "event_date");
+            let rationale = take_str(&args, "rationale");
+
+            if rationale.is_empty() {
+                return Err(ToolError::bad_args(
+                    "rationale 不能为空：用户要靠它判断这条纠错对不对",
+                ));
+            }
+            if event_type.is_empty() && entity.is_empty() && fact.is_empty() && event_date.is_empty()
+            {
+                return Err(ToolError::bad_args(
+                    "至少要改一项：event_type / entity / fact / event_date",
+                ));
+            }
+            if !fact.is_empty() && fact.chars().count() > 200 {
+                return Err(ToolError::bad_args("fact 超过 200 字，请压成一句客观事实"));
+            }
+            if !event_date.is_empty() {
+                // 只做格式校验，不校验"是否合理"：日期写错是用户的判断，
+                // 但格式错会让 event_date 排序整列失效
+                let ok = event_date.len() == 10
+                    && event_date.as_bytes()[4] == b'-'
+                    && event_date.as_bytes()[7] == b'-'
+                    && event_date.chars().filter(|c| c.is_ascii_digit()).count() == 8;
+                if !ok {
+                    return Err(ToolError::bad_args(
+                        "event_date 必须是 YYYY-MM-DD 格式（例如 2026-12-03）",
+                    ));
+                }
+            }
+
+            // 目标事件必须存在，且要能读出当前实体（回填给卡片展示"从哪改到哪"）
+            let current: Option<(i64, String, String)> = sqlx::query_as(
+                "SELECT entity_id, event_type, fact FROM research_events WHERE id = ?",
+            )
+            .bind(event_id)
+            .fetch_optional(ctx.pool)
+            .await
+            .map_err(|e| ToolError::upstream(format!("查询事件失败：{e}")))?;
+
+            let Some((cur_entity_id, cur_type, cur_fact)) = current else {
+                return Ok(ToolOutput::json(
+                    json!({
+                        "ok": false,
+                        "note": format!("没有 ID 为 {event_id} 的事件，可先用 list_events 重新找")
+                    })
+                    .to_string(),
+                ));
+            };
+
+            let new_entity_id = if entity.is_empty() {
+                None
+            } else {
+                match resolve_entity_id(ctx.pool, &entity).await? {
+                    Some(id) => Some(id),
+                    None => {
+                        return Ok(ToolOutput::json(
+                            json!({
+                                "ok": false,
+                                "note": format!("没有收录实体「{entity}」，无法改正实体归属。换更短的名字，或先用别名提案补齐")
+                            })
+                            .to_string(),
+                        ))
+                    }
+                }
+            };
+
+            // 「新类型」判定放在提案阶段而不是确认阶段：用户必须在卡片上看到
+            // 「这会把一个新类型写进你的分类体系」，事后再补就来不及了
+            let new_event_type = if !event_type.is_empty() {
+                let known = crate::research::extract::effective_event_types(ctx.pool)
+                    .await
+                    .map_err(ToolError::internal)?;
+                !known.iter().any(|t| t == &event_type)
+            } else {
+                false
+            };
+
+            let payload = json!({
+                "eventId": event_id,
+                "eventType": event_type,
+                "newEventType": new_event_type,
+                "entityId": new_entity_id,
+                "fact": if fact.is_empty() { Value::Null } else { json!(fact) },
+                "eventDate": if event_date.is_empty() { Value::Null } else { json!(event_date) },
+                // 供卡片并排显示改前 / 改后；apply 时不用，纯展示
+                "before": {
+                    "entityId": cur_entity_id,
+                    "eventType": cur_type,
+                    "fact": cur_fact,
+                }
+            });
+
+            let id = insert(
+                ctx.pool,
+                ctx.trace_id,
+                "event_fix",
+                Some(cur_entity_id),
+                &payload,
+                &rationale,
+            )
+            .await
+            .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "event_fix"))
+        })
+    }
+}
+
+// ─── 工具：propose_entity_alias ──────────────────────────────────────────────
+
+/// 提交"补实体别名"提案
+struct ProposeEntityAlias;
+
+impl Tool for ProposeEntityAlias {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_entity_alias".to_string(),
+            description: "提交一条「给实体补别名」的待确认建议（不写入）。\
+                用于同一家公司 / 产品在文章里写法不一致，导致事件散落到多个实体：\
+                例如「华为云」与「HUAWEI CLOUD」。只追加，不删除已有别名；\
+                已被别的实体占用的写法会被系统自动剔除，所以提交前先确认它确实属于这个实体。\
+                只提交不落库，回答里不得说「已添加」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": "要补别名的实体（主名或已有别名，必须已收录）"
+                    },
+                    "aliases": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "要新增的写法，1–5 个；只收同一实体的其他写法，不要收产品名 / 母公司"
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "依据：在哪篇文章 / 哪个语境里看到这种写法指的是同一个东西"
+                    }
+                },
+                "required": ["entity", "aliases", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let entity = take_str(&args, "entity");
+            let rationale = take_str(&args, "rationale");
+            let raw: Vec<String> = args
+                .get("aliases")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if entity.is_empty() {
+                return Err(ToolError::bad_args("entity 不能为空"));
+            }
+            if rationale.is_empty() {
+                return Err(ToolError::bad_args("rationale 不能为空"));
+            }
+            if raw.is_empty() {
+                return Err(ToolError::bad_args("aliases 至少给一个"));
+            }
+            if raw.len() > 5 {
+                return Err(ToolError::bad_args("aliases 一次最多 5 个，多了复核不动"));
+            }
+
+            let entity_id = match resolve_entity_id(ctx.pool, &entity).await? {
+                Some(id) => id,
+                None => {
+                    return Ok(ToolOutput::json(
+                        json!({
+                            "ok": false,
+                            "note": format!("没有收录实体「{entity}」，无法补别名。先用 list_theses / get_coverage 确认主名")
+                        })
+                        .to_string(),
+                    ))
+                }
+            };
+
+            // 与主名重复的写法没有任何意义，先在提案阶段剔掉，
+            // 免得用户点采纳后发现"什么也没加"
+            let name: String = sqlx::query_scalar("SELECT name FROM entities WHERE id = ?")
+                .bind(entity_id)
+                .fetch_one(ctx.pool)
+                .await
+                .map_err(|e| ToolError::upstream(format!("查询实体名失败：{e}")))?;
+            let aliases: Vec<String> = raw
+                .into_iter()
+                .filter(|a| !a.eq_ignore_ascii_case(&name))
+                .collect();
+            if aliases.is_empty() {
+                return Err(ToolError::bad_args(
+                    "给的全部写法都与实体主名相同，没有可新增的别名",
+                ));
+            }
+
+            let payload = json!({
+                "entityId": entity_id,
+                "aliases": aliases,
+            });
+            let id = insert(
+                ctx.pool,
+                ctx.trace_id,
+                "entity_alias",
+                Some(entity_id),
+                &payload,
+                &rationale,
+            )
+            .await
+            .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "entity_alias"))
+        })
+    }
+}
+
 /// 提案写入成功后的统一回执
 ///
 /// `note` 里那句"不要说已经创建"是**给模型看的硬约束**：不写这句，模型十次里有
@@ -763,6 +1123,8 @@ pub fn registry_entries() -> Vec<std::sync::Arc<dyn Tool>> {
         std::sync::Arc::new(ProposeEvidence),
         std::sync::Arc::new(ProposeCoverage),
         std::sync::Arc::new(ProposeThesisPatch),
+        std::sync::Arc::new(ProposeEventFix),
+        std::sync::Arc::new(ProposeEntityAlias),
     ]
 }
 

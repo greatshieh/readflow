@@ -152,6 +152,10 @@ export function proposalKindLabel(kind: string): string {
       return '纳入覆盖'
     case 'thesis_patch':
       return '调整论点'
+    case 'event_fix':
+      return '修正事件'
+    case 'entity_alias':
+      return '补别名'
     default:
       return kind
   }
@@ -335,6 +339,30 @@ export const useAgentStore = defineStore('agent', () => {
     open.value = true
   }
 
+  /**
+   * 待填入输入框的问题（外部触发时使用）
+   *
+   * 为什么不让调用方直接写组件里的 textarea：面板可能还没挂载（抽屉从未打开过），
+   * 组件局部变量在那时根本不存在。放在 store 里，面板挂载 / 显示时再取走。
+   * 取走后必须清空，否则下次打开又会把旧问题灌回输入框。
+   */
+  const pendingQuestion = ref('')
+
+  /**
+   * 带预填问题打开抽屉
+   *
+   * 供「事件行右键 → 让 Agent 改这条」使用：用户不必先描述上下文，
+   * 事件 id、实体、类型已经拼进问题里，模型少猜一轮。
+   *
+   * @param text - 预填的问题原文
+   * @returns 无返回值
+   */
+  function openWithDraft(text: string): void {
+    pendingQuestion.value = text
+    view.value = 'chat'
+    open.value = true
+  }
+
   /** 关闭抽屉（在途请求不中断，结果仍会写入 turns） */
   function closeDrawer(): void {
     open.value = false
@@ -502,6 +530,8 @@ export const useAgentStore = defineStore('agent', () => {
     openDrawer,
     closeDrawer,
     toggleDrawer,
+    pendingQuestion,
+    openWithDraft,
     setView,
     loadTraces,
     openTrace,

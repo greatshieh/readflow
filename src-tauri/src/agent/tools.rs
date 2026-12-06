@@ -808,10 +808,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_thirteen_tools_and_unique_names() {
+    fn registry_has_fifteen_tools_and_unique_names() {
         let registry = default_registry().expect("默认工具集应能构造");
         let names = registry.names();
-        assert_eq!(names.len(), 13, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 15, "工具数量变化必须同步这条断言");
         for expected in [
             "list_recent_articles",
             "list_events",
@@ -826,6 +826,8 @@ mod tests {
             "propose_thesis_patch",
             "scan_signals",
             "coverage_audit",
+            "propose_event_fix",
+            "propose_entity_alias",
         ] {
             assert!(names.contains(&expected.to_string()), "缺少工具 {expected}");
         }

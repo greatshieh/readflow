@@ -432,6 +432,7 @@ pub fn run() {
             notes_read,
             notes_write,
             notes_create,
+            notes_save_digest,
             notes_rename,
             notes_suggest_title,
             notes_delete,
@@ -1977,6 +1978,23 @@ async fn notes_create(
         notes::write(&pool, &rel, &body, 0).await?;
     }
     Ok(rel)
+}
+
+/// 把 Agent 的一轮问答存成笔记（正文接在骨架后，frontmatter 由后端生成）
+///
+/// 为什么不让前端传整篇内容：`readflow_id` 是笔记索引与批注的稳定身份，
+/// 由前端自己编会让两边各自发明 ID 格式，日后改名 / 移动就对不上。
+///
+/// # 参数
+/// * `title` - 笔记标题（前端默认取问题前 40 字，用户可改）
+/// * `body` - Markdown 正文（问题 / 结论 / 引用）
+///
+/// # 返回值
+/// 新笔记的相对路径
+#[tauri::command]
+async fn notes_save_digest(title: String, body: String) -> Result<String, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::create_with_body(&pool, &title, &body).await
 }
 
 /// 重命名笔记：文件名 + frontmatter 的 `title:` + 正文首个 `# ` 一起改

@@ -1758,6 +1758,90 @@ impl ResearchEvent {
         Ok(result.rows_affected() > 0)
     }
 
+    /// 修改单条事件的字段（只改传入的项）
+    ///
+    /// 供"抽取纠错"链路使用：模型抽错事件类型、把事实挂到错误的实体、
+    /// 写错日期或把一句话概括歪了，都可以在不重跑整篇抽取的前提下改掉。
+    ///
+    /// # 为什么用 Option 而不是整行覆盖
+    /// 调用方（提案）可能只改一个字段。整行覆盖要求调用方先把其余字段原样读出来
+    /// 再写回，中间一旦有并发修改就会静默丢失——`Option` 让"不改"成为默认。
+    ///
+    /// # 唯一键冲突
+    /// `(article_id, entity_id, event_type, fact)` 是唯一索引：若改完之后与另一条
+    /// 事件完全重合，更新会被数据库拒绝。这里翻译成可读的报错而不是把
+    /// `UNIQUE constraint failed` 直接抛给模型——后者会让模型以为是自己参数格式错，
+    /// 反复重试同一组参数。
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `id` - 事件 ID
+    /// * `event_type` - 新事件类型（None = 不改）
+    /// * `entity_id` - 新实体 ID（None = 不改）
+    /// * `fact` - 新的事实描述（None = 不改）
+    /// * `event_date` - 新的事件日期（None = 不改；空串表示未知，是合法值）
+    ///
+    /// # 返回值
+    /// 无；事件不存在时返回错误（不做"静默成功"，否则提案会显示已采纳而实际没改）
+    ///
+    /// # 错误
+    /// 事件不存在、实体不存在、与已有事件重复、数据库写入失败时返回错误信息
+    pub async fn update_fields(
+        pool: &SqlitePool,
+        id: i64,
+        event_type: Option<&str>,
+        entity_id: Option<i64>,
+        fact: Option<&str>,
+        event_date: Option<&str>,
+    ) -> Result<(), String> {
+        // SET 子句按传入项动态拼，全为空时直接返回：省一次必然无变化的写入
+        let mut sets: Vec<&str> = Vec::new();
+        if event_type.is_some() {
+            sets.push("event_type = ?");
+        }
+        if entity_id.is_some() {
+            sets.push("entity_id = ?");
+        }
+        if fact.is_some() {
+            sets.push("fact = ?");
+        }
+        if event_date.is_some() {
+            sets.push("event_date = ?");
+        }
+        if sets.is_empty() {
+            return Ok(());
+        }
+
+        let sql = format!("UPDATE research_events SET {} WHERE id = ?", sets.join(", "));
+        let mut q = sqlx::query(&sql);
+        if let Some(v) = event_type {
+            q = q.bind(v);
+        }
+        if let Some(v) = entity_id {
+            q = q.bind(v);
+        }
+        if let Some(v) = fact {
+            q = q.bind(v);
+        }
+        if let Some(v) = event_date {
+            q = q.bind(v);
+        }
+        let result = q.bind(id).execute(pool).await.map_err(|e| {
+            // 2067 = SQLITE_CONSTRAINT_UNIQUE：改完与另一条事件重合
+            if e.to_string().contains("2067") || e.to_string().contains("UNIQUE constraint") {
+                "改完之后与另一条事件完全相同（同文章 + 同实体 + 同类型 + 同事实），数据库拒绝写入".to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+
+        if result.rows_affected() == 0 {
+            // 唯一可能是 id 不存在：值没变时 SQLite 也会报 1 行受影响
+            return Err(format!("事件不存在：{}", id));
+        }
+        Ok(())
+    }
+
     /// 查询某篇文章已抽取的全部事件（用于跳过已处理文章与结果展示）
     ///
     /// # 参数

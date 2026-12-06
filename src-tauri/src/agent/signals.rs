@@ -824,10 +824,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn registry_has_thirteen_tools() {
+    async fn registry_has_fifteen_tools() {
         let registry = default_registry().expect("工具集应可构造");
         let names = registry.names();
-        assert_eq!(names.len(), 13, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 15, "工具数量变化必须同步这条断言");
         for expected in ["scan_signals", "coverage_audit"] {
             assert!(names.contains(&expected.to_string()), "缺少工具 {expected}");
         }

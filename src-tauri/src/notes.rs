@@ -944,6 +944,47 @@ pub async fn create(pool: &SqlitePool, title: &str, folder: &str) -> Result<Stri
     Ok(rel)
 }
 
+/// 新建一篇带正文的笔记（正文接在骨架之后），返回相对路径
+///
+/// 与 [`create`] 的区别只有一点：调用方给的是**正文**，不是整篇内容。
+/// frontmatter 仍由本模块生成——`readflow_id` 是索引与批注的稳定身份，交给调用方
+/// （尤其是前端）自己编，等于让两个地方各自发明 ID 格式。
+///
+/// # 为什么先写骨架再追加
+/// 目录创建、文件名净化、重名序号这三件事在 [`create`] 里已经完整实现过一遍。
+/// 复制一份出来只为了省一次文件读写，会让"重名规则改两处"变成必然的将来事故。
+///
+/// # 为什么落在「对话沉淀」
+/// 这是**自产**内容（Agent 问答的整理），不是外部导入的 Markdown。全塞进「导入」会让
+/// 资料库分不清哪份是原文、哪份是自己的推论，而研究场景恰恰最忌讳把两者混为一谈。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+/// * `title` - 笔记标题
+/// * `body` - Markdown 正文（不含 frontmatter 与 H1）
+///
+/// # 返回值
+/// 新笔记的相对路径
+///
+/// # 错误
+/// 笔记根目录不可用、创建或写入失败时返回错误信息
+pub async fn create_with_body(
+    pool: &SqlitePool,
+    title: &str,
+    body: &str,
+) -> Result<String, String> {
+    let rel = create(pool, title, "对话沉淀").await?;
+    let root = require_root(pool).await?;
+    let abs = safe_join(&root, &rel)?;
+    // 骨架末尾已经有一个空行，直接拼接正文即可
+    let head = fs::read_to_string(&abs).map_err(|e| format!("读取新笔记失败：{}", e))?;
+    let content = format!("{head}{}", body.trim_start_matches('\n'));
+    fs::write(&abs, &content).map_err(|e| format!("写入正文失败：{}", e))?;
+    let mtime = fs::metadata(&abs).map(|m| mtime_secs(&m)).unwrap_or(0);
+    upsert(pool, &rel, &content, mtime).await?;
+    Ok(rel)
+}
+
 /// 重命名笔记：改文件名 + frontmatter 的 `title:` + 正文首个 `# `
 ///
 /// # 为什么三处一起改
