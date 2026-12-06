@@ -54,6 +54,13 @@ pub const TRASH_DIR: &str = ".readflow-trash";
 /// 索引按相对路径跟随。
 pub const IMPORT_DIR: &str = "导入";
 
+/// 笔记附件的统一落点（相对根目录）
+///
+/// 与 Obsidian 的默认附件目录一致：截图粘贴进来后落在 `附件/`，用户在别处打开
+/// 这篇笔记时图片路径仍然成立。不按笔记分子目录——`附件/` 里用
+/// `<笔记名>-<时间戳>` 前缀区分来源，扁平比多层好找。
+pub const ATTACH_DIR: &str = "附件";
+
 /// 引用块里 `readflow://` 链接的前缀
 const REF_SCHEME: &str = "readflow://";
 
@@ -197,7 +204,7 @@ pub async fn clear_index(pool: &SqlitePool) -> Result<(), String> {
 /// `rel_path` 一路从前端传进来，中间没有任何可信边界。一个 `../../.ssh/id_rsa`
 /// 就能让"读笔记"变成"读任意文件"。这里做三件事：拒绝绝对路径、拒绝 `..` 段、
 /// 拒绝空段与盘符残留；拼好之后再用 `starts_with(root)` 复核一次。
-fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+pub(crate) fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel = rel.trim().replace('\\', "/");
     if rel.is_empty() {
         return Err("路径为空".to_string());
@@ -610,21 +617,32 @@ pub async fn scan(pool: &SqlitePool, full: bool) -> Result<ScanReport, String> {
     let mut found: Vec<(String, PathBuf, i64)> = Vec::new();
     walk(&root, &root, &mut found)?;
 
-    // 2. 现有索引：rel_path → (id, mtime)
-    let mut existing: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT id, rel_path, mtime FROM notes",
+    // 2. 现有索引：rel_path → (id, mtime)；另按 uid 建一份反查表
+    //
+    // uid 反查表用于识别"同一篇笔记换了路径"（应用外改名 / 移动）。没有它，改名
+    // 会被当成"删旧建新"，旧行上的批注与双链随旧行一起消失——用户在 Obsidian 里
+    // 整理一次目录，高亮就静默丢光。
+    let mut existing: Vec<(i64, String, i64, String)> = sqlx::query_as(
+        "SELECT id, rel_path, mtime, note_uid FROM notes",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
     let mut existing_map: std::collections::HashMap<String, (i64, i64)> =
         std::collections::HashMap::new();
-    for (id, rel, mtime) in existing.drain(..) {
-        existing_map.insert(rel, (id, mtime));
+    let mut uid_map: std::collections::HashMap<String, (i64, String)> =
+        std::collections::HashMap::new();
+    for (id, rel, mtime, uid) in existing.drain(..) {
+        existing_map.insert(rel.clone(), (id, mtime));
+        if !uid.trim().is_empty() {
+            uid_map.insert(uid, (id, rel));
+        }
     }
 
     let mut added = 0usize;
     let mut updated = 0usize;
+    // (旧行 id, 新行 id)：文件换了路径但 uid 没变，稍后把批注与双链搬过去
+    let mut rebind: Vec<(i64, i64)> = Vec::new();
 
     for (rel, abs, mtime) in &found {
         let hit = existing_map.remove(rel);
@@ -642,15 +660,45 @@ pub async fn scan(pool: &SqlitePool, full: bool) -> Result<ScanReport, String> {
                 continue;
             }
         };
-        upsert(pool, rel, &content, *mtime).await?;
+        let new_id = upsert(pool, rel, &content, *mtime).await?;
         if hit.is_some() {
             updated += 1;
         } else {
             added += 1;
+            // 新路径：看看有没有"同一篇"的旧行还挂在别的路径上
+            let (fm, _) = split_frontmatter(&content);
+            let uid = note_uid_of(fm);
+            if !uid.is_empty() {
+                if let Some((old_id, old_rel)) = uid_map.remove(&uid) {
+                    if old_id != new_id {
+                        // 旧行不再算"已删除"：它只是换了名字
+                        existing_map.remove(&old_rel);
+                        rebind.push((old_id, new_id));
+                    }
+                }
+            }
         }
     }
 
-    // 3. 剩下的是磁盘上已不存在的 → 连 links 一起删
+    // 3. 先处理"改了名但还在"的行：把批注与双链搬到新行，再删旧行
+    //
+    // 顺序必须在删除之前：`delete_annotations_of_note` 一旦跑过，批注就找不回来了。
+    for (old_id, new_id) in rebind {
+        crate::documents::rebind_annotations(pool, old_id, new_id).await?;
+        sqlx::query("UPDATE note_links SET note_id = ? WHERE note_id = ?")
+            .bind(new_id)
+            .bind(old_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("DELETE FROM notes WHERE id = ?")
+            .bind(old_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    // 4. 剩下的是磁盘上已不存在的 → 连 links 一起删
     let mut removed = 0usize;
     for (_, (id, _)) in existing_map.drain() {
         sqlx::query("DELETE FROM note_links WHERE note_id = ?")
@@ -727,13 +775,15 @@ async fn upsert(
     let plain = plain_body(body);
     let words = count_words(&plain);
     let excerpt = make_excerpt(&plain);
+    let uid = note_uid_of(fm);
 
     let id: i64 = sqlx::query(
-        "INSERT INTO notes (rel_path, title, kind, article_id, excerpt, words, mtime, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
+        "INSERT INTO notes (rel_path, title, kind, article_id, excerpt, words, mtime, note_uid, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
          ON CONFLICT(rel_path) DO UPDATE SET \
            title = excluded.title, kind = excluded.kind, article_id = excluded.article_id, \
            excerpt = excluded.excerpt, words = excluded.words, mtime = excluded.mtime, \
+           note_uid = excluded.note_uid, \
            updated_at = CURRENT_TIMESTAMP \
          RETURNING id",
     )
@@ -744,6 +794,7 @@ async fn upsert(
     .bind(&excerpt)
     .bind(words)
     .bind(mtime)
+    .bind(&uid)
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?
@@ -893,15 +944,238 @@ pub async fn create(pool: &SqlitePool, title: &str, folder: &str) -> Result<Stri
     Ok(rel)
 }
 
+/// 重命名笔记：改文件名 + frontmatter 的 `title:` + 正文首个 `# `
+///
+/// # 为什么三处一起改
+/// 文件名、frontmatter、H1 是同一件事的三个副本。只改文件名，Obsidian 里的标题
+/// 仍是旧的；只改 H1，列表排序（按 title）不会变。三者不一致时，用户会以为改名失败。
+///
+/// # 为什么用 UPDATE 而不是删旧建新
+/// 笔记行 id 是批注（`doc_annotations.note_id`）与双链（`note_links.note_id`）的
+/// 外键目标。删旧建新会让 id 变化，批注与双链就断了。这里只改 `rel_path`。
+///
+/// # 断链说明
+/// 双链身份是**标题文本**（`[[标题]]`），改名后别人指向旧标题的链接自然失效。
+/// 这是既有决定（见 `notes.rs` 关于双链身份的注释），不做全库重写。
+///
+/// # 参数
+/// * `rel` - 当前相对路径
+/// * `new_title` - 新标题；净化后为空时返回错误（不允许把笔记名改成空白）
+///
+/// # 返回值
+/// 新的相对路径（与旧路径相同表示标题没变）
+///
+/// # 错误
+/// 根目录不可用、文件不存在、新标题非法、重名超限、改名失败时返回错误
+pub async fn rename(pool: &SqlitePool, rel: &str, new_title: &str) -> Result<String, String> {
+    let root = require_root(pool).await?;
+    let abs = safe_join(&root, rel)?;
+    if !abs.exists() {
+        return Err("笔记文件不存在（可能已被外部删除或移动）".to_string());
+    }
+
+    let raw = fs::read_to_string(&abs).map_err(|e| format!("读取笔记失败：{}", e))?;
+    let stem = sanitize_filename(new_title);
+    let dir_rel = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let dir_abs = if dir_rel.is_empty() {
+        root.clone()
+    } else {
+        safe_join(&root, dir_rel)?
+    };
+
+    let current_stem = abs
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if stem == current_stem {
+        // 文件名没变，但 title / H1 可能不一致：仍走一遍正文同步，路径原样返回
+        let content = rewrite_title(&raw, &stem);
+        let tmp = abs.with_extension("md.tmp");
+        fs::write(&tmp, &content).map_err(|e| format!("写入失败：{}", e))?;
+        fs::rename(&tmp, &abs).map_err(|e| format!("保存失败：{}", e))?;
+        let mtime = fs::metadata(&abs).map(|m| mtime_secs(&m)).unwrap_or(0);
+        upsert(pool, rel, &content, mtime).await?;
+        return Ok(rel.to_string());
+    }
+
+    let name = unique_name(&dir_abs, &stem)?;
+    let new_rel = if dir_rel.is_empty() {
+        name.clone()
+    } else {
+        format!("{}/{}", dir_rel, name)
+    };
+    let new_abs = dir_abs.join(&name);
+
+    let content = rewrite_title(&raw, stem.trim_end_matches(".md"));
+    let tmp = new_abs.with_extension("md.tmp");
+    fs::write(&tmp, &content).map_err(|e| format!("写入失败：{}", e))?;
+    fs::rename(&tmp, &new_abs).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("改名失败：{}", e)
+    })?;
+    // 旧文件删掉：先写新文件再删旧的，中途失败最多留一份副本，不会两边都没有
+    let _ = fs::remove_file(&abs);
+
+    let mtime = fs::metadata(&new_abs).map(|m| mtime_secs(&m)).unwrap_or(0);
+    // 只改路径，保住行 id —— 批注与双链都挂在 id 上
+    let affected = sqlx::query(
+        "UPDATE notes SET rel_path = ?, title = ?, mtime = ?, updated_at = CURRENT_TIMESTAMP \
+         WHERE rel_path = ?",
+    )
+    .bind(&new_rel)
+    .bind(stem.trim_end_matches(".md"))
+    .bind(mtime)
+    .bind(rel)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("更新索引失败：{}", e))?
+    .rows_affected();
+
+    if affected == 0 {
+        // 索引里没有这行（刚被清理过）：补一行，别让笔记在列表里消失
+        upsert(pool, &new_rel, &content, mtime).await?;
+    } else {
+        // 重建出边：正文里的 `readflow://article/N` 与 `[[双链]]` 没变，但 excerpt
+        // 与标题相关字段可能变，整组重建最省心
+        upsert(pool, &new_rel, &content, mtime).await?;
+    }
+    Ok(new_rel)
+}
+
+/// 同步 frontmatter 的 `title:` 与正文首个 `# ` 行
+///
+/// 只动这两处，其余内容一个字节不改：笔记是用户的文件，任何"顺手规范化"都是越界。
+fn rewrite_title(content: &str, title: &str) -> String {
+    let (fm, body) = split_frontmatter(content);
+    let escaped = title.replace('"', "'");
+
+    let new_fm = match fm {
+        Some(fm) => {
+            let mut lines: Vec<String> = Vec::new();
+            let mut replaced = false;
+            for line in fm.lines() {
+                if line.trim_start().starts_with("title:") {
+                    lines.push(format!("title: \"{}\"", escaped));
+                    replaced = true;
+                } else {
+                    lines.push(line.to_string());
+                }
+            }
+            if !replaced {
+                lines.push(format!("title: \"{}\"", escaped));
+            }
+            format!("---\n{}\n---\n", lines.join("\n"))
+        }
+        None => format!("---\ntitle: \"{}\"\n---\n", escaped),
+    };
+
+    let mut out = String::with_capacity(content.len() + 32);
+    out.push_str(&new_fm);
+
+    let mut done = false;
+    for line in body.lines() {
+        if !done && line.trim_end().starts_with("# ") {
+            out.push_str(&format!("# {}\n", title));
+            done = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !done {
+        out.push_str(&format!("\n# {}\n", title));
+    }
+    out
+}
+
+/// 让模型根据正文起一个标题
+///
+/// # 为什么只给前 2000 字
+/// 标题只需要"这篇在讲什么"，不需要全部细节。全文送进去既慢又贵，长笔记还会
+/// 挤掉真正有用的开头。
+///
+/// # 提示词约束
+/// 只要标题本身：不带引号书名号、不带「标题：」前缀、不加句号、12–20 字、
+/// 陈述式名词短语。模型经常无视这些，所以返回后还要在代码里清一遍——**提示词
+/// 负责要求，代码负责保证**。
+///
+/// # 参数
+/// * `pool` - 连接池（读 AI 配置）
+/// * `content` - 笔记正文（可含 frontmatter，内部会剥掉）
+///
+/// # 返回值
+/// 清理后的标题
+///
+/// # 错误
+/// AI 未配置、调用失败、返回内容清理后为空时返回错误
+pub async fn suggest_title(pool: &SqlitePool, content: &str) -> Result<String, String> {
+    let (_fm, body) = split_frontmatter(content);
+    let plain = plain_body(body);
+    let excerpt: String = plain.chars().take(2000).collect();
+    if excerpt.trim().chars().count() < 20 {
+        return Err("正文太短，先写几句再起标题".to_string());
+    }
+
+    let provider = crate::ai::load_provider(pool, "agnes")
+        .await
+        .map_err(|_| {
+            "需要配置 AI 提供商的 URL / Key / 模型，请在「设置 → AI」中完善".to_string()
+        })?;
+
+    let prompt = format!(
+        "下面是一篇笔记的正文。请为它起一个标题。\n\n         要求：\n         1. 只输出标题本身，不要任何解释、引号、书名号、Markdown 标记；\n         2. 不要以「标题：」「题目：」开头，结尾不加句号；\n         3. 12–20 个字，陈述式名词短语，能看出这篇在讲什么；\n         4. 不要用「本文」「浅谈」「漫谈」这类空词。\n\n         正文：\n{}",
+        excerpt
+    );
+
+    let raw = crate::ai::chat_completion(&provider, &prompt, Some(0.3), "起标题").await?;
+    let title = clean_title(&raw);
+    if title.is_empty() {
+        return Err("模型没有给出可用的标题，请再试一次".to_string());
+    }
+    Ok(title)
+}
+
+/// 清理模型返回的标题
+///
+/// 模型经常带着引号、《》、`#`、前缀一起返回；这些进了文件名就是脏字符。
+/// 清理是确定性的，不依赖模型听话。
+fn clean_title(raw: &str) -> String {
+    let line = raw
+        .lines()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+
+    let mut t = line.trim_start_matches(['#', '*', '-', ' ']).to_string();
+    for prefix in ["标题：", "标题:", "题目：", "题目:", "Title:", "title:"] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            t = rest.trim().to_string();
+        }
+    }
+    let t = t.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '《' | '》' | '「' | '」' | '“' | '”' | '‘' | '’' | '【' | '】' | ' '
+        )
+    });
+    let t = t.trim_end_matches(['。', '.', '，', ',', '；', ';', '！', '!', '？', '?']);
+    t.chars().take(40).collect::<String>().trim().to_string()
+}
+
 /// 在目录里给词干找一个没用过的文件名：重名加序号，绝不覆盖已有笔记
 fn unique_name(dir_abs: &Path, stem: &str) -> Result<String, String> {
-    let mut name = format!("{}.md", stem);
+    unique_file(dir_abs, stem, "md")
+}
+
+/// 同 [`unique_name`]，但扩展名可指定（附件用）
+fn unique_file(dir_abs: &Path, stem: &str, ext: &str) -> Result<String, String> {
+    let mut name = format!("{}.{}", stem, ext);
     let mut n = 2;
     while dir_abs.join(&name).exists() {
-        name = format!("{} ({}).md", stem, n);
+        name = format!("{} ({}).{}", stem, n, ext);
         n += 1;
         if n > 999 {
-            return Err("同名笔记过多，换个名字吧".to_string());
+            return Err("同名文件过多，换个名字吧".to_string());
         }
     }
     Ok(name)
@@ -941,6 +1215,58 @@ pub async fn import_file(pool: &SqlitePool, src: &Path) -> Result<String, String
     let mtime = fs::metadata(&abs).map(|m| mtime_secs(&m)).unwrap_or(0);
     upsert(pool, &rel, &content, mtime).await?;
     Ok(rel)
+}
+
+/// 保存一张图片附件，返回它在笔记根目录下的相对路径
+///
+/// # 落点与命名
+/// 统一放 `附件/`，文件名 `<笔记名>-<时间戳>.<ext>`，重名自动加序号。用笔记名做
+/// 前缀是为了在文件管理器里一眼看出这张图是从哪篇笔记来的——`附件/` 是扁平的，
+/// 不按笔记分目录（翻笔记时不用来回跳文件夹）。
+///
+/// # 为什么内容走字节而不是路径
+/// 粘贴板里的图片没有路径；拖拽虽然在桌面端能拿到路径，但 WebView 关掉原生拖放
+/// 后拿到的也只有 `File` 对象。两条入口都只有字节，接口就按字节设计，前端不需要
+/// 为两种来源写两套逻辑。
+///
+/// # 返回值
+/// `/` 分隔的相对路径（如 `附件/周报-20261206-144000.png`），前端直接拼进
+/// `![](<路径>)`。**不返回绝对路径**：md 里写绝对路径，换台机器就全是裂图。
+pub async fn save_attachment(
+    pool: &SqlitePool,
+    note_rel: &str,
+    file_name: &str,
+    data: &[u8],
+) -> Result<String, String> {
+    if data.is_empty() {
+        return Err("图片内容为空".to_string());
+    }
+    if data.len() > 32 * 1024 * 1024 {
+        return Err("图片过大（上限 32 MB）".to_string());
+    }
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !crate::asset::is_allowed_ext(&ext) {
+        return Err(format!("不支持的图片格式：{}", if ext.is_empty() { "未知" } else { &ext }));
+    }
+
+    let root = require_root(pool).await?;
+    let note_stem = Path::new(note_rel)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let stem = sanitize_filename(&note_stem);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+
+    let dir_abs = root.join(ATTACH_DIR);
+    fs::create_dir_all(&dir_abs).map_err(|e| format!("创建「{}」目录失败：{}", ATTACH_DIR, e))?;
+    let name = unique_file(&dir_abs, &format!("{}-{}", stem, stamp), &ext)?;
+    fs::write(dir_abs.join(&name), data).map_err(|e| format!("写入附件失败：{}", e))?;
+
+    Ok(format!("{}/{}", ATTACH_DIR, name))
 }
 
 /// 删除一篇笔记：移进回收目录，不真删
@@ -1012,6 +1338,18 @@ fn sanitize_filename(title: &str) -> String {
     } else {
         limited
     }
+}
+
+/// 读 frontmatter 里的 `readflow_id`（形如 `note:1a2b3c`）
+///
+/// 这是笔记的**身份**，与路径无关。文件在应用外被改名 / 移动时，路径变了但 uid
+/// 不变——扫描据此把批注与双链接回同一行，而不是"删旧建新"把批注一起清掉。
+/// 没有 uid（外部导入的旧文件）时返回空串，调用方按"接不回"处理。
+fn note_uid_of(frontmatter: Option<&str>) -> String {
+    frontmatter
+        .and_then(|fm| fm_value(fm, "readflow_id"))
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// 生成笔记身份标识（毫秒时间戳，创建是串行的，碰撞概率可忽略）
@@ -1329,6 +1667,130 @@ mod tests {
             .await
             .expect("写根目录失败");
         (pool, dir)
+    }
+
+    // ─── 重命名与起标题 ──────────────────────────────────────────────────
+
+    /// 三处标题同步：frontmatter、H1、文件名
+    #[test]
+    fn rewrite_title_syncs_frontmatter_and_h1() {
+        let src = "---\nreadflow_id: note:abc\ntitle: \"旧标题\"\n---\n\n# 旧标题\n\n正文不动\n";
+        let out = rewrite_title(src, "新标题");
+        assert!(out.contains("title: \"新标题\""), "frontmatter 要改：{out}");
+        assert!(out.contains("# 新标题"), "H1 要改：{out}");
+        assert!(out.contains("正文不动"), "正文不能被碰：{out}");
+        assert!(out.contains("readflow_id: note:abc"), "uid 必须保留：{out}");
+    }
+
+    /// 没有 frontmatter 时补一个，不能把 H1 当正文漏掉
+    #[test]
+    fn rewrite_title_adds_frontmatter_when_missing() {
+        let out = rewrite_title("# 旧标题\n\n正文\n", "新标题");
+        assert!(out.starts_with("---\n"), "应补 frontmatter：{out}");
+        assert!(out.contains("title: \"新标题\""));
+        assert!(out.contains("# 新标题"));
+        assert_eq!(out.matches("新标题").count(), 2, "只应有 frontmatter 与 H1 两处：{out}");
+    }
+
+    /// 模型返回的脏标题要清干净
+    #[test]
+    fn clean_title_strips_noise() {
+        assert_eq!(clean_title("《半导体设备国产化进展》"), "半导体设备国产化进展");
+        assert_eq!(clean_title("标题：台积电扩产的影响。"), "台积电扩产的影响");
+        assert_eq!(clean_title("## \"存储涨价周期\""), "存储涨价周期");
+        assert_eq!(clean_title("\n\nAI 芯片需求跟踪\n\n补充说明"), "AI 芯片需求跟踪");
+        // 只剩标点：清完为空，调用方会报"没有可用标题"
+        assert_eq!(clean_title("《》。"), "");
+    }
+
+    /// uid 从 frontmatter 取；没有时为空串（外部导入的旧文件走这条）
+    #[test]
+    fn note_uid_is_read_from_frontmatter() {
+        let (fm, _) = split_frontmatter("---\nreadflow_id: note:1a2b\n---\n正文");
+        assert_eq!(note_uid_of(fm), "note:1a2b");
+        let (fm, _) = split_frontmatter("# 没有 frontmatter\n");
+        assert_eq!(note_uid_of(fm), "");
+    }
+
+    /// 改名后行 id 不变：批注与双链靠它挂住
+    #[tokio::test]
+    async fn rename_keeps_note_row_id() {
+        let (pool, dir) = setup("rename").await;
+        let rel = create(&pool, "未命名", "").await.expect("新建失败");
+        let before: i64 = sqlx::query_scalar("SELECT id FROM notes WHERE rel_path = ?")
+            .bind(&rel)
+            .fetch_one(&pool)
+            .await
+            .expect("查 id 失败");
+
+        let next = rename(&pool, &rel, "存储涨价周期").await.expect("改名失败");
+        assert_eq!(next, "存储涨价周期.md");
+        assert!(!dir.path().join(&rel).exists(), "旧文件应已删除");
+        assert!(dir.path().join(&next).exists(), "新文件应存在");
+
+        let after: i64 = sqlx::query_scalar("SELECT id FROM notes WHERE rel_path = ?")
+            .bind(&next)
+            .fetch_one(&pool)
+            .await
+            .expect("查新 id 失败");
+        assert_eq!(before, after, "行 id 必须保持不变");
+
+        let text = fs::read_to_string(dir.path().join(&next)).expect("读文件失败");
+        assert!(text.contains("title: \"存储涨价周期\""), "frontmatter 未同步：{text}");
+        assert!(text.contains("# 存储涨价周期"), "H1 未同步：{text}");
+    }
+
+    /// 重名不覆盖：自动加序号
+    #[tokio::test]
+    async fn rename_avoids_overwriting_existing_note() {
+        let (pool, _dir) = setup("rename-dup").await;
+        create(&pool, "已有笔记", "").await.expect("建第一篇失败");
+        let rel = create(&pool, "未命名", "").await.expect("建第二篇失败");
+        let next = rename(&pool, &rel, "已有笔记").await.expect("改名失败");
+        assert_eq!(next, "已有笔记 (2).md", "重名应加序号，不能覆盖");
+    }
+
+    /// 外部改名：扫描按 uid 接回批注，不静默丢失
+    #[tokio::test]
+    async fn scan_rebinds_annotations_after_external_rename() {
+        let (pool, dir) = setup("scan-rebind").await;
+        let rel = create(&pool, "原名", "").await.expect("新建失败");
+        scan(&pool, false).await.expect("首次扫描失败");
+        let old_id: i64 = sqlx::query_scalar("SELECT id FROM notes WHERE rel_path = ?")
+            .bind(&rel)
+            .fetch_one(&pool)
+            .await
+            .expect("查 id 失败");
+
+        // 挂一条批注（doc_id 走 0，测试只关心 note_id 是否被搬走）
+        sqlx::query(
+            "INSERT INTO doc_annotations (doc_id, note_id, page, text) VALUES (0, ?, 0, '高亮')",
+        )
+        .bind(old_id)
+        .execute(&pool)
+        .await
+        .expect("插批注失败");
+
+        // 模拟用户在文件管理器里改名
+        fs::rename(dir.path().join(&rel), dir.path().join("新名字.md")).expect("外部改名失败");
+        scan(&pool, false).await.expect("二次扫描失败");
+
+        let new_id: i64 = sqlx::query_scalar("SELECT id FROM notes WHERE rel_path = '新名字.md'")
+            .fetch_one(&pool)
+            .await
+            .expect("查新 id 失败");
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM doc_annotations WHERE note_id = ?")
+            .bind(new_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查批注失败");
+        assert_eq!(kept, 1, "批注应被接到新行上");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes WHERE id = ?")
+            .bind(old_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查旧行失败");
+        assert_eq!(left, 0, "旧行应被清理");
     }
 
     // ─── 解析 ────────────────────────────────────────────────────────────

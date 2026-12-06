@@ -40,6 +40,7 @@
 // 解析成功），所以豁免不会掩盖"链接写错"这类真问题。
 #![allow(rustdoc::private_intra_doc_links)]
 
+mod audit;
 mod db;
 mod net;
 mod rss;
@@ -53,6 +54,8 @@ mod obsidian;
 mod projection;
 // 本地 Markdown 笔记：文件是真源，索引只是缓存（见模块头）
 mod notes;
+// 笔记附件协议：`readflow-asset://` 只读放行笔记目录内的图片（见模块头）
+mod asset;
 mod documents;
 mod research;
 mod tray;
@@ -61,6 +64,8 @@ mod market;
 // 今日待办聚合：跨域只读（论点/复盘/行情/覆盖），单向依赖其余模块
 mod workbench;
 mod sharecard;
+// 本地研究 Agent：工具抽象 + 有界自主循环 + 轨迹落库（见模块头）
+mod agent;
 mod util;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -190,6 +195,14 @@ pub fn run() {
         // 系统通知插件：同样只在 Rust 侧调用（后台刷新 / 自动化任务完成时提醒，见 [`notify`]），
         // capabilities 不授权，WebView 无法自行弹通知。
         .plugin(tauri_plugin_notification::init())
+        // 笔记附件协议：把 `readflow-asset://local/<相对路径>` 映射到笔记根目录下的图片。
+        // 用自定义协议而不是 `assetProtocol`，是因为笔记根目录是运行时选的，而
+        // assetProtocol 的 scope 是静态配置（见 `asset.rs` 模块头）。
+        .register_asynchronous_uri_scheme_protocol(asset::SCHEME, |_app, request, responder| {
+            tauri::async_runtime::spawn(async move {
+                responder.respond(asset::respond(&request).await);
+            });
+        })
         .setup(|app| {
             // 注册系统托盘图标：左键切换窗口显隐，右键菜单含显示/隐藏/刷新/退出。
             // 失败只记日志不中断启动——无桌面环境（纯 headless）下没有托盘是正常的，
@@ -301,6 +314,10 @@ pub fn run() {
                             db::get_data_dir(&app_handle).join("reports"),
                         );
 
+                        // 台账登记簿：与数据库同目录的独立文件（放同一个库里，
+                        // 改库的人顺手就把链也改了）
+                        audit::init(db::get_data_dir(&app_handle).join("audit"));
+
                         // 创建自动化任务管理器并按任务表完成初始注册
                         match scheduler::AutomationManager::new(pool).await {
                             Ok(auto_manager) => {
@@ -387,6 +404,7 @@ pub fn run() {
             highlights_create,
             highlights_delete,
             highlights_update_note,
+            highlights_annotated_articles,
             // 标签命令
             tags_list,
             tags_create,
@@ -399,6 +417,7 @@ pub fn run() {
             ai_daily_brief,
             ai_article_chat,
             ai_cancel,
+            ai_usage_summary,
             stats_daily_read,
             // 导出命令（Obsidian 笔记 / 通用文本另存为）
             article_export_obsidian,
@@ -413,7 +432,10 @@ pub fn run() {
             notes_read,
             notes_write,
             notes_create,
+            notes_rename,
+            notes_suggest_title,
             notes_delete,
+            notes_save_attachment,
             notes_backlinks_article,
             notes_backlinks_note,
             notes_links,
@@ -441,6 +463,13 @@ pub fn run() {
             db_backup,
             db_restore,
             db_cleanup,
+            db_disk_usage,
+            db_vacuum,
+            // 文章硬删除（单篇）
+            article_delete,
+            // 台账登记簿
+            audit_verify,
+            audit_export_head,
             // 应用控制：数据库恢复后重启进程以加载新库
             app_restart,
             // 外部链接
@@ -539,6 +568,7 @@ pub fn run() {
             coverage_dossier,
             // 检索与分歧（阶段四）
             notes_search,
+            research_palette_search,
             thesis_divergence,
             // 行情/财务数据层（金融升级 Phase 1）
             market_link_symbol,
@@ -562,6 +592,10 @@ pub fn run() {
             industries_list,
             feed_industries_get,
             feed_industries_set,
+            // 本地研究 Agent（Phase 2 竖切片：只读工具 + 有界循环）
+            agent_ask,
+            agent_trace_list,
+            agent_trace_detail,
         ])
         // 启动失败属于不可恢复错误，直接 panic 而不是静默退出，
         // 便于在日志里看到明确原因
@@ -1261,6 +1295,19 @@ async fn highlights_delete(id: i64) -> Result<(), String> {
     Highlight::delete(&pool, id).await
 }
 
+/// 有批注的文章列表（资料库 → 批注档）
+///
+/// # 参数
+/// * `limit` - 最多返回多少篇；缺省 200（左栏是窄栏，再多也滚不过来）
+///
+/// # 返回值
+/// 按最近一条批注时间倒序的文章摘要（标题 / 来源 / 高亮数 / 带批注数）
+#[tauri::command]
+async fn highlights_annotated_articles(limit: Option<i64>) -> Result<Vec<db::AnnotatedArticle>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    Highlight::annotated_articles(&pool, limit.unwrap_or(200).clamp(1, 1000)).await
+}
+
 /// 列出全部标签（含各自文章数）
 ///
 /// # 返回值
@@ -1930,6 +1977,47 @@ async fn notes_create(
     Ok(rel)
 }
 
+/// 重命名笔记：文件名 + frontmatter 的 `title:` + 正文首个 `# ` 一起改
+///
+/// 三处必须同步：只改文件名，Obsidian 里的标题还是旧的；只改 H1，列表排序不变。
+/// 索引只改 `rel_path`，行 id 不变——批注与双链都挂在 id 上，删旧建新会断。
+///
+/// # 返回值
+/// 新的相对路径（标题没变时与入参相同）
+#[tauri::command]
+async fn notes_rename(rel_path: String, new_title: String) -> Result<String, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::rename(&pool, &rel_path, &new_title).await
+}
+
+/// 让模型根据正文起一个标题
+///
+/// 只返回标题字符串，不落盘：改不改、改成什么由用户在编辑器里确认。
+#[tauri::command]
+async fn notes_suggest_title(content: String) -> Result<String, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::suggest_title(&pool, &content).await
+}
+
+/// 保存粘贴 / 拖入的图片到笔记的附件目录
+///
+/// # 参数
+/// * `rel_path` - 当前笔记的相对路径（用来给附件起名，同时确定笔记根目录）
+/// * `file_name` - 原始文件名（只用扩展名，主名由笔记名 + 时间戳生成）
+/// * `data` - 图片字节。走字节而不是路径：剪贴板里的图片没有路径
+///
+/// # 返回值
+/// 附件在笔记根目录下的相对路径（`附件/xxx.png`），前端拼进 `![](<路径>)`
+#[tauri::command]
+async fn notes_save_attachment(
+    rel_path: String,
+    file_name: String,
+    data: Vec<u8>,
+) -> Result<String, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    notes::save_attachment(&pool, &rel_path, &file_name, &data).await
+}
+
 /// 删除笔记（移进根目录下的回收目录，不真删）
 #[tauri::command]
 async fn notes_delete(rel_path: String) -> Result<(), String> {
@@ -2450,14 +2538,14 @@ fn app_restart(app: tauri::AppHandle) {
     app.restart();
 }
 
-/// 立即按当前保留策略清理旧文章
+/// 立即按保留策略清理旧文章
 ///
-/// 把前端的 `keepDays` / `keepUnread` 透传给 [`db::cleanup_old_articles`]；
-/// 通常前端会从已保存的设置回填这两个值，从而与后台自动清理使用同一套策略。
+/// 前端把「已读保留天数 / 未读保留天数」传进来，与后台自动清理共用
+/// [`db::cleanup_articles`] 的同一套判据。「被引用豁免」恒为开启（见 [`db::RetentionPolicy`]）。
 ///
 /// # 参数
-/// * `keep_days` - 保留天数；0 表示永久保留，不执行删除
-/// * `keep_unread` - 为 true 时未读文章不被清理（避免误删未看内容）
+/// * `read_days` - 已读文章保留天数；`0` 表示不清理已读文章
+/// * `unread_days` - 未读文章保留天数；`0` 表示未读永久保留
 ///
 /// # 返回值
 /// 被删除的文章条数（前端据此提示"已清理 N 篇"）
@@ -2465,9 +2553,82 @@ fn app_restart(app: tauri::AppHandle) {
 /// # 错误
 /// 数据库删除或重算未读计数失败时返回错误信息
 #[tauri::command]
-async fn db_cleanup(keep_days: i64, keep_unread: bool) -> Result<u64, String> {
+async fn db_cleanup(read_days: i64, unread_days: i64) -> Result<u64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
-    db::cleanup_old_articles(&pool, keep_days, keep_unread).await
+    db::cleanup_articles(
+        &pool,
+        db::RetentionPolicy {
+            read_days,
+            unread_days,
+            keep_referenced: true,
+        },
+    )
+    .await
+}
+
+/// 删除单篇文章（硬删除，不可撤销）
+///
+/// 走与批量清理相同的两阶段流程：先把引用表的 `article_id` 置空（保留标题 / 来源等
+/// 快照），再删文章行。区别只在范围——用户明确要删的那一篇不必等保留策略到期。
+///
+/// # 参数
+/// * `article_id` - 待删文章 id
+///
+/// # 错误
+/// 文章不存在（可能已被清理）、脱钩或删除失败时返回错误
+#[tauri::command]
+async fn article_delete(article_id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::delete_article(&pool, article_id).await
+}
+
+/// 读取数据库磁盘占用（总大小 + 可回收空间）
+///
+/// 数据管理页用它显示「现在 530 MB，其中 141 MB 可压缩」。两个数分开给，
+/// 前端才能说清压缩能带来多少收益，而不是只报一个总数。
+#[tauri::command]
+async fn db_disk_usage(app: tauri::AppHandle) -> Result<db::DiskUsage, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::disk_usage(&app, &pool).await
+}
+
+/// 压缩数据库（VACUUM），压缩前自动备份
+///
+/// **会独占数据库**：执行期间其他读写全部阻塞，需要约 2 倍库大小的临时空间，
+/// 因此只作为用户主动点击的按钮，不放进自动清理流程。返回压缩前后的字节数，
+/// 前端据此提示「已释放 141 MB」。FTS 索引段合并由 [`db::vacuum`] 内部完成
+/// （合并失败不阻断压缩，原因随报告返回）。
+///
+/// # 错误
+/// 备份失败、完整性检查未通过、数据库正忙时返回错误
+#[tauri::command]
+async fn db_vacuum(app: tauri::AppHandle) -> Result<db::VacuumReport, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    db::vacuum(&app, &pool).await
+}
+
+// ─── 台账登记簿 ───────────────────────────────────────────────────────────────
+
+/// 核对台账登记簿（哈希链）是否完整
+///
+/// 逐条重算哈希、检查序号连续与前后衔接。返回第一处断点与原因，界面据此说
+/// "第 N 条之后对不上"，而不是笼统一句"校验失败"。
+///
+/// 能发现的是**绕开软件的改动**（直接改库、改文件），不能阻止改动——界面文案
+/// 必须这么说，不能写"已保护"。
+#[tauri::command]
+async fn audit_verify() -> Result<audit::VerifyReport, String> {
+    audit::verify()
+}
+
+/// 把当前链头另存一份
+///
+/// 链头（条数 + 最后一条的哈希）抄到别处之后，即使整份登记簿被重写，
+/// 也能靠这份外部记录发现"这不是原来那条链"。没有可信第三方时，这是唯一可行的锚点。
+#[tauri::command]
+async fn audit_export_head(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = db::get_data_dir(&app).join("audit-heads");
+    audit::export_head(&dir)
 }
 
 // ─── 外部链接 ─────────────────────────────────────────────────────────────────
@@ -2819,6 +2980,127 @@ async fn ai_daily_brief(days: i64) -> Result<String, String> {
     ai::generate_chat(&pool, &provider, &prompt).await
 }
 
+// ─── AI 用量统计 ──────────────────────────────────────────────────────────────
+
+/// 一个场景的用量合计
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiUsageScene {
+    /// 场景标签（中文，`ai::chat_*` 的 `scene` 参数原样落库）
+    scene: String,
+    /// 调用次数
+    calls: i64,
+    /// 输入 token 合计
+    prompt_tokens: i64,
+    /// 输出 token 合计
+    completion_tokens: i64,
+}
+
+/// 本月 AI 用量
+///
+/// # 为什么把 Agent 的用量并进来
+/// 研究 Agent 走自己的 HTTP 实现（`agent/llm.rs`），用量记在 `agent_traces`。
+/// 设置页要回答的是"这个月花了多少"，分两张表各显示一半等于没回答，
+/// 所以在这里合并成一个列表，Agent 作为其中一个场景。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiUsageSummary {
+    /// 统计月份，形如 `2026-12`
+    month: String,
+    /// 调用次数合计
+    calls: i64,
+    /// 输入 token 合计
+    prompt_tokens: i64,
+    /// 输出 token 合计
+    completion_tokens: i64,
+    /// 按场景分组的明细，调用次数降序
+    by_scene: Vec<AiUsageScene>,
+}
+
+/// 本月 AI 用量（设置 → AI → 用量）
+///
+/// # 口径
+/// - 只统计**本月**（本地时区月初零点起），跨月自动归零
+/// - `created_at` 由 SQLite 以 UTC 写入，边界值在 Rust 侧换算后再比较
+/// - 服务商不返回 usage 的调用**不入表**，因此"次数"是"有用量数据的调用次数"，
+///   不是"发起过的调用次数"——这一点在界面文案里写明，不假装精确
+#[tauri::command]
+async fn ai_usage_summary() -> Result<AiUsageSummary, String> {
+    use chrono::{Datelike, Local, TimeZone};
+
+    let pool = db_pool().await?;
+    let now = Local::now();
+    // 本地月初零点 → UTC 字符串，与 SQLite 的 CURRENT_TIMESTAMP 同格式
+    let month_start = now
+        .date_naive()
+        .with_day(1)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .ok_or_else(|| "无法计算本月起点".to_string())?;
+    let start = Local
+        .from_local_datetime(&month_start)
+        .single()
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|| chrono::DateTime::from_naive_utc_and_offset(month_start, chrono::Utc))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+
+    let rows = sqlx::query_as::<_, (String, i64, i64, i64)>(
+        r#"SELECT scene, COUNT(*),
+                  COALESCE(SUM(prompt_tokens), 0),
+                  COALESCE(SUM(completion_tokens), 0)
+           FROM ai_usage
+           WHERE created_at >= ?
+           GROUP BY scene
+           ORDER BY 2 DESC"#,
+    )
+    .bind(&start)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut by_scene: Vec<AiUsageScene> = rows
+        .into_iter()
+        .map(|(scene, calls, prompt_tokens, completion_tokens)| AiUsageScene {
+            scene,
+            calls,
+            prompt_tokens,
+            completion_tokens,
+        })
+        .collect();
+
+    // Agent 的用量另表存放，合并成同一个列表里的一个场景
+    if let Ok(Some((calls, prompt, completion))) = sqlx::query_as::<_, (i64, i64, i64)>(
+        r#"SELECT COUNT(*), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0)
+           FROM agent_traces WHERE started_at >= ?"#,
+    )
+    .bind(&start)
+    .fetch_optional(&pool)
+    .await
+    {
+        if calls > 0 {
+            by_scene.push(AiUsageScene {
+                scene: "研究 Agent".to_string(),
+                calls,
+                prompt_tokens: prompt,
+                completion_tokens: completion,
+            });
+        }
+    }
+
+    by_scene.sort_by(|a, b| b.calls.cmp(&a.calls));
+    let calls = by_scene.iter().map(|s| s.calls).sum();
+    let prompt_tokens = by_scene.iter().map(|s| s.prompt_tokens).sum();
+    let completion_tokens = by_scene.iter().map(|s| s.completion_tokens).sum();
+
+    Ok(AiUsageSummary {
+        month: now.format("%Y-%m").to_string(),
+        calls,
+        prompt_tokens,
+        completion_tokens,
+        by_scene,
+    })
+}
+
 // ─── 文章对话追问 ──────────────────────────────────────────────────────────────
 
 /// 文章追问时送入模型的正文上限（字符数）
@@ -2958,7 +3240,7 @@ async fn ai_article_chat(
     // request_id 同时交给 delta_sink（事件过滤）与 chat_with_messages（取消检查），
     // 前者按值收编进闭包，后者只需借用，故先 clone 一份
     let sink = delta_sink(app_handle, request_id.clone(), "chat", article_id);
-    ai::chat_with_messages(&provider, &messages, Some(0.3), &sink, Some(&request_id)).await
+    ai::chat_with_messages(&provider, &messages, Some(0.3), &sink, Some(&request_id), "文章追问").await
 }
 
 /// 取消一次进行中的 AI 流式任务
@@ -3611,6 +3893,102 @@ async fn db_pool() -> Result<sqlx::SqlitePool, String> {
         .ok_or_else(|| "数据库尚未初始化，请稍后重试".to_string())
 }
 
+// ─── 本地研究 Agent 命令 ──────────────────────────────────────────────────────
+
+/// 向本地研究 Agent 提一个问题
+///
+/// 与既有的「文章追问」不同：这里**不预设上下文**，由模型自己决定查什么——
+/// 它可以先用 `list_recent_articles` 看最近有什么，再用 `list_events` 查某个标的，
+/// 然后基于查到的证据作答。循环的步数、token、墙钟都有硬上限，触顶时返回部分结论
+/// 而不是报错（见 `agent::runner`）。
+///
+/// # 参数
+/// * `question` - 用户问题（去空白后不能为空，上限 2000 字）
+/// * `provider_id` - AI 提供商标识；缺省用 `agnes`
+///
+/// # 返回值
+/// 运行报告：答案、步数、token、停止原因、trace_id
+///
+/// # 错误
+/// 问题为空 / 过长、提供商未配置、模型服务重试后仍不可用时返回错误信息
+///
+/// # 副作用
+/// 只读本地库；写入一张 trace 记录（失败不影响结果返回）。
+#[tauri::command]
+async fn agent_ask(
+    question: String,
+    provider_id: Option<String>,
+) -> Result<agent::RunReport, String> {
+    let question = question.trim().to_string();
+    // 校验放在入口而不是循环里：空问题会白烧一次模型调用；超长问题会把首轮上下文
+    // 直接顶穿预算——而预算检查发生在调用**之前**，那一次的钱已经付掉了
+    if question.is_empty() {
+        return Err("问题不能为空".to_string());
+    }
+    let chars = question.chars().count();
+    if chars > 2000 {
+        return Err(format!("问题过长（{chars} 字，上限 2000 字）"));
+    }
+
+    let pool = db_pool().await?;
+    let provider_id = provider_id.unwrap_or_else(|| ai::DEFAULT_PROVIDER_ID.to_string());
+    let provider = ai::load_provider(&pool, &provider_id)
+        .await
+        .map_err(|e| format!("AI 提供商「{provider_id}」未配置完整：{e}"))?;
+
+    // 每次请求重建注册表：两个 Arc 的开销可忽略，换来的是工具集永远与代码同步，
+    // 不会出现"初始化时快照了旧工具集"的僵尸状态
+    let registry = agent::default_registry()?;
+
+    agent::run(
+        &pool,
+        &provider,
+        &registry,
+        agent::DEFAULT_SYSTEM_PROMPT,
+        &question,
+        agent::Limits::default(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 列出最近的 Agent 运行记录
+///
+/// 只给界面看，不参与决策。落库是尽力而为的（见 `agent::trace` 模块头），
+/// 所以这张表可能少记录，但不会出现"记了一半"的脏行——终态由一次 UPDATE 写入。
+///
+/// # 参数
+/// * `limit` - 条数上限；缺省 30，内部夹到 1..=200
+///
+/// # 返回值
+/// 按开始时间倒序的概要列表
+///
+/// # 错误
+/// 数据库未初始化或查询失败时返回错误信息
+#[tauri::command]
+async fn agent_trace_list(limit: Option<u32>) -> Result<Vec<agent::history::TraceSummary>, String> {
+    let pool = db_pool().await?;
+    agent::history::list(&pool, limit.unwrap_or(30)).await
+}
+
+/// 读取一次 Agent 运行的完整轨迹
+///
+/// # 参数
+/// * `trace_id` - 运行标识（`agent_ask` 返回值里的 `traceId`）
+///
+/// # 返回值
+/// 概要 + 按步序排列的工具调用记录
+///
+/// # 错误
+/// 记录不存在或查询失败时返回错误信息
+#[tauri::command]
+async fn agent_trace_detail(
+    trace_id: String,
+) -> Result<agent::history::TraceDetail, String> {
+    let pool = db_pool().await?;
+    agent::history::detail(&pool, &trace_id).await
+}
+
 // ─── 研究事件提取命令 ─────────────────────────────────────────────────────────
 
 /// 对单篇文章执行研究信息提取（阅读场景手动触发）
@@ -4143,6 +4521,26 @@ async fn notes_search(
 ) -> Result<Vec<research::search::NoteHit>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     research::search::search_notes(&pool, &query, limit).await
+}
+
+/// 命令面板的补充检索：研究事件与周期报告
+///
+/// # 参数
+/// * `query` - 关键词（原样传入，内部转义 LIKE 通配符）
+/// * `limit` - 每类上限，缺省 8
+///
+/// # 返回值
+/// `{ events, reports }`：事件带来源文章 id（点击跳原文），报告带 id（点击打开报告）
+///
+/// # 错误
+/// 查询失败（面板会把它降级为"没有结果"，不打断已有结果）
+#[tauri::command]
+async fn research_palette_search(
+    query: String,
+    limit: Option<i64>,
+) -> Result<research::palette::PaletteHits, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::palette::search(&pool, &query, limit.unwrap_or(8)).await
 }
 
 /// 统计一条判断的证据来自几家不同来源

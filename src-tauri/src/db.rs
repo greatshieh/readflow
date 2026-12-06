@@ -3456,8 +3456,12 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             topic_count INTEGER NOT NULL DEFAULT 0,
             feed_count INTEGER NOT NULL DEFAULT 0,
             model TEXT DEFAULT '',            -- 生成所用模型
-            status TEXT NOT NULL DEFAULT 'ready',  -- generating / ready / failed
+            status TEXT NOT NULL DEFAULT 'ready',  -- generating / ready / incomplete / failed
             error TEXT DEFAULT '',            -- 失败原因（仅在 failed 时有值，与状态分开存）
+            -- 归纳层校验：正文里在素材中找不到出处的数字处数（0 = 全部有据可查）
+            unverified_count INTEGER NOT NULL DEFAULT 0,
+            -- 校验说明（哪些数字没找到出处），与 unverified_count 一起展示，便于定位
+            verify_note TEXT DEFAULT '',
             markdown TEXT DEFAULT '',         -- 正文 md 源；html 不存，导出时现渲染
             is_read INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -3573,8 +3577,8 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     //
     // 为什么必须单独一张表、且必须现在建：
     //   `research_events` / `highlights` 对 `articles` 都是 ON DELETE CASCADE，
-    //   而清理判据是 **published_at**（不是抓取时间），豁免只有「收藏 / 未读
-    //   （keep_unread 默认开）/ published_at 为空」三种（见 cleanup_old_articles）。
+    //   而清理判据是 **published_at**（不是抓取时间），豁免只有「收藏 / 未到未读保留期
+    //   / published_at 为空 / 被报告或档案引用」四种（见 cleanup_articles）。
     //   文章一被清理，事件与高亮级联消失，"谁说的、哪天说的"就永久丢失，且**不可回填**。
     //
     // ⚠️ 故意**不**对 `articles` 建外键：它的全部价值就是"文章没了它还在"。
@@ -4051,6 +4055,10 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             excerpt TEXT DEFAULT '',
             words INTEGER NOT NULL DEFAULT 0,
             mtime INTEGER NOT NULL DEFAULT 0,
+            -- frontmatter 里的 readflow_id（形如 note:1a2b3c）。文件在应用外被改名或
+            -- 移动时，路径变了但 uid 不变，扫描据此把批注与双链接回同一行，
+            -- 而不是"删旧建新"把批注一起清掉。空串表示没有 uid（外部导入的旧文件）。
+            note_uid TEXT NOT NULL DEFAULT '',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
@@ -4066,6 +4074,10 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_notes_kind ON notes(kind, updated_at DESC)")
+        .execute(pool)
+        .await?;
+    // 扫描时按 uid 找"改名前的同一篇"，没有索引会退化成全表扫
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_notes_uid ON notes(note_uid)")
         .execute(pool)
         .await?;
 
@@ -4129,6 +4141,8 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             article_count INTEGER NOT NULL DEFAULT 0,
             feed_count INTEGER NOT NULL DEFAULT 0,
             model TEXT DEFAULT '',
+            -- 因数字在素材里找不到出处而被丢弃的条数（payload 里也有，这里冗余一份便于统计）
+            dropped_numbers INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
         "#,
@@ -4254,6 +4268,107 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_doc_annotations_note ON doc_annotations(note_id)")
+        .execute(pool)
+        .await?;
+
+    // ─── Agent 运行轨迹 ─────────────────────────────────────────────────────
+    //
+    // # 为什么落库
+    // 桌面应用的 stderr 用户看不到，出问题时也没有"把日志发给你"这条通路。
+    // 落库之后，一次失败的问答可以在界面上直接摊开：第几步、调了哪个工具、
+    // 什么参数、报的哪类错、花了多少 token。没有这张表，Agent 的问题只能靠
+    // "再问一遍看看"。
+    //
+    // # 为什么拆两张表而不是把步骤塞进 JSON
+    // 步骤要能按工具名、错误类型聚合（"哪类错误最多""哪个工具最常超时"），
+    // JSON 里做聚合等于全表扫描 + 手工解析。多一张表换取可查询性，值得。
+    //
+    // # 为什么不建外键
+    // 两种语义都不对：`ON DELETE CASCADE` 会让"清理旧 trace"连带删步骤（本就要删），
+    // 但不设级联又会留下孤儿行。这里选择**不设外键 + trace_id 上建索引**，
+    // 清理时两条 DELETE 各删各的，语义最直白。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS agent_traces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trace_id TEXT NOT NULL UNIQUE,          -- UUID，运行级标识
+            status TEXT NOT NULL DEFAULT 'running', -- running / answered / stopped / failed
+            question TEXT NOT NULL DEFAULT '',      -- 用户问题原文（截断至 2000 字符）
+            steps INTEGER NOT NULL DEFAULT 0,
+            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            error TEXT DEFAULT '',
+            started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            finished_at DATETIME
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS agent_trace_steps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trace_id TEXT NOT NULL,
+            step INTEGER NOT NULL,                  -- 第几步（从 1 开始）
+            tool TEXT NOT NULL DEFAULT '',          -- 模型请求的工具名（编造的也照实记）
+            args TEXT NOT NULL DEFAULT '',          -- 参数原文，截断至 500 字符
+            ok INTEGER NOT NULL DEFAULT 1,          -- 0 = 失败
+            error_kind TEXT DEFAULT '',             -- bad_args / not_found / upstream_down / forbidden / internal
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 按 trace 回放步骤（详情页）
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_agent_steps_trace ON agent_trace_steps(trace_id, step)",
+    )
+    .execute(pool)
+    .await?;
+    // 按时间倒序列出最近运行（运行历史页）
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_agent_traces_started ON agent_traces(started_at DESC)",
+    )
+    .execute(pool)
+    .await?;
+    // 统计"哪类错误最多"：按分类聚合，故单独建索引
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_agent_steps_error ON agent_trace_steps(error_kind)",
+    )
+    .execute(pool)
+    .await?;
+
+    // ─── AI 用量（设置页「本月用量」） ────────────────────────────────────────
+    //
+    // 只记"每次调用一行"，不做日聚合表：数据量是每月几百到几千行，按 created_at
+    // 现算比维护一张汇总表更不容易错（汇总表一旦漏记就永久错，原始行永远可重算）。
+    //
+    // **不换算费用**：各家单价不同、还随模型变，写死一个汇率式的换算只会误导。
+    // 场景用中文标签（摘要 / 翻译 / 起标题 …）直接落库，省掉前端一张映射表。
+    //
+    // 服务商不返回 usage 时（不少流式实现如此）**不写行**，而不是写一行 0——
+    // 写 0 会把"没数据"混进平均值里，让"本月合计"看起来比实际少。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS ai_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scene TEXT NOT NULL,                    -- 摘要 / 翻译 / 起标题 / 指标提取 …
+            model TEXT NOT NULL DEFAULT '',
+            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at DESC)")
         .execute(pool)
         .await?;
 
@@ -5836,6 +5951,59 @@ impl Highlight {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    /// 有批注的文章（资料库 → 批注档的左栏）
+    ///
+    /// # 为什么按文章聚合而不是平铺所有高亮
+    /// 用户找批注时的第一层线索是"哪篇文章"，不是"哪句话"——一篇长文可能划了十几处，
+    /// 平铺出来会把别的文章全挤出屏幕。进到文章之后再列它的全部批注（`list_by_article`）。
+    ///
+    /// # 排序
+    /// 按**最近一条**批注的时间倒序：刚写的东西应该在最上面，与笔记列表同一套直觉。
+    ///
+    /// # 参数
+    /// * `limit` - 最多返回多少篇（左栏是窄栏，超出部分靠搜索收窄）
+    pub async fn annotated_articles(
+        pool: &SqlitePool,
+        limit: i64,
+    ) -> Result<Vec<AnnotatedArticle>, String> {
+        sqlx::query_as::<_, AnnotatedArticle>(
+            r#"SELECT h.article_id                       AS article_id,
+                      a.title                            AS title,
+                      COALESCE(f.name, '')               AS feed_name,
+                      COUNT(*)                           AS total,
+                      SUM(CASE WHEN TRIM(h.note) <> '' THEN 1 ELSE 0 END) AS noted,
+                      MAX(h.created_at)                  AS last_at
+               FROM highlights h
+               JOIN articles a ON a.id = h.article_id
+               LEFT JOIN feeds f ON f.id = a.feed_id
+               GROUP BY h.article_id
+               ORDER BY last_at DESC
+               LIMIT ?"#,
+        )
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// 一篇有批注的文章（左栏条目）
+#[derive(Debug, Clone, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotatedArticle {
+    /// 文章 ID（点进去要用它跳转）
+    pub article_id: i64,
+    /// 文章标题
+    pub title: String,
+    /// 来源名（订阅源已删时为空串）
+    pub feed_name: String,
+    /// 高亮总数
+    pub total: i64,
+    /// 其中写了批注的条数（0 表示只划了线）
+    pub noted: i64,
+    /// 最近一条批注的时间
+    pub last_at: DateTime<Utc>,
 }
 
 // ─── 标签 ──────────────────────────────────────────────────────────────────────
@@ -6405,68 +6573,509 @@ pub async fn db_restore_from(app: &tauri::AppHandle, src: &str) -> Result<(), St
     Ok(())
 }
 
-/// 清理超过保留天数的旧文章
+// ─── 文章删除与空间回收 ──────────────────────────────────────────────────────
+
+/// 单批删除条数
 ///
-/// 按"发布时间早于 `keep_days` 天前"删除文章，但始终保留收藏（`is_bookmarked = 1`）文章；
-/// 当 `keep_unread` 为 true 时，未读（`is_read = 0`）文章也一并豁免，避免误删尚未阅读的内容。
+/// 一次 `DELETE` 上万行在 `journal_mode=delete` 下会生成巨大的 rollback journal，
+/// 并在整个事务期间持写锁（其他连接的写全部阻塞，界面表现为卡住）。分批让每批事务短、
+/// 锁持有时间可控。500 是经验值：小到不卡顿，大到不至于让批数爆炸。
+const ARTICLE_DELETE_BATCH: usize = 500;
+
+/// 批间让步时间（毫秒）
+///
+/// 每批提交后短暂让出，给其他连接（后台刷新、前端读写）插入的机会。没有这个间隔，
+/// 连续几十批会表现为一次长达数秒的写锁占用。
+const ARTICLE_DELETE_PAUSE_MS: u64 = 50;
+
+/// 把待删文章在引用表里的 `article_id` 置空（脱钩）
+///
+/// # 为什么必须先做
+/// 四张引用表的 `article_id` 都设计成可空，配套快照字段（`report_sources.title`、
+/// `report_citations.article_title`、`dossier_references.article_title`、
+/// `thesis_evidence_source.source_name` / `published_at`）独立保存"当时是什么"，
+/// 意图就是**文章删了、引用还在，只是回跳不了**。
+///
+/// 但这些表都没有指向 `articles` 的外键，`ON DELETE CASCADE` 不会替我们置空：
+/// 直接 `DELETE FROM articles` 会让 `article_id` 变成指向不存在行的悬挂值。
+/// 更麻烦的是 `thesis_evidence_source` 靠「行是否存在」+「`article_id` 是否为空」
+/// 表达三态（① 有源可回跳 ② 记录过但源已失联 ③ 还没回填），悬挂值会让状态②
+/// 永远不出现，诊断 SQL 把"源丢了"误判成"还有源"。
 ///
 /// # 参数
-/// * `keep_days` - 保留天数；小于等于 0 视为"永久保留"，直接返回 0（不做任何删除）
-/// * `keep_unread` - 为 true 时，未读文章即便超期也不清理
+/// * `tx` - 已开启的事务；脱钩与删除必须同事务，否则中途失败会留下"已脱钩但没删"的半状态
+/// * `ids` - 待删除的文章 id；为空时直接返回
+///
+/// # 错误
+/// 任一 UPDATE / DELETE 失败时返回错误，由调用方回滚事务
+async fn detach_article_refs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ids: &[i64],
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+
+    // id 全部是 i64，拼进 SQL 不存在注入面；表名与列名均为硬编码常量
+    let list = ids
+        .iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+
+    // 按实际 schema 决定要不要处理某张表：`report_citations` / `dossier_references` /
+    // `report_event_articles` 只在老库里残留（建表语句已不在 `create_tables` 中），
+    // 新库没有这三张表，直接 UPDATE 会报 "no such table"。查一次表名集合比逐张试更省事，
+    // 也不会把真实错误吞掉。
+    let tables = table_names(&mut **tx).await?;
+
+    for (table, col) in [
+        ("report_sources", "article_id"),
+        ("report_citations", "article_id"),
+        ("dossier_references", "article_id"),
+        ("thesis_evidence_source", "article_id"),
+    ] {
+        if !tables.contains(table) {
+            continue;
+        }
+        sqlx::query(&format!(
+            "UPDATE {} SET {} = NULL WHERE {} IN ({})",
+            table, col, col, list
+        ))
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("脱钩 {} 失败: {}", table, e))?;
+    }
+
+    // 关联表没有快照语义，直接删行
+    if tables.contains("report_event_articles") {
+        sqlx::query(&format!(
+            "DELETE FROM report_event_articles WHERE article_id IN ({})",
+            list
+        ))
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("清理 report_event_articles 失败: {}", e))?;
+    }
+
+    Ok(())
+}
+
+/// 读出库里实际存在的表名集合
+///
+/// 用于「按 schema 决定要不要处理某张表」：`report_citations` / `dossier_references` /
+/// `report_event_articles` 只在老库里残留（`create_tables` 已不再建），新库没有这三张表，
+/// 直接 UPDATE 会报 "no such table"。查一次集合比逐张试更省事，也不会把真实错误吞掉。
+///
+/// 泛型是为了同时接受 `&Pool` 与事务里的 `&mut SqliteConnection`。
+async fn table_names<'e, E>(exec: E) -> Result<HashSet<String>, String>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .fetch_all(exec)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// 文章保留策略
+///
+/// 把「已读多久清理 / 未读多久清理 / 是否豁免被引用文章」三件事分开表达。
+/// 旧实现只有一个 `keep_days` 加一个「未读永久豁免」开关，真实数据里 90% 的文章未读，
+/// 等于清理从不生效（见 PLAN-2026-12 模块 14 的实测基线）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionPolicy {
+    /// 已读文章保留天数；`<= 0` 表示不清理已读文章
+    pub read_days: i64,
+    /// 未读文章保留天数；`<= 0` 表示不清理未读文章（永久保留）
+    pub unread_days: i64,
+    /// 是否豁免被报告 / 档案引用的文章
+    ///
+    /// 被引用文章删掉后，引用方只能靠快照字段显示标题，点不回去。既然用户已经把它
+    /// 用在产出里，就不该被保留策略静默带走。
+    pub keep_referenced: bool,
+}
+
+impl RetentionPolicy {
+    /// 两个保留期都不生效时无需扫描全表
+    pub fn is_noop(&self) -> bool {
+        self.read_days <= 0 && self.unread_days <= 0
+    }
+}
+
+/// 按保留策略清理旧文章（硬删除）
+///
+/// 删除分两阶段：先在事务内把引用表的 `article_id` 置空（见 [`detach_article_refs`]），
+/// 再删 `articles` 行——关联的 `highlights` / `article_tags` / `research_events` /
+/// `financial_data` 由外键 CASCADE 带走，`articles_fts` 由触发器同步。
+///
+/// # 判据
+/// - 收藏（`is_bookmarked = 1`）永不清理
+/// - 已读文章超过 [`RetentionPolicy::read_days`] 天清理
+/// - 未读文章超过 [`RetentionPolicy::unread_days`] 天清理
+/// - `keep_referenced` 时，被 `report_sources` / `dossier_references` 引用的文章豁免
+/// - `published_at` 为 NULL 的文章不会被 `datetime()` 比较匹配到，天然保留
+///
+/// # 分批
+/// 每批 [`ARTICLE_DELETE_BATCH`] 条一个事务，批间让出 [`ARTICLE_DELETE_PAUSE_MS`]，
+/// 避免一次性删上万行造成长时间写锁（库是 `journal_mode=delete`，大事务会生成巨大
+/// rollback journal）。
+///
+/// # 空间
+/// 删行只把页标记为空闲，文件不会缩小。要真正释放需另跑 [`vacuum`]。
 ///
 /// # 返回值
-/// 被删除的文章条数（用于前端提示"本次清理 N 篇"）
-///
-/// # 注意
-/// - 删除后重新汇总各订阅源的未读数（`unread_count`），保证侧边栏计数器与真实数据一致；
-///   否则超期未读文章被删后，侧边栏的未读角标会显示错误数字。
-/// - `published_at` 为 NULL 的文章不会被 `datetime()` 比较匹配到，天然被保留（不删无日期文章）。
-pub async fn cleanup_old_articles(
-    pool: &SqlitePool,
-    keep_days: i64,
-    keep_unread: bool,
-) -> Result<u64, String> {
-    // keep_days <= 0：永久保留策略，不做任何删除
-    if keep_days <= 0 {
+/// 被删除的文章条数
+pub async fn cleanup_articles(pool: &SqlitePool, policy: RetentionPolicy) -> Result<u64, String> {
+    if policy.is_noop() {
         return Ok(0);
     }
 
-    // 拼接 DELETE：收藏文章永远不清理；keep_unread 时再追加"仅删已读"约束
-    let mut sql = String::from(
-        "DELETE FROM articles \
-         WHERE is_bookmarked = 0 \
-         AND published_at < datetime('now', '-' || ?1 || ' days')",
-    );
-    if keep_unread {
-        sql.push_str(" AND is_read = 1");
+    // 天数来自 i64 解析，拼进 SQL 不存在注入面；表名来自下方硬编码常量
+    let mut branches = Vec::new();
+    if policy.read_days > 0 {
+        branches.push(format!(
+            "(is_read = 1 AND published_at < datetime('now', '-{} days'))",
+            policy.read_days
+        ));
+    }
+    if policy.unread_days > 0 {
+        branches.push(format!(
+            "(is_read = 0 AND published_at < datetime('now', '-{} days'))",
+            policy.unread_days
+        ));
+    }
+    let mut cond = format!("is_bookmarked = 0 AND ({})", branches.join(" OR "));
+
+    if policy.keep_referenced {
+        let tables = table_names(pool).await?;
+        for t in ["report_sources", "dossier_references"] {
+            if tables.contains(t) {
+                cond.push_str(&format!(
+                    " AND NOT EXISTS (SELECT 1 FROM {} r WHERE r.article_id = articles.id)",
+                    t
+                ));
+            }
+        }
     }
 
-    let deleted = sqlx::query(&sql)
-        .bind(keep_days)
-        .execute(pool)
+    let mut total: u64 = 0;
+    loop {
+        // 查 id、脱钩、删除必须在同一事务内：否则中途失败会留下"已脱钩但没删"的半状态
+        // （脱钩本身幂等，重跑无害，但期间引用会短暂指向仍然存在的文章）
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT id FROM articles WHERE {} LIMIT {}",
+            cond, ARTICLE_DELETE_BATCH
+        ))
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|e| e.to_string())?
-        .rows_affected();
+        .map_err(|e| e.to_string())?;
+
+        if ids.is_empty() {
+            tx.commit().await.map_err(|e| e.to_string())?;
+            break;
+        }
+        let full = ids.len() == ARTICLE_DELETE_BATCH;
+
+        detach_article_refs(&mut tx, &ids).await?;
+
+        let list = ids
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let deleted = sqlx::query(&format!("DELETE FROM articles WHERE id IN ({})", list))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .rows_affected();
+        tx.commit().await.map_err(|e| e.to_string())?;
+
+        total += deleted;
+        // 本批没取满说明已经删完，不必再多查一次空集
+        if !full {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(ARTICLE_DELETE_PAUSE_MS)).await;
+    }
 
     // 重新汇总每个订阅源的未读数，修正被删除文章造成的计数偏差
+    if total > 0 {
+        sqlx::query(
+            "UPDATE feeds SET unread_count = (
+                SELECT COUNT(*) FROM articles
+                WHERE articles.feed_id = feeds.id AND is_read = 0
+            )",
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // 增量回收本次删除产生的空闲页。库里是 auto_vacuum=0 时这句是空操作，
+        // 只有用户跑过一次压缩（会把模式切成 INCREMENTAL）之后才真正释放磁盘。
+        // 失败不影响删除结果——数据已经删掉了，回收空间是后续优化。
+        if let Err(e) = sqlx::query("PRAGMA incremental_vacuum").execute(pool).await {
+            eprintln!("增量回收空闲页失败（不影响本次清理）: {}", e);
+        }
+    }
+
+    Ok(total)
+}
+
+/// 删除单篇文章（硬删除）
+///
+/// 走与 [`cleanup_articles`] 相同的两阶段流程（脱钩 → 删除），但只针对一篇：
+/// 用户明确要删的文章不该等保留策略到期。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+/// * `article_id` - 待删文章 id
+///
+/// # 错误
+/// 文章不存在（可能已被清理）、脱钩或删除失败时返回错误
+///
+/// # 注意
+/// 删除后只修正该文章所属订阅源的 `unread_count`，不做全表重算——单篇删除不值得
+/// 扫描整个 `articles` 表。
+pub async fn delete_article(pool: &SqlitePool, article_id: i64) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    let feed_id: Option<i64> = sqlx::query_scalar("SELECT feed_id FROM articles WHERE id = ?")
+        .bind(article_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(feed_id) = feed_id else {
+        return Err("文章不存在（可能已被清理）".to_string());
+    };
+
+    detach_article_refs(&mut tx, &[article_id]).await?;
+
+    sqlx::query("DELETE FROM articles WHERE id = ?")
+        .bind(article_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
     sqlx::query(
         "UPDATE feeds SET unread_count = (
-            SELECT COUNT(*) FROM articles
-            WHERE articles.feed_id = feeds.id AND is_read = 0
-        )",
+            SELECT COUNT(*) FROM articles WHERE feed_id = feeds.id AND is_read = 0
+        ) WHERE id = ?",
     )
-    .execute(pool)
+    .bind(feed_id)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(deleted)
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 磁盘占用快照（数据管理页展示"可回收空间"用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskUsage {
+    /// 数据库文件实际大小（字节）
+    pub total_bytes: i64,
+    /// 空闲页占用的字节数，即执行 `VACUUM` 大致能回收的量
+    pub free_bytes: i64,
+    /// 页大小（字节）
+    pub page_size: i64,
+    /// 总页数
+    pub page_count: i64,
+    /// 空闲页数
+    pub freelist_count: i64,
+}
+
+/// 读取数据库磁盘占用
+///
+/// 文件大小来自文件系统元数据，空闲页来自 `PRAGMA freelist_count`——后者是
+/// "已删除但尚未回收"的页数，乘以页大小即为可回收量。两者分开给，前端才能说清
+/// "现在 530 MB，其中 141 MB 可压缩"，而不是笼统报一个总数。
+///
+/// # 错误
+/// 读取文件元数据或 PRAGMA 失败时返回错误
+pub async fn disk_usage(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<DiskUsage, String> {
+    let path = db_file_path(app);
+    let total_bytes = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| format!("读取数据库文件大小失败: {}", e))?
+        .len() as i64;
+    let page_size: i64 = sqlx::query_scalar("PRAGMA page_size")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let page_count: i64 = sqlx::query_scalar("PRAGMA page_count")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let freelist_count: i64 = sqlx::query_scalar("PRAGMA freelist_count")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(DiskUsage {
+        total_bytes,
+        free_bytes: freelist_count * page_size,
+        page_size,
+        page_count,
+        freelist_count,
+    })
+}
+
+/// 空间回收结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VacuumReport {
+    /// 压缩前文件大小（字节）
+    pub before_bytes: i64,
+    /// 压缩后文件大小（字节）
+    pub after_bytes: i64,
+    /// 实际释放的字节数
+    pub freed_bytes: i64,
+    /// 压缩前自动备份的文件路径
+    pub backup_path: String,
+    /// 本次合并的 FTS 索引数量；`0` 表示库里没有 FTS 表
+    pub fts_optimized: usize,
+    /// FTS 合并失败的原因；`None` 表示成功
+    ///
+    /// 合并失败**不阻断** VACUUM：索引段多只是体积大，不影响正确性，
+    /// 而回收空间是用户点这个按钮的目的。失败原因如实上报，不静默吞掉。
+    pub fts_optimize_error: Option<String>,
+}
+
+/// 压缩数据库（`VACUUM`）
+///
+/// SQLite 删行只把页标记为空闲，文件不会缩小；`VACUUM` 重建整个文件，把空闲页真正
+/// 还给文件系统。本项目的库会因文章清理积累大量空闲页（实测 530 MB 里有 141 MB 是
+/// 空闲页），所以这个操作有实际意义。
+///
+/// # 为什么必须由用户主动触发
+/// - 需要**独占锁**：执行期间其他连接的读写全部阻塞，界面会卡住
+/// - 需要约 **2 倍库大小的临时空间**：VACUUM 先写临时文件再替换
+/// 因此不放进每日清理流程，只作为数据管理页的一个按钮。
+///
+/// # 安全顺序
+/// 1. 先备份到 `<库路径>.bak-<时间戳>`——VACUUM 失败时只能靠它
+/// 2. `PRAGMA integrity_check`——坏库上跑 VACUUM 只会把损坏扩大，必须先拒绝
+/// 3. 合并 FTS 索引段（失败不阻断，原因随报告返回）
+/// 4. 执行 `VACUUM`
+///
+/// # 错误
+/// 备份失败、完整性检查未通过、压缩失败（如数据库正忙）时返回错误。
+/// 完整性检查未通过时**不会**执行压缩，备份保留并在错误信息里给出路径。
+pub async fn vacuum(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<VacuumReport, String> {
+    let path = db_file_path(app);
+    let before_bytes = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| format!("读取数据库大小失败: {}", e))?
+        .len() as i64;
+
+    // 1) 先备份：VACUUM 会重建整个文件，失败时只能靠这份备份
+    let backup_path = format!(
+        "{}.bak-{}",
+        path,
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    );
+    tokio::fs::copy(&path, &backup_path)
+        .await
+        .map_err(|e| format!("压缩前备份失败: {}", e))?;
+
+    // 2) 完整性检查：坏库上跑 VACUUM 只会把损坏扩大
+    let verdict: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("完整性检查失败: {}", e))?;
+    if verdict != "ok" {
+        return Err(format!(
+            "数据库完整性检查未通过（{}），已跳过压缩。备份保留在 {}",
+            verdict, backup_path
+        ));
+    }
+
+    // 3) 先合并 FTS 索引段，再 VACUUM：合并会重写索引文件，必须在压缩前做，
+    //    否则压缩完又被索引重写撑开。失败不阻断（原因见 VacuumReport::fts_optimize_error）
+    let (fts_optimized, fts_optimize_error) = match optimize_fts(pool).await {
+        Ok(n) => (n, None),
+        Err(e) => (0, Some(e)),
+    };
+
+    // 4) 把自动回收模式切成 INCREMENTAL，让**后续**的删除能在提交时把空闲页还给文件系统，
+    //    不必每次再跑一次全量 VACUUM。该 PRAGMA 只在 VACUUM 时真正落盘，所以必须排在
+    //    下面那句之前；失败只影响后续能否增量回收，不影响本次压缩，故只记 stderr。
+    if let Err(e) = sqlx::query("PRAGMA auto_vacuum = INCREMENTAL")
+        .execute(pool)
+        .await
+    {
+        eprintln!("切换 auto_vacuum=INCREMENTAL 失败（不影响本次压缩）: {}", e);
+    }
+
+    // 5) VACUUM 不能在事务内执行；池里若还有其他写事务会返回 database is locked，
+    //    这里翻译成可读提示，不静默失败
+    sqlx::query("VACUUM")
+        .execute(pool)
+        .await
+        .map_err(|e| format!("压缩失败（可能有其他操作正在进行，请稍后重试）: {}", e))?;
+
+    let after_bytes = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| format!("读取数据库大小失败: {}", e))?
+        .len() as i64;
+
+    Ok(VacuumReport {
+        before_bytes,
+        after_bytes,
+        freed_bytes: (before_bytes - after_bytes).max(0),
+        backup_path,
+        fts_optimized,
+        fts_optimize_error,
+    })
+}
+
+/// 合并所有 FTS 索引的碎片段
+///
+/// FTS5 每次写入都会新增一个段，长期累积后索引比实际需要的大（本项目实测
+/// `articles_fts_data` 294 MB）。`optimize` 把全部段合并成一个，能压掉一部分体积，
+/// 但它是**重操作**：会重写整个索引，大库上要几十秒，且需要临时空间。
+///
+/// 因此只在 [`vacuum`] 之前由用户主动触发时调用，不放进每日清理。
+///
+/// # 返回值
+/// 实际优化的 FTS 表数量
+///
+/// # 错误
+/// 某张 FTS 表优化失败时返回错误
+pub async fn optimize_fts(pool: &SqlitePool) -> Result<usize, String> {
+    let tables: Vec<String> =
+        sqlx::query_scalar::<_, String>("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+    let mut done = 0usize;
+    for t in tables.iter().filter(|t| t.ends_with("_fts")) {
+        sqlx::query(&format!("INSERT INTO {}({}) VALUES('optimize')", t, t))
+            .execute(pool)
+            .await
+            .map_err(|e| format!("优化 {} 失败: {}", t, e))?;
+        done += 1;
+    }
+    Ok(done)
 }
 
 /// 按当前设置执行文章保留策略
 ///
-/// 读取 `article_retention_days` 与 `retention_keep_unread` 两个键值，
-/// 转发给 [`cleanup_old_articles`]。供后台调度器每日定时调用，
-/// 也供前端"立即清理"按钮复用同一套配置。
+/// 三个键：
+/// - `article_retention_days`：已读保留天数，缺省 0（永久保留，最保守）
+/// - `article_retention_unread_days`：未读保留天数，缺省 180
+/// - `retention_keep_unread`：旧开关，仅在未写新键时作为兜底（`1` → 未读永久保留）
+///
+/// 「被引用豁免」恒为开启：用户已经把文章用在报告 / 档案里，保留策略不该静默带走它。
+///
+/// 供后台调度器每日定时调用，也供前端「立即清理」按钮复用同一套配置。
 ///
 /// # 返回值
 /// 被删除的文章条数
@@ -6474,18 +7083,43 @@ pub async fn cleanup_old_articles(
 /// # 错误
 /// 设置键读取失败、或清理执行失败时返回错误信息
 pub async fn run_retention_cleanup(pool: &SqlitePool) -> Result<u64, String> {
-    // 读取保留天数：键缺失或解析失败一律按 0（永久保留）处理，最保守也最安全
-    let days_raw = Setting::get(pool, "article_retention_days")
-        .await?
-        .unwrap_or_else(|| "0".to_string());
-    let keep_days: i64 = days_raw.trim().parse().unwrap_or(0);
-    // 读取"保留未读"开关：除显式 '0' 外都视为开启（默认保护未读）
-    let keep_unread = Setting::get(pool, "retention_keep_unread")
-        .await?
-        .map(|v| v != "0")
-        .unwrap_or(true);
+    let policy = retention_policy(pool).await?;
+    cleanup_articles(pool, policy).await
+}
 
-    cleanup_old_articles(pool, keep_days, keep_unread).await
+/// 从 settings 读出当前保留策略
+///
+/// 拆出来是为了让「立即清理」命令能拿到与调度器完全一致的判据，
+/// 也便于测试直接构造策略而不必写 settings 表。
+pub async fn retention_policy(pool: &SqlitePool) -> Result<RetentionPolicy, String> {
+    // 已读保留天数：键缺失或解析失败一律按 0（永久保留）处理，最保守也最安全
+    let read_days: i64 = Setting::get(pool, "article_retention_days")
+        .await?
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+
+    // 未读保留天数：新键优先；没写新键时回落到旧开关
+    // （旧开关为 true 表示"未读永久保留"，对应 0）
+    let unread_days: i64 = match Setting::get(pool, "article_retention_unread_days").await? {
+        Some(v) => v.trim().parse().unwrap_or(180),
+        None => {
+            let keep_unread = Setting::get(pool, "retention_keep_unread")
+                .await?
+                .map(|v| v != "0")
+                .unwrap_or(true);
+            if keep_unread {
+                0
+            } else {
+                read_days
+            }
+        }
+    };
+
+    Ok(RetentionPolicy {
+        read_days,
+        unread_days,
+        keep_referenced: true,
+    })
 }
 
 // ─── 文章智能评分 ─────────────────────────────────────────────────────────────
@@ -8889,5 +9523,319 @@ mod tests {
             "事件日缺失时应回退到入库日本地日期"
         );
         assert_eq!(rows[1].display_date, "2026-01-01", "写明事件日时原样使用");
+    }
+
+    // ─── 文章硬删除与引用脱钩 ────────────────────────────────────────────────
+
+    /// 建内存库 + 一条订阅源（`articles.feed_id` 有外键，必须先有 id = 1 的源）
+    async fn setup_articles() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        create_tables(&pool).await.expect("建表失败");
+        sqlx::query(
+            "INSERT INTO feeds (id, name, url) VALUES (1, '测试源', 'https://example.com/feed.xml')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入测试订阅源失败");
+        pool
+    }
+
+    /// 插入一篇文章，默认已读，发布时间为 `days_ago` 天前
+    async fn seed_dated_article(pool: &SqlitePool, guid: &str, days_ago: i64) -> i64 {
+        sqlx::query(
+            "INSERT INTO articles (feed_id, guid, link, title, summary, content, is_read, published_at)
+             VALUES (1, ?, ?, ?, '', '', 1, datetime('now', '-' || ? || ' days'))",
+        )
+        .bind(guid)
+        .bind(format!("https://example.com/{}", guid))
+        .bind(guid)
+        .bind(days_ago)
+        .execute(pool)
+        .await
+        .expect("插入文章失败")
+        .last_insert_rowid()
+    }
+
+    /// 删除单篇时必须把引用表的 `article_id` 置空、快照字段保留
+    ///
+    /// 这是 `thesis_evidence_source` 三态设计里「② 记录过但源已失联」的唯一产生路径：
+    /// 若删除时漏了脱钩，`article_id` 会指向不存在的行，诊断 SQL 会把"源丢了"
+    /// 误判成"还有源可回跳"。
+    #[tokio::test]
+    async fn delete_article_detaches_references_and_keeps_snapshots() {
+        let pool = setup_articles().await;
+        let article = seed_dated_article(&pool, "待删", 10).await;
+
+        // 报告来源：report_sources 有指向 report_periods 的外键
+        sqlx::query(
+            "INSERT INTO report_periods (id, kind, window_mode, period_start, period_end) \
+             VALUES (1, 'daily', 'natural', '2026-12-01', '2026-12-02')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入报告周期失败");
+        sqlx::query(
+            "INSERT INTO report_sources (report_id, ref_no, article_id, title) \
+             VALUES (1, 1, ?, '待删')",
+        )
+        .bind(article)
+        .execute(&pool)
+        .await
+        .expect("插入报告来源失败");
+
+        // 论点证据来源：entities → theses → thesis_evidence → thesis_evidence_source
+        sqlx::query("INSERT INTO entities (id, name, entity_type) VALUES (1, '某公司', 'company')")
+            .execute(&pool)
+            .await
+            .expect("插入实体失败");
+        sqlx::query("INSERT INTO theses (id, statement, entity_id) VALUES (1, '判断', 1)")
+            .execute(&pool)
+            .await
+            .expect("插入论点失败");
+        sqlx::query(
+            "INSERT INTO thesis_evidence (id, thesis_id, kind, ref_id, stance) \
+             VALUES (1, 1, 'article', ?, 'support')",
+        )
+        .bind(article)
+        .execute(&pool)
+        .await
+        .expect("插入证据失败");
+        sqlx::query(
+            "INSERT INTO thesis_evidence_source (evidence_id, article_id, source_name) \
+             VALUES (1, ?, '某媒体')",
+        )
+        .bind(article)
+        .execute(&pool)
+        .await
+        .expect("插入证据来源失败");
+
+        delete_article(&pool, article).await.expect("删除失败");
+
+        // 引用还在，article_id 置空，快照保留
+        let (src_article, src_title): (Option<i64>, String) =
+            sqlx::query_as("SELECT article_id, title FROM report_sources WHERE report_id = 1")
+                .fetch_one(&pool)
+                .await
+                .expect("查询报告来源失败");
+        assert_eq!(src_article, None, "report_sources.article_id 应被置空");
+        assert_eq!(src_title, "待删", "标题快照应保留");
+
+        let (ev_article, ev_name): (Option<i64>, String) = sqlx::query_as(
+            "SELECT article_id, source_name FROM thesis_evidence_source WHERE evidence_id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("查询证据来源失败");
+        assert_eq!(
+            ev_article, None,
+            "thesis_evidence_source.article_id 应置空（状态②：记录过但源已失联）"
+        );
+        assert_eq!(ev_name, "某媒体", "来源名快照应保留");
+
+        // 文章本身消失
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(left, 0, "文章应被硬删除");
+    }
+
+    /// 批量清理跨多批执行，且收藏的文章不被清理
+    ///
+    /// 1100 篇跨 3 个 500 条批次，验证的是循环退出条件与 `full` 判断——
+    /// 只在第一批就退出的实现会漏删后面两批。
+    #[tokio::test]
+    async fn cleanup_deletes_in_batches_and_keeps_bookmarked() {
+        let pool = setup_articles().await;
+        for i in 0..1100 {
+            seed_dated_article(&pool, &format!("a{}", i), 40).await;
+        }
+        let marked = seed_dated_article(&pool, "keep", 40).await;
+        sqlx::query("UPDATE articles SET is_bookmarked = 1 WHERE id = ?")
+            .bind(marked)
+            .execute(&pool)
+            .await
+            .expect("标记收藏失败");
+
+        let deleted = cleanup_articles(
+            &pool,
+            RetentionPolicy {
+                read_days: 30,
+                unread_days: 30,
+                keep_referenced: false,
+            },
+        )
+        .await
+        .expect("清理失败");
+        assert_eq!(deleted, 1100, "跨批应全部删除，收藏那篇留下");
+
+        let left: i64 = sqlx::query_scalar("SELECT id FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(left, marked, "留下的应当是收藏的那篇");
+    }
+
+    /// `unread_days = 0` 时未读文章豁免，即便已超期
+    #[tokio::test]
+    async fn cleanup_respects_keep_unread() {
+        let pool = setup_articles().await;
+        let read = seed_dated_article(&pool, "read", 40).await;
+        let unread = seed_dated_article(&pool, "unread", 40).await;
+        sqlx::query("UPDATE articles SET is_read = 0 WHERE id = ?")
+            .bind(unread)
+            .execute(&pool)
+            .await
+            .expect("置为未读失败");
+
+        let deleted = cleanup_articles(
+            &pool,
+            RetentionPolicy {
+                read_days: 30,
+                unread_days: 0,
+                keep_referenced: false,
+            },
+        )
+        .await
+        .expect("清理失败");
+        assert_eq!(deleted, 1, "只应删除已读的那篇");
+
+        let left: i64 = sqlx::query_scalar("SELECT id FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(left, unread, "未读文章应被保留");
+        let _ = read;
+    }
+
+    /// 未读保留期独立于已读：超 40 天的未读在 `unread_days = 90` 下保留，
+    /// 在 `unread_days = 30` 下删除——这是「未读永久豁免」被替换后的核心行为
+    #[tokio::test]
+    async fn cleanup_uses_separate_unread_window() {
+        let pool = setup_articles().await;
+        let unread = seed_dated_article(&pool, "unread", 40).await;
+        sqlx::query("UPDATE articles SET is_read = 0 WHERE id = ?")
+            .bind(unread)
+            .execute(&pool)
+            .await
+            .expect("置为未读失败");
+
+        let kept = cleanup_articles(
+            &pool,
+            RetentionPolicy {
+                read_days: 30,
+                unread_days: 90,
+                keep_referenced: false,
+            },
+        )
+        .await
+        .expect("清理失败");
+        assert_eq!(kept, 0, "未读未到期，不应删除");
+
+        let deleted = cleanup_articles(
+            &pool,
+            RetentionPolicy {
+                read_days: 30,
+                unread_days: 30,
+                keep_referenced: false,
+            },
+        )
+        .await
+        .expect("清理失败");
+        assert_eq!(deleted, 1, "未读超期后应删除");
+    }
+
+    /// 被报告引用的文章豁免：`keep_referenced` 为真时留下，为假时删除
+    ///
+    /// 引用方靠快照字段显示标题，但点不回去；用户已经把它用在产出里，
+    /// 保留策略不该静默带走。
+    #[tokio::test]
+    async fn cleanup_exempts_referenced_articles() {
+        let pool = setup_articles().await;
+        let referenced = seed_dated_article(&pool, "被引用", 40).await;
+        let orphan = seed_dated_article(&pool, "没引用", 40).await;
+
+        sqlx::query(
+            "INSERT INTO report_periods (kind, window_mode, period_start, period_end, title, status)
+             VALUES ('weekly', 'natural', '2026-01-01', '2026-01-07', '测试报告', 'ready')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入报告周期失败");
+        let period_id: i64 = sqlx::query_scalar("SELECT id FROM report_periods")
+            .fetch_one(&pool)
+            .await
+            .expect("查询报告周期失败");
+        sqlx::query(
+            "INSERT INTO report_sources (report_id, article_id, ref_no, title) VALUES (?, ?, 1, '被引用')",
+        )
+        .bind(period_id)
+        .bind(referenced)
+        .execute(&pool)
+        .await
+        .expect("插入报告来源失败");
+
+        let deleted = cleanup_articles(
+            &pool,
+            RetentionPolicy {
+                read_days: 30,
+                unread_days: 30,
+                keep_referenced: true,
+            },
+        )
+        .await
+        .expect("清理失败");
+        assert_eq!(deleted, 1, "只应删除没被引用的那篇");
+
+        let left: i64 = sqlx::query_scalar("SELECT id FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(left, referenced, "被引用文章应保留");
+        let _ = orphan;
+    }
+
+    /// 单篇删除后只修正所属源的未读数，不误伤其他源
+    #[tokio::test]
+    async fn delete_article_fixes_only_its_feed_unread_count() {
+        let pool = setup_articles().await;
+        sqlx::query("INSERT INTO feeds (id, name, url) VALUES (2, '另一源', 'https://b.com/feed.xml')")
+            .execute(&pool)
+            .await
+            .expect("插入第二个订阅源失败");
+
+        // 源 1：两篇未读；源 2：一篇未读
+        let a = seed_dated_article(&pool, "a", 1).await;
+        let b = seed_dated_article(&pool, "b", 1).await;
+        sqlx::query("INSERT INTO articles (feed_id, guid, link, title, is_read) VALUES (2, 'c', 'https://b.com/c', 'c', 0)")
+            .execute(&pool)
+            .await
+            .expect("插入源 2 文章失败");
+        sqlx::query("UPDATE articles SET is_read = 0 WHERE id IN (?, ?)")
+            .bind(a)
+            .bind(b)
+            .execute(&pool)
+            .await
+            .expect("置为未读失败");
+        sqlx::query("UPDATE feeds SET unread_count = 2 WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("初始化计数失败");
+        sqlx::query("UPDATE feeds SET unread_count = 1 WHERE id = 2")
+            .execute(&pool)
+            .await
+            .expect("初始化计数失败");
+
+        delete_article(&pool, a).await.expect("删除失败");
+
+        let (u1, u2): (i64, i64) =
+            sqlx::query_as("SELECT (SELECT unread_count FROM feeds WHERE id = 1), (SELECT unread_count FROM feeds WHERE id = 2)")
+                .fetch_one(&pool)
+                .await
+                .expect("查询计数失败");
+        assert_eq!(u1, 1, "源 1 的未读数应减一");
+        assert_eq!(u2, 1, "源 2 的未读数不受影响");
     }
 }

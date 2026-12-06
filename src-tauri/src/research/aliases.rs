@@ -235,7 +235,7 @@ pub async fn resolve_names(
         name_list
     );
 
-    let raw = ai::chat_completion(provider, &prompt, Some(0.1)).await?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.1), "实体别名").await?;
     Ok(parse_resolutions(&raw, briefs, &pending))
 }
 
@@ -361,7 +361,7 @@ pub async fn suggest_aliases(
         if brief.entity_type.trim().is_empty() { "company" } else { brief.entity_type.trim() },
         if existing.is_empty() { "（无）" } else { &existing }
     );
-    let raw = ai::chat_completion(provider, &prompt, Some(0.1)).await?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.1), "实体别名").await?;
     let Some(value) = parse_json_loose(&raw) else {
         return Ok(Vec::new());
     };
@@ -438,7 +438,7 @@ pub async fn suggest_merge_groups(
 {{\"groups\":[{{\"names\":[\"谷歌\",\"Google\"],\"reason\":\"同一公司的中英文写法\"}}]}}",
         list
     );
-    let raw = ai::chat_completion(provider, &prompt, Some(0.1)).await?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.1), "实体别名").await?;
     let Some(value) = parse_json_loose(&raw) else {
         return Ok(Vec::new());
     };

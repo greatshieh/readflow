@@ -392,7 +392,7 @@ pub async fn extract_article(
     } else {
         build_extract_prompt(&article.title, &published, &truncated, effective, known)
     };
-    let raw_output = ai::chat_completion(provider, &prompt, Some(0.1)).await?;
+    let raw_output = ai::chat_completion(provider, &prompt, Some(0.1), "指标提取").await?;
 
     let mut events = validate_events(parse_events_loose(&raw_output), effective);
     if events.is_empty() {

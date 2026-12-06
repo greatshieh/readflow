@@ -30,7 +30,7 @@ use crate::db::{CustomEventType, EventWithContext, ResearchEvent, Setting};
 use crate::projection;
 use crate::util::{html_escape, sanitize_url};
 
-use super::{TaskOutcome, extract::PRESET_DOMAINS};
+use super::{TaskOutcome, extract::PRESET_DOMAINS, verify};
 
 /// 报告任务的应用数据目录（启动时由 lib.rs 注入，cron 与命令共用）
 ///
@@ -315,6 +315,10 @@ pub async fn generate_report(
         Ok(provider) => generate_narration(&provider, kind, config.days, &rows).await,
         Err(_) => None,
     };
+    // 叙述是整份报告里唯一"模型自由发挥"的段落，必须过两道闸：
+    // ① [事件#id] 的 id 必须真实存在（越界引用直接丢弃，与 period 的 refs 行为对齐）
+    // ② 正文数字必须能在本次事件素材里找到出处，找不到的标〔未核实〕
+    let narration = narration.map(|n| ground_narration(n, &rows));
 
     let markdown = render_report(kind, config.days, &rows);
     let html = render_report_html(
@@ -351,6 +355,19 @@ pub async fn generate_report(
             ))
         }
     };
+
+    // 事件报告同样进登记簿：它是"某个时间点我对这些事件的判断"的快照
+    let _ = crate::audit::record(
+        "report",
+        &format!("event-report:{}", kind.slug()),
+        &format!(
+            "生成{}：{} 条事件 / {} 个实体 / 近 {} 天",
+            kind.label(),
+            rows.len(),
+            count_entities(&rows),
+            config.days
+        ),
+    );
 
     let message = format!(
         "{}已生成：{} 条事件 / {} 个实体，{}",
@@ -577,7 +594,7 @@ async fn generate_narration(
         period,
         serde_json::to_string_pretty(&events).unwrap_or_default()
     );
-    let raw = ai::chat_completion(provider, &prompt, Some(0.3)).await.ok()?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.3), "周期报告").await.ok()?;
     parse_narration(&raw)
 }
 
@@ -591,10 +608,102 @@ async fn generate_narration(
 fn parse_narration(raw: &str) -> Option<Narration> {
     let trimmed = raw.trim();
     let json_str = match (trimmed.find('{'), trimmed.rfind('}')) {
-        (Some(s), Some(e)) if e > s => &trimmed[s..=e],
+        (Some(s), Some(e)) if e > s => &trimmed[..=e],
         _ => return None,
     };
     serde_json::from_str::<Narration>(json_str).ok()
+}
+
+/// 给 AI 叙述"接地"：校验事件引用 + 校验数字出处
+///
+/// # 为什么需要
+/// 叙述是本报告里唯一由模型自由书写的段落。提示词里写了"可用 `[事件#id]` 引用"
+/// 和"不得编造数据"，但提示词只是要求，判定必须由代码做：
+/// - **引用**：模型会写出不存在的 id（幻觉 id 或从别的报告里带过来），点过去是死链
+/// - **数字**：`[事件#3]` 只能证明"有个事件 3"，不能证明"营收增长 40%"这句话里的
+///   40% 出自事件 3。数字必须能在本次全部事件的 fact / 实体名里找到出处
+///
+/// 与 `period.rs` 的 `refs` 校验行为对齐：越界编号直接丢弃，不静默保留。
+///
+/// # 参数
+/// * `narration` - 模型给出的三段叙述
+/// * `rows` - 本次报告纳入的全部事件（引用合法性与数字出处的唯一依据）
+///
+/// # 返回值
+/// 引用已清理、数字已标注的叙述
+fn ground_narration(mut narration: Narration, rows: &[EventWithContext]) -> Narration {
+    let valid: std::collections::HashSet<i64> = rows.iter().map(|r| r.id).collect();
+    let corpus = build_event_corpus(rows);
+
+    for field in [
+        &mut narration.summary,
+        &mut narration.commentary,
+        &mut narration.recommendations,
+    ] {
+        *field = drop_invalid_refs(field, &valid);
+        *field = verify::verify(field, &corpus).text;
+    }
+
+    narration
+}
+
+/// 事件素材拼成的比对语料
+///
+/// 只拼"事实 / 证据片段 / 实体名 / 类型标签"：叙述里出现的数字若来自别处
+/// （模型记忆、上一份报告），这里就找不到，正是要拦的情况。
+fn build_event_corpus(rows: &[EventWithContext]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        out.push_str(&r.entity_name);
+        out.push('\n');
+        out.push_str(&r.fact);
+        out.push('\n');
+        out.push_str(&r.event_date);
+        out.push('\n');
+        out.push_str(&r.display_date);
+        out.push('\n');
+    }
+    out
+}
+
+/// 丢弃指向不存在事件的 `[事件#id]` 引用
+///
+/// 保留句子、只去掉引用标记：删掉整句会让叙述读起来断裂，而用户真正需要知道的
+/// 是"这里本来有个引用但指向不存在的事件"。因此替换为 `〔引用失效〕`，
+/// 与数字校验的 `〔未核实〕` 同一套视觉语言。
+fn drop_invalid_refs(text: &str, valid: &std::collections::HashSet<i64>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(pos) = rest.find("[事件#") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + "[事件#".len()..];
+        // 读 id 的数字部分
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let tail = &after[digits.len()..];
+        let closes = tail.starts_with(']');
+
+        match digits.parse::<i64>() {
+            Ok(id) if closes && valid.contains(&id) => {
+                out.push_str("[事件#");
+                out.push_str(&digits);
+                out.push(']');
+                rest = &tail[1..];
+            }
+            Ok(_) if closes => {
+                // 越界或不存在：整段标记换成失效提示
+                out.push_str("〔引用失效〕");
+                rest = &tail[1..];
+            }
+            _ => {
+                // 不是完整的引用语法（模型写了半截），原样保留 "[" 继续扫
+                out.push_str("[事件#");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 自包含 HTML 研究报告的内联样式
@@ -1639,6 +1748,44 @@ mod tests {
             sentiment: "neutral".to_string(),
             sentiment_confidence: 0.0,
         }
+    }
+
+    /// 越界的 `[事件#id]` 必须被换成失效提示，合法引用原样保留
+    #[test]
+    fn narration_drops_invalid_event_refs() {
+        let rows = vec![sample_event("甲公司"), sample_event("乙公司")];
+        // sample_event 的 id 都是 1，因此 #1 合法、#9 越界
+        let n = Narration {
+            summary: "两家公司都在扩产[事件#1]。".to_string(),
+            commentary: "另一处引用不存在的事件[事件#9]。".to_string(),
+            recommendations: String::new(),
+        };
+        let out = ground_narration(n, &rows);
+        assert!(out.summary.contains("[事件#1]"), "合法引用必须保留");
+        assert!(!out.commentary.contains("[事件#9]"), "越界引用必须被替换");
+        assert!(out.commentary.contains("〔引用失效〕"));
+    }
+
+    /// 叙述里凭空写出的数字要被标注
+    #[test]
+    fn narration_marks_unverifiable_numbers() {
+        let rows = vec![sample_event("甲公司")];
+        let n = Narration {
+            summary: "甲公司发布新一代加速卡，市占率提升到 87%。".to_string(),
+            commentary: "2026-10-05 的发布没有提到具体数字。".to_string(),
+            recommendations: String::new(),
+        };
+        let out = ground_narration(n, &rows);
+        assert!(
+            out.summary.contains("87%〔未核实〕"),
+            "素材里没有 87%，必须标出来：{}",
+            out.summary
+        );
+        assert!(
+            !out.commentary.contains("〔未核实〕"),
+            "日期不该被标：{}",
+            out.commentary
+        );
     }
 
     /// 报告带 Obsidian frontmatter：六个字段齐备，且 type / tags 随报告类型变化

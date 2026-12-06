@@ -250,11 +250,13 @@
         </div>
         <div class="srow">
           <div class="srow-info">
-            <div class="srow-title">保留未读文章</div>
-            <div class="srow-desc">超期但尚未阅读的文章不清理</div>
+            <div class="srow-title">未读文章保留</div>
+            <div class="srow-desc">未读文章单独设置保留期；收藏与被报告引用的文章始终保留</div>
           </div>
           <div class="srow-ctl">
-            <AppSwitch v-model="keepUnread" label="保留未读文章" />
+            <div class="ctl-w">
+              <AppSelect v-model="unreadRetentionDays" :options="unreadRetentionOptions" />
+            </div>
           </div>
         </div>
         <div class="s-actions">
@@ -451,9 +453,9 @@ const grouping = ref(false)
 const autoGroupMsg = ref('')
 
 // ─── 存储 ───────────────────────────────────────────────────────────────────
-/** 保留天数（字符串数字，'0' = 永久保留）与保留未读开关 */
+/** 保留天数（字符串数字，'0' = 永久保留）与未读保留天数 */
 const retentionDays = useSettingChoice('article_retention_days', '30')
-const keepUnread = useSettingFlag('retention_keep_unread', true)
+const unreadRetentionDays = useSettingChoice('article_retention_unread_days', '180')
 /** 立即清理操作的反馈 */
 const cleanupMsg = ref('')
 
@@ -486,6 +488,14 @@ const retentionOptions: SelectOption[] = [
   { value: '30', label: '保留 30 天' },
   { value: '90', label: '保留 90 天' },
   { value: '180', label: '保留 180 天' },
+  { value: '0', label: '永久保留' },
+]
+/** 未读文章保留天数选项：比已读长，且保留「永久」这一档 */
+const unreadRetentionOptions: SelectOption[] = [
+  { value: '30', label: '保留 30 天' },
+  { value: '90', label: '保留 90 天' },
+  { value: '180', label: '保留 180 天' },
+  { value: '365', label: '保留 365 天' },
   { value: '0', label: '永久保留' },
 ]
 
@@ -587,7 +597,8 @@ async function handleAutoGroup() {
 /**
  * 立即按当前保留策略清理旧文章
  *
- * 保留天数与"保留未读"直接取当前设置值（已即改即存，无需先保存）。
+ * 已读 / 未读两个保留天数直接取当前设置值（已即改即存，无需先保存）。
+ * 被报告或档案引用的文章由后端豁免，前端不必传。
  *
  * @returns 无返回值；成功提示本次清理条数，失败提示原因
  */
@@ -595,8 +606,8 @@ async function handleCleanup() {
   cleanupMsg.value = ''
   try {
     const deleted = await invoke<number>('db_cleanup', {
-      keepDays: Number(retentionDays.value) || 0,
-      keepUnread: keepUnread.value,
+      readDays: Number(retentionDays.value) || 0,
+      unreadDays: Number(unreadRetentionDays.value) || 0,
     })
     cleanupMsg.value = deleted > 0 ? `已清理 ${deleted} 篇旧文章` : '没有符合清理条件的旧文章'
   } catch (err) {

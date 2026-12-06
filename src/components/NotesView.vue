@@ -4,7 +4,12 @@
        内容区二选一：选中 PDF 时是查看器，其余时候是笔记编辑器。 -->
   <div class="notes-view">
     <NoteList />
-    <PdfViewer v-if="currentPdf" :key="currentPdf.id" :doc="currentPdf" @close="ds.currentId = null" />
+    <!-- 批注档：右栏是"这篇文章的全部批注"，与笔记编辑器互斥 -->
+    <AnnotationPane
+      v-if="ui.libraryTab === 'annotations'"
+      @changed="onAnnotationsChanged"
+    />
+    <PdfViewer v-else-if="currentPdf" :key="currentPdf.id" :doc="currentPdf" @close="ds.currentId = null" />
     <NoteEditor v-else />
   </div>
 </template>
@@ -30,12 +35,32 @@
  */
 import { computed } from 'vue'
 import { useDocumentsStore } from '@/stores/documents'
+import { useArticlesStore } from '@/stores/articles'
+import { useUiStore } from '@/stores/ui'
 import NoteList from './notes/NoteList.vue'
 import NoteEditor from './notes/NoteEditor.vue'
 import PdfViewer from './notes/PdfViewer.vue'
+import AnnotationPane from './notes/AnnotationPane.vue'
 
 const ds = useDocumentsStore()
+const articlesStore = useArticlesStore()
+const ui = useUiStore()
 const currentPdf = computed(() => ds.documents.find((d) => d.id === ds.currentId) ?? null)
+
+/**
+ * 批注被改/删之后重算左栏
+ *
+ * 左栏的"条数 / 最近时间"是聚合出来的，删掉最后一条后那篇文章不该再出现；
+ * 同时若删的正是当前选中的那篇，选中态要一起清掉——否则右栏会挂着一篇
+ * 已经不在列表里的文章。
+ */
+async function onAnnotationsChanged(): Promise<void> {
+  await articlesStore.loadAnnotatedArticles()
+  const stillThere = articlesStore.annotatedArticles.some(
+    (a) => a.articleId === ui.annotationArticleId
+  )
+  if (!stillThere) ui.annotationArticleId = null
+}
 </script>
 
 <style scoped>

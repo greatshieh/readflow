@@ -25,7 +25,7 @@ use sqlx::{FromRow, SqlitePool};
 
 use crate::ai;
 
-use super::TaskOutcome;
+use super::{verify, TaskOutcome};
 
 /// 单份报告纳入的文章上限
 ///
@@ -891,6 +891,13 @@ pub struct PeriodSummary {
     pub status: String,
     /// 失败原因（status=failed 时有值）
     pub error: String,
+    /// 正文里在素材中找不到出处的数字处数（0 = 全部有据可查）
+    ///
+    /// 与 `status` 配合：> 0 时状态为 `incomplete`。单独给数字而不只给状态，
+    /// 是因为界面要能说清「有 3 处数字对不上」，而不是笼统一句「未完成」。
+    pub unverified_count: i64,
+    /// 校验说明（哪几个数字没找到出处），可直接展示
+    pub verify_note: String,
     /// 生成时间（本地时区，展示用）
     pub created_at: String,
     /// 生成所用模型
@@ -971,13 +978,16 @@ struct PeriodRow {
     model: String,
     status: String,
     error: String,
+    unverified_count: i64,
+    verify_note: String,
     markdown: String,
     is_read: i64,
     created_at: DateTime<Utc>,
 }
 
 const ROW_COLUMNS: &str = "id, kind, window_mode, period_start, period_end, title, lead, \
-     article_count, topic_count, feed_count, model, status, error, markdown, is_read, created_at";
+     article_count, topic_count, feed_count, model, status, error, unverified_count, verify_note, \
+     markdown, is_read, created_at";
 
 impl PeriodRow {
     /// 转成对外的摘要结构
@@ -996,6 +1006,8 @@ impl PeriodRow {
             is_read: self.is_read != 0,
             status: self.status.clone(),
             error: self.error.clone(),
+            unverified_count: self.unverified_count,
+            verify_note: self.verify_note.clone(),
             created_at: self
                 .created_at
                 .with_timezone(&Local)
@@ -1426,6 +1438,7 @@ pub async fn generate(
         Some(0.3),
         &noop,
         cancel_key,
+        "周期报告叙述",
     )
     .await
     {
@@ -1459,6 +1472,15 @@ pub async fn generate(
     let cited = collect_cited(&report);
     let markdown = render_markdown(kind, window, &report, &articles, cover.articles);
 
+    // 归纳层校验：模型写出的每个数字都要能在本期素材里找到出处。
+    // 素材侧必须包含标题、摘要、正文与订阅源名——只拼摘要会漏掉正文里的数字。
+    progress("verify", 0, 0);
+    let corpus = build_corpus(&articles);
+    let verified = verify::verify(&markdown, &corpus);
+    let unverified_count = verified.unverified as i64;
+    let verify_note = verified.note();
+    let markdown = verified.text;
+
     progress("sources", cited.len(), cited.len());
     finalize(
         pool,
@@ -1469,9 +1491,33 @@ pub async fn generate(
         &cited,
         cover.feeds,
         &provider.model,
+        unverified_count,
+        &verify_note,
     )
     .await?;
     Ok(report_id)
+}
+
+/// 把本期素材拼成一段纯文本，供数字校验比对
+///
+/// 不拼 prompt 原文：prompt 里有指令与 JSON 骨架，那些数字不是数据源。
+fn build_corpus(articles: &[PeriodArticle]) -> String {
+    let mut out = String::new();
+    for a in articles {
+        out.push_str(&a.title);
+        out.push('\n');
+        out.push_str(&a.feed_name);
+        out.push('\n');
+        out.push_str(&a.summary);
+        out.push('\n');
+        out.push_str(&a.content);
+        out.push('\n');
+        if let Some(t) = a.published_at {
+            out.push_str(&t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string());
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// 收集正文里被引用的全部编号（升序去重）
@@ -1504,7 +1550,7 @@ async fn existing_ready(
 ) -> Result<Option<i64>, String> {
     sqlx::query_scalar::<_, i64>(
         "SELECT id FROM report_periods \
-         WHERE kind = ? AND window_mode = ? AND period_start = ? AND status = 'ready'",
+         WHERE kind = ? AND window_mode = ? AND period_start = ? AND status IN ('ready', 'incomplete')",
     )
     .bind(kind.as_str())
     .bind(mode.as_str())
@@ -1574,12 +1620,23 @@ async fn finalize(
     cited: &[i64],
     feed_count: i64,
     model: &str,
+    unverified_count: i64,
+    verify_note: &str,
 ) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
+    // 有未核实数字时状态置 incomplete：报告可用，但"已核实"这件事不成立。
+    // 与 failed 区分——failed 是没产出，incomplete 是产出了但有一处对不上。
+    let status = if unverified_count > 0 {
+        "incomplete"
+    } else {
+        "ready"
+    };
+
     sqlx::query(
         "UPDATE report_periods SET title = ?, lead = ?, article_count = ?, topic_count = ?, \
-            feed_count = ?, model = ?, markdown = ?, status = 'ready', error = '', \
+            feed_count = ?, model = ?, markdown = ?, status = ?, error = '', \
+            unverified_count = ?, verify_note = ?, \
             created_at = CURRENT_TIMESTAMP, is_read = 0 WHERE id = ?",
     )
     .bind(&report.title)
@@ -1589,6 +1646,9 @@ async fn finalize(
     .bind(feed_count)
     .bind(model)
     .bind(markdown)
+    .bind(status)
+    .bind(unverified_count)
+    .bind(verify_note)
     .bind(id)
     .execute(&mut *tx)
     .await
@@ -1667,6 +1727,20 @@ async fn finalize(
     }
 
     tx.commit().await.map_err(|e| e.to_string())?;
+
+    // 报告生成也进登记簿：一份"某天生成的报告"被事后改写，是台账最该能发现的事。
+    // 登记失败不影响报告本身——报告已经落库，这里只是证据链的补充记录。
+    let _ = crate::audit::record(
+        "report",
+        &format!("period:{id}"),
+        &format!(
+            "生成报告《{}》：{} 篇 / {} 主题 / {} 处数字待核",
+            report.title,
+            articles.len(),
+            report.topics.len(),
+            unverified_count
+        ),
+    );
     Ok(())
 }
 
@@ -2195,7 +2269,7 @@ mod tests {
             .await
             .expect("查询失败");
         let md = render_markdown(PeriodKind::Daily, window, &report, &articles, 2);
-        finalize(&pool, id, &report, &md, &articles, &[1, 2], 1, "model-x")
+        finalize(&pool, id, &report, &md, &articles, &[1, 2], 1, "model-x", 0, "")
             .await
             .expect("回写失败");
 
@@ -2305,6 +2379,8 @@ mod tests {
     #[test]
     fn summary_and_source_serialize_as_camel_case() {
         let summary = PeriodSummary {
+            unverified_count: 0,
+            verify_note: String::new(),
             id: 1,
             kind: "daily".into(),
             window_mode: "natural".into(),

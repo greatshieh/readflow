@@ -13,7 +13,7 @@
           class="pal"
           role="dialog"
           aria-modal="true"
-          aria-label="搜索文章、判断与证据"
+          aria-label="搜索文章、判断、证据、事件与报告"
           @mousemove="onMouseMove"
         >
           <!-- 输入行：放大镜 + 输入框 + 当前检索模式标签 -->
@@ -48,7 +48,7 @@
               </span>
             </div>
             <p v-else-if="results.length === 0" class="pal-empty">
-              {{ keyword.trim() ? `没有匹配「${keyword.trim()}」的文章或判断` : '输入关键词开始搜索' }}
+              {{ keyword.trim() ? `没有匹配「${keyword.trim()}」的内容` : '输入关键词开始搜索' }}
             </p>
             <ul v-else class="pal-list">
               <li
@@ -78,7 +78,7 @@
                 <!-- 笔记行：色块里放类型首字，右侧标类型。不用打字高亮（v-html）
                      是因为这里展示的是用户自己写的句子，逐字切标意义不大，
                      而"挂在哪个判断下"才是他判断该不该点进去的依据。 -->
-                <template v-else>
+                <template v-else-if="item.kind === 'note'">
                   <span class="pal-av note" :class="item.note.kind">
                     {{ noteKindLabel(item.note.kind).slice(0, 1) }}
                   </span>
@@ -88,6 +88,28 @@
                   </span>
                   <span class="pal-side">
                     <span class="pal-feed">{{ noteKindLabel(item.note.kind) }}</span>
+                  </span>
+                </template>
+                <!-- 事件行：副标题给"哪个标的 · 哪天"，点进去是它的来源文章 -->
+                <template v-else-if="item.kind === 'event'">
+                  <span class="pal-av note evidence">事</span>
+                  <span class="pal-main">
+                    <span class="pal-title">{{ item.event.fact }}</span>
+                    <span class="pal-snippet">{{ eventSub(item.event) }}</span>
+                  </span>
+                  <span class="pal-side">
+                    <span class="pal-feed">事件</span>
+                  </span>
+                </template>
+                <!-- 报告行：副标题是一句话结论 -->
+                <template v-else>
+                  <span class="pal-av note thesis">报</span>
+                  <span class="pal-main">
+                    <span class="pal-title">{{ item.report.title }}</span>
+                    <span class="pal-snippet">{{ reportSub(item.report) }}</span>
+                  </span>
+                  <span class="pal-side">
+                    <span class="pal-feed">报告</span>
                   </span>
                 </template>
               </li>
@@ -101,6 +123,7 @@
             <span><kbd class="kbd">esc</kbd>关闭</span>
             <!-- 可点入口：`?` 键本身没人能猜到，必须有个可见地方把它带出来 -->
             <span class="pal-hint">标题无命中时自动搜全文</span>
+            <button class="pal-action" type="button" @click="openAgent">研究助手</button>
             <button class="pal-action" type="button" @click="openResearch">研究工作台</button>
             <button class="pal-action" type="button" @click="openShortcuts">快捷键</button>
           </div>
@@ -145,9 +168,12 @@ import { ref, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useArticlesStore } from '@/stores/articles'
 import { useFeedsStore } from '@/stores/feeds'
+import { useAgentStore } from '@/stores/agent'
+import { useReportPeriodStore } from '@/stores/reportPeriod'
 import { formatDistance } from '@/utils/format'
 import { requestThesisOpen } from '@/utils/thesisJump'
 import { navigateToArticle } from '@/utils/navigateToArticle'
+import { PRESET_EVENT_TYPES } from '@/utils/eventTypeLabels'
 import type { Article } from '@/types'
 
 /** 笔记类命中（与 Rust `research::search::NoteHit` 对齐，出参为 camelCase） */
@@ -171,6 +197,33 @@ interface NoteHit {
 type PalItem =
   | { kind: 'article'; article: Article }
   | { kind: 'note'; note: NoteHit }
+  | { kind: 'event'; event: EventHit }
+  | { kind: 'report'; report: ReportHit }
+
+/** 研究事件命中（后端 `research::palette::EventHit`） */
+interface EventHit {
+  id: number
+  fact: string
+  entity: string
+  eventDate: string
+  eventType: string
+  articleId: number
+}
+
+/** 周期报告命中（后端 `research::palette::ReportHit`） */
+interface ReportHit {
+  id: number
+  title: string
+  kind: string
+  periodStart: string
+  lead: string
+}
+
+/** 补充检索的返回（后端 `research::palette::PaletteHits`） */
+interface PaletteHits {
+  events: EventHit[]
+  reports: ReportHit[]
+}
 
 /** 面板是否打开 */
 const open = ref(false)
@@ -221,9 +274,11 @@ const listRef = ref<HTMLElement | null>(null)
 
 const articlesStore = useArticlesStore()
 const feedsStore = useFeedsStore()
+const agentStore = useAgentStore()
+const reportStore = useReportPeriodStore()
 
 /** 无输入时的占位文案：把能搜的东西都说清楚，用户不必猜 */
-const placeholder = computed(() => '搜索文章、判断与证据…')
+const placeholder = computed(() => '搜索文章、判断、证据、事件与报告…')
 
 /**
  * 检索结果上限
@@ -241,6 +296,14 @@ const LIMIT = 30
  * 而文章仍然是这个面板的主要用途（找那篇文章）。
  */
 const NOTE_LIMIT = 8
+
+/**
+ * 事件 / 报告每类取多少条
+ *
+ * 比笔记再少一档：这两类是"顺带查到的"，排在文章与笔记之后，
+ * 给多了只会把主要结果推到屏幕外。
+ */
+const EXTRA_LIMIT = 5
 
 /**
  * 在途请求的序号
@@ -410,6 +473,22 @@ function openResearch() {
 }
 
 /**
+ * 打开研究助手抽屉
+ *
+ * 与 {@link openResearch} 一样**必须先关本面板**：抽屉的 z-index 低于命令面板，
+ * 不关会被面板盖住，交互上表现为"点了没反应"。
+ *
+ * 抽屉的开合状态归 `useAgentStore` 所有（标题栏那枚按钮也读写同一份），
+ * 所以这里直接改 store，不像工作台那样需要 window 事件转发。
+ *
+ * @returns 无返回值
+ */
+function openAgent() {
+  close()
+  agentStore.openDrawer()
+}
+
+/**
  * 执行检索
  *
  * 两段式：先按标题子串过滤本地列表（订阅源文章的标题较短，前端过滤足够快、
@@ -451,8 +530,8 @@ async function runSearch(q: string) {
     // 为一次额外往返把整列压住会让面板看起来变慢了。
     // 这里确实有一次 invoke 在途而 loading 仍为 false——与"loading ⟺ 有请求在途"
     // 的旧不变式不同，是有意的：已有结果可看时，骨架屏比结果本身更碍事。
-    void fetchNoteItems(q, seq).then((notes) => {
-      if (notes.length > 0) results.value = [...results.value, ...notes]
+    void fetchTailItems(q, seq).then((tail) => {
+      if (tail.length > 0) results.value = [...results.value, ...tail]
     })
     return
   }
@@ -463,11 +542,11 @@ async function runSearch(q: string) {
     const hits = await invoke<Article[]>('articles_search', { query: q, limit: LIMIT })
     // 序号已过期说明用户又改了输入，丢弃这次结果
     if (seq !== reqSeq) return
-    const notes = await fetchNoteItems(q, seq)
+    const tail = await fetchTailItems(q, seq)
     if (seq !== reqSeq) return
-    // 文章在前、笔记在后：这个面板的主要用途仍然是"找那篇文章"，
-    // 自己写的判断排在它后面（但可见——这是新增的那一类结果）。
-    results.value = [...hits.map(articleItem), ...notes]
+    // 文章在前，其余按"离原文的距离"排：笔记 → 事件 → 报告。
+    // 这个面板的主要用途仍然是"找那篇文章"，越靠近原文的越靠前。
+    results.value = [...hits.map(articleItem), ...tail]
     mode.value = 'full'
     index.value = 0
   } catch (e) {
@@ -517,6 +596,49 @@ async function fetchNoteItems(q: string, seq: number): Promise<PalItem[]> {
   }
 }
 
+/**
+ * 检索流水线产出（研究事件 / 周期报告）
+ *
+ * 与 [`fetchNoteItems`] 同一套失败策略：失败只记日志、返回空数组，
+ * 不清掉已经拿到的文章结果。
+ *
+ * @param q - 已 trim 的关键词
+ * @param seq - 本轮请求序号
+ * @returns 事件在前、报告在后的结果行（过期或失败时为空数组）
+ */
+async function fetchExtraItems(q: string, seq: number): Promise<PalItem[]> {
+  try {
+    const hits = await invoke<PaletteHits>('research_palette_search', {
+      query: q,
+      limit: EXTRA_LIMIT,
+    })
+    if (seq !== reqSeq) return []
+    return [
+      ...hits.events.map(e => ({ kind: 'event' as const, event: e })),
+      ...hits.reports.map(r => ({ kind: 'report' as const, report: r })),
+    ]
+  } catch (e) {
+    console.error('命令面板事件 / 报告检索失败:', e)
+    return []
+  }
+}
+
+/**
+ * 检索"文章之外的所有结果"
+ *
+ * 笔记与事件 / 报告并行发：两类互不依赖，串行只是把延迟相加。
+ * 序号校验在各条内部完成，过期的结果不会拼到新结果后面。
+ *
+ * @param q - 已 trim 的关键词
+ * @param seq - 本轮请求序号
+ * @returns 笔记 → 事件 → 报告 顺序的结果行
+ */
+async function fetchTailItems(q: string, seq: number): Promise<PalItem[]> {
+  const [notes, extras] = await Promise.all([fetchNoteItems(q, seq), fetchExtraItems(q, seq)])
+  if (seq !== reqSeq) return []
+  return [...notes, ...extras]
+}
+
 /** 笔记命中类型的中文名（左侧色块里的一个字 + 右侧的类型标签） */
 function noteKindLabel(kind: NoteHit['kind']): string {
   if (kind === 'thesis') return '判断'
@@ -542,6 +664,53 @@ function noteSub(n: NoteHit): string {
   return `${n.meta} · 挂在「${owner}」`
 }
 
+/** 事件类型 → 中文标签（预设领域拍平；自定义类型回退原值） */
+const EVENT_TYPE_LABELS: Record<string, string> = (() => {
+  const map: Record<string, string> = {}
+  for (const list of Object.values(PRESET_EVENT_TYPES)) {
+    for (const it of list) map[it.value] = it.label
+  }
+  return map
+})()
+
+/**
+ * 事件行的第二行文字
+ *
+ * 顺序是「哪个标的 · 哪天 · 什么类型」：先看标的（是不是我盯的那家），
+ * 再看时间（新不新），类型放最后。
+ *
+ * @param e - 事件命中
+ * @returns 一行说明文字
+ */
+function eventSub(e: EventHit): string {
+  const parts = [e.entity || '未标实体', e.eventDate || '日期未知']
+  const type = EVENT_TYPE_LABELS[e.eventType] ?? e.eventType
+  if (type) parts.push(type)
+  return parts.join(' · ')
+}
+
+/** 报告粒度 → 中文 */
+const REPORT_KIND_LABELS: Record<string, string> = {
+  daily: '日报',
+  weekly: '周报',
+  monthly: '月报',
+}
+
+/**
+ * 报告行的第二行文字
+ *
+ * 有一句话结论就用它——那是判断"要不要点开"最快的信息；没有才退到
+ * 「粒度 · 起始日期」。
+ *
+ * @param r - 报告命中
+ * @returns 一行说明文字
+ */
+function reportSub(r: ReportHit): string {
+  const lead = r.lead.trim()
+  if (lead) return lead
+  return `${REPORT_KIND_LABELS[r.kind] ?? r.kind} · ${r.periodStart.slice(0, 10)}`
+}
+
 /**
  * 结果行的稳定 key
  *
@@ -553,9 +722,16 @@ function noteSub(n: NoteHit): string {
  * @returns 唯一 key
  */
 function rowKey(item: PalItem, i: number): string {
-  return item.kind === 'article'
-    ? `a-${item.article.id}`
-    : `n-${item.note.kind}-${item.note.refId}-${i}`
+  switch (item.kind) {
+    case 'article':
+      return `a-${item.article.id}`
+    case 'note':
+      return `n-${item.note.kind}-${item.note.refId}-${i}`
+    case 'event':
+      return `e-${item.event.id}`
+    case 'report':
+      return `r-${item.report.id}`
+  }
 }
 
 /** 关键词变化 → 防抖后检索。150ms 足够消掉连续击键，又不会有明显迟滞 */
@@ -799,8 +975,21 @@ async function jump() {
     return
   }
 
-  const a = item.article
+  // 事件命中：回到产出它的那篇文章。事件本身没有独立详情页，
+  // 而"这条事实是哪来的"只有原文能回答。
+  if (item.kind === 'event') {
+    await navigateToArticle(item.event.articleId)
+    return
+  }
 
+  // 报告命中：登记待打开意图并派发 `open-research`，由工作台切到报告页签后取走
+  // （与笔记走同一条通道，原因见上）。
+  if (item.kind === 'report') {
+    reportStore.requestOpen(item.report.id)
+    return
+  }
+
+  const a = item.article
   // 切范围 → 打开 → 等条目 → 派发定位，整条编排在 utils/navigateToArticle 里，
   // 与研究工作台、实体仪表盘共用同一条路径（这里曾各写一份，且都漏了清标签筛选）。
   await navigateToArticle(a.id)

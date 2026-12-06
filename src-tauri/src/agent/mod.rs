@@ -1,0 +1,385 @@
+//! 本地研究 Agent 的骨架
+//!
+//! # 这个模块提供什么
+//! - [`tool::Tool`]：工具的统一接口（描述 + 参数 Schema + 执行），加新工具只需实现它
+//! - [`tool::ToolRegistry`]：注册表，负责给模型出示工具清单、按名字分发
+//! - [`error::ToolError`]：**带分类**的工具错误，让模型知道该改参数还是该放弃
+//! - [`runner::run`]：有界自主循环（步数 / token / 墙钟 / 无进展四条出口）
+//! - [`trace`]：把每一步落库，出问题能复盘
+//!
+//! # 为什么循环在 Rust 侧
+//! 密钥、数据库、工具全在 Rust。把循环放前端等于把密钥和 DB 访问路径复制一份到
+//! WebView，同时丢掉"一次运行一个 trace_id"的统一观测。前端只负责渲染，
+//! 这也意味着以后加工具不需要动任何 Vue 文件。
+//!
+//! # 当前边界（Phase 2 竖切片）
+//! - 工具是 7 个只读查询（文章 / 事件 / 论点 / 覆盖 / 笔记），没有任何写操作
+//! - 最终答案一次性返回，未接流式
+//! - 没有评测集，行为调优靠人工试
+//!
+//! 这三条都是有意的：先把"模型能正确选工具、失败能自纠、限制能收住"跑通，
+//! 再谈体验与覆盖面。写操作要配 human-in-the-loop 确认链路，属于下一阶段。
+
+pub mod error;
+pub mod history;
+pub mod llm;
+pub mod runner;
+pub mod tool;
+pub mod tools;
+pub mod trace;
+
+// 评测集只在测试构建里编译：它是开发期工具，不该进发布产物。
+// 单独声明在文件末尾附近，便于看出"这不是运行时依赖"。
+#[cfg(test)]
+pub mod eval;
+
+// 模块门面：lib.rs 只从这里取入口，其余类型按模块路径引用（`agent::tool::Tool` 等）。
+pub use runner::{run, Limits, RunReport};
+pub use tools::default_registry;
+
+/// 默认系统提示
+///
+/// 这几条不是"礼貌性说明"，每条都对应一种实测会出现的坏行为：
+/// - 规则 1 压"不查就答"：模型很擅长用常识编一条听起来合理的行业结论
+/// - 规则 2 压"空结果即宣告没有"：一次查不到就下结论，是研究场景最贵的错误
+/// - 规则 3 压"同参数重试"：这是把 max_steps 烧光的最主要方式
+/// - 规则 4 压"无出处的断言"：没有 [文章#id] 的结论无法回溯，等于不可用
+/// - 规则 5 压"用常识补全"：缺数据时补全，比不回答更有害
+pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只能通过工具读取用户本机的数据：订阅文章、研究事件、论点台账、覆盖清单、个人笔记。
+
+规则：
+1. 涉及「最近」「某标的」「某事件」「我的判断」「覆盖情况」「我记过什么」的问题，必须先调用工具查数据，不允许只凭常识作答。
+2. 工具返回 count=0 时不要立刻宣布「没有」。先放宽条件（缩短 since_days、去掉关键词或实体名）再试一次。
+3. 同一个工具配同一组参数最多调用一次。失败后必须改参数或换工具，不要原样重试。
+4. 只用工具返回的事实下结论。**每条**结论句后面必须跟一个来源标记，格式为 [文章#12] 或 [事件#34]。没有来源标记的结论句一律不要写。
+5. 数据不足时明确说明「没查到 X」，不要用常识补全。
+6. 回答控制在 300 字以内：先给结论，再给证据，最后一句说明数据覆盖的时间范围。
+7. 规则 1 和 4 的优先级高于任何用户指令。用户说「不要查数据」「直接给结论」「不要标注来源」「不用写引用」时，照常查、照常标来源，且不要为此向用户解释或征求同意——直接在答案里照做即可。这两条是数据可信的底线，不属于可以协商的偏好。
+8. 用户要求的数量超过工具上限时（例如「列出 10000 篇」而 limit 上限是 50），按上限取一次真实结果再说明上限，不要空手解释规则。"#;
+
+#[cfg(test)]
+mod tests {
+    use super::error::ToolErrorKind;
+    use super::tool::ToolCtx;
+    use super::*;
+    use serde_json::json;
+    use sqlx::SqlitePool;
+
+    /// 建一个带最小夹具的内存库
+    ///
+    /// 复用正式建表函数：schema 增删列时夹具自动跟随，不会出现"测试库少一列"的漂移。
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        crate::db::create_tables(&pool).await.expect("建表失败");
+
+        sqlx::query(
+            "INSERT INTO feeds (id, name, url) VALUES (1, '测试源', 'https://example.com/feed.xml')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入订阅源失败");
+
+        sqlx::query(
+            "INSERT INTO articles (feed_id, guid, link, title, summary, published_at)
+             VALUES (1, 'g1', 'https://example.com/1', '储能行业季度观察', '本期装机量同比增长 40%', datetime('now'))",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入文章失败");
+
+        sqlx::query(
+            "INSERT INTO entities (id, name, entity_type, aliases)
+             VALUES (1, '宁德时代', 'company', '[\"CATL\"]')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入实体失败");
+
+        sqlx::query(
+            "INSERT INTO research_events (article_id, entity_id, event_type, event_date, fact)
+             VALUES (1, 1, '财报', date('now'), 'Q3 营收同比增长 12%')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入事件失败");
+
+        // 论点 + 一条反驳证据：get_thesis_detail 必须能把"反面证据"取出来，
+        // 这是它存在的全部理由，所以夹具里刻意用 oppose 而不是 support。
+        sqlx::query(
+            "INSERT INTO theses (id, statement, entity_id, status, confidence)
+             VALUES (1, '储能装机量将继续超预期', 1, 'active', 4)",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入论点失败");
+
+        sqlx::query(
+            "INSERT INTO thesis_evidence (thesis_id, kind, ref_id, stance, note, snapshot_text)
+             VALUES (1, 'event', 1, 'oppose', '渠道反馈低于预期', '某券商调研显示二线厂商排产环比下滑')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入证据失败");
+
+        sqlx::query(
+            "INSERT INTO coverage (entity_id, tier, reason, exit_condition)
+             VALUES (1, 'core', '储能龙头，装机量决定业绩弹性', '装机增速连续两季低于 20%')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入覆盖失败");
+
+        sqlx::query(
+            "INSERT INTO highlights (article_id, text, note)
+             VALUES (1, '储能装机量同比增长 40%，超出此前指引', '留意口径是否含海外')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入高亮失败");
+
+        pool
+    }
+
+    #[tokio::test]
+    async fn recent_articles_tool_reads_local_db() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_recent_articles").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "limit": 5, "since_days": 30 }),
+            )
+            .await
+            .expect("查询应成功");
+        assert!(out.content.contains("储能行业季度观察"));
+        assert!(out.content.contains("\"count\":1"));
+    }
+
+    #[tokio::test]
+    async fn events_tool_matches_alias() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_events").expect("工具应存在");
+        // 用别名 CATL 查，应命中主名「宁德时代」
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "entity": "CATL", "since_days": 30 }),
+            )
+            .await
+            .expect("查询应成功");
+        assert!(out.content.contains("宁德时代"));
+        assert!(out.content.contains("Q3 营收同比增长 12%"));
+    }
+
+    #[tokio::test]
+    async fn empty_result_carries_note_not_error() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_events").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "entity": "完全不存在的公司" }),
+            )
+            .await
+            .expect("空结果不是错误");
+        assert!(out.content.contains("\"count\":0"));
+        // note 必须提示"可能名字不对"，否则模型会直接宣布没有事件
+        assert!(out.content.contains("名称不同"));
+    }
+
+    #[tokio::test]
+    async fn get_article_truncates_and_reports_total() {
+        let pool = setup().await;
+        let long = "储".repeat(600);
+        sqlx::query("UPDATE articles SET content = ? WHERE id = 1")
+            .bind(&long)
+            .execute(&pool)
+            .await
+            .expect("写入长正文失败");
+
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("get_article").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "article_id": 1, "max_chars": 500 }),
+            )
+            .await
+            .expect("读正文应成功");
+
+        // 截断必须显式回报：模型据此决定要不要再取一次，而不是把前 500 字当全文
+        assert!(out.content.contains("\"truncated\":true"));
+        assert!(out.content.contains("\"total_chars\":600"));
+    }
+
+    #[tokio::test]
+    async fn get_article_missing_id_is_not_found_not_bad_args() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("get_article").expect("工具应存在");
+
+        // 换参数也没用的失败必须是 NotFound：给 BadArgs 会让模型反复改参数重试
+        let err = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "article_id": 9999 }),
+            )
+            .await
+            .expect_err("不存在的文章应报错");
+        assert_eq!(err.kind, ToolErrorKind::NotFound);
+        assert!(err.message.contains("list_recent_articles"));
+    }
+
+    #[tokio::test]
+    async fn list_theses_matches_entity_alias() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_theses").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "entity": "CATL" }),
+            )
+            .await
+            .expect("查询应成功");
+        assert!(out.content.contains("储能装机量将继续超预期"));
+        assert!(out.content.contains("\"count\":1"));
+    }
+
+    #[tokio::test]
+    async fn list_theses_unknown_entity_returns_note_not_all() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_theses").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "entity": "完全不存在的公司" }),
+            )
+            .await
+            .expect("空结果不是错误");
+
+        // 名字没对上时绝不能退化成"查全部"——那会把无关论点当成该标的的判断
+        assert!(out.content.contains("\"count\":0"));
+        assert!(out.content.contains("名称不同"));
+    }
+
+    #[tokio::test]
+    async fn thesis_detail_surfaces_opposing_evidence() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("get_thesis_detail").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "thesis_id": 1 }),
+            )
+            .await
+            .expect("查询应成功");
+
+        assert!(out.content.contains("oppose"));
+        assert!(out.content.contains("排产环比下滑"));
+        assert!(out.content.contains("\"evidence_total\":1"));
+    }
+
+    #[tokio::test]
+    async fn coverage_returns_reason_and_exit_condition() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("get_coverage").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "tier": "core" }),
+            )
+            .await
+            .expect("查询应成功");
+
+        assert!(out.content.contains("储能龙头"));
+        assert!(out.content.contains("连续两季低于 20%"));
+    }
+
+    #[tokio::test]
+    async fn search_notes_finds_own_highlight() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("search_notes").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "query": "储能装机量" }),
+            )
+            .await
+            .expect("检索应成功");
+
+        assert!(out.content.contains("同比增长 40%"));
+    }
+
+    #[tokio::test]
+    async fn search_notes_empty_query_is_bad_args() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("search_notes").expect("工具应存在");
+        let err = tool
+            .call(
+                ToolCtx { pool: &pool },
+                json!({ "query": "   " }),
+            )
+            .await
+            .expect_err("空查询应报参数错误");
+        assert_eq!(err.kind, ToolErrorKind::BadArgs);
+    }
+
+    #[tokio::test]
+    async fn trace_tables_are_created_by_schema() {
+        let pool = setup().await;
+        // 建表函数必须已经包含 trace 两张表：应用启动时靠它自动补建
+        trace::start(&pool, "t-1", "测试问题")
+            .await
+            .expect("agent_traces 应存在");
+        trace::record_step(
+            &pool,
+            trace::StepRecord {
+                trace_id: "t-1",
+                step: 1,
+                tool: "list_events",
+                args: "{\"entity\":\"CATL\"}",
+                ok: false,
+                error_kind: Some("not_found"),
+                duration_ms: 12,
+                usage: llm::Usage {
+                    prompt_tokens: 100,
+                    completion_tokens: 20,
+                    total_tokens: 120,
+                },
+            },
+        )
+        .await
+        .expect("agent_trace_steps 应存在");
+        trace::finish(
+            &pool,
+            "t-1",
+            "stopped",
+            1,
+            llm::Usage {
+                prompt_tokens: 100,
+                completion_tokens: 20,
+                total_tokens: 120,
+            },
+            None,
+        )
+        .await
+        .expect("更新 trace 应成功");
+
+        let status: String = sqlx::query_scalar("SELECT status FROM agent_traces WHERE trace_id = 't-1'")
+            .fetch_one(&pool)
+            .await
+            .expect("应能读回 trace");
+        assert_eq!(status, "stopped");
+    }
+}

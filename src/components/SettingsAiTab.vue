@@ -83,6 +83,47 @@
         </div>
       </div>
     </section>
+
+    <!-- ── 本月用量 ─────────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">
+        本月用量
+        <button class="s-linkbtn" type="button" :disabled="usageLoading" @click="loadUsage">
+          {{ usageLoading ? '读取中…' : '刷新' }}
+        </button>
+      </div>
+      <div class="s-card">
+        <!-- 服务商不回 usage 的调用不入表，所以这里明确写"有用量数据的调用"，
+             不把次数说成"发起过的请求数" -->
+        <div class="usage-sum">
+          <div class="usage-cell">
+            <span class="usage-num">{{ fmt(usage?.calls ?? 0) }}</span>
+            <span class="usage-lbl">次调用</span>
+          </div>
+          <div class="usage-cell">
+            <span class="usage-num">{{ fmt(usage?.promptTokens ?? 0) }}</span>
+            <span class="usage-lbl">输入 token</span>
+          </div>
+          <div class="usage-cell">
+            <span class="usage-num">{{ fmt(usage?.completionTokens ?? 0) }}</span>
+            <span class="usage-lbl">输出 token</span>
+          </div>
+        </div>
+
+        <div v-if="usageError" class="usage-empty">{{ usageError }}</div>
+        <div v-else-if="!usage || usage.byScene.length === 0" class="usage-empty">
+          本月还没有可统计的调用。服务商不返回用量数据的调用不计入。
+        </div>
+        <ul v-else class="usage-list">
+          <li v-for="s in usage.byScene" :key="s.scene" class="usage-row">
+            <span class="usage-scene">{{ s.scene }}</span>
+            <span class="usage-vals">
+              {{ fmt(s.calls) }} 次 · {{ fmt(s.promptTokens + s.completionTokens) }} token
+            </span>
+          </li>
+        </ul>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -100,7 +141,8 @@
  *
  * 清空即"不修改"：后端不会因为读到空串就把旧密钥覆盖掉，这一点与旧版一致。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { useSettingsStore } from '@/stores/settings'
 import { useSettingFlag, useSettingText } from '@/composables/useSettingField'
 import AppSwitch from './AppSwitch.vue'
@@ -147,4 +189,53 @@ async function commitApiKey(): Promise<void> {
     // 失败时保留输入内容，让用户能直接重试或改正
   }
 }
+
+/* ─── 本月用量 ──────────────────────────────────────────────────────────── */
+
+/** 单个场景的用量明细（与后端 `AiUsageScene` 的 camelCase 序列化对齐） */
+interface UsageScene {
+  scene: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+}
+
+/** 本月用量汇总（与后端 `AiUsageSummary` 对齐） */
+interface UsageSummary {
+  month: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  byScene: UsageScene[]
+}
+
+const usage = ref<UsageSummary | null>(null)
+const usageLoading = ref(false)
+const usageError = ref('')
+
+/** 千分位：token 动辄六位数，不分组读起来要数位 */
+function fmt(n: number): string {
+  return n.toLocaleString('zh-CN')
+}
+
+/**
+ * 读取本月用量
+ *
+ * 失败不弹全局提示：这块是只读统计，读不到时在卡片里给一句话即可，
+ * 不值得为它打断用户正在做的事。
+ */
+async function loadUsage(): Promise<void> {
+  if (usageLoading.value) return
+  usageLoading.value = true
+  usageError.value = ''
+  try {
+    usage.value = await invoke<UsageSummary>('ai_usage_summary')
+  } catch (e) {
+    usageError.value = `读取失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    usageLoading.value = false
+  }
+}
+
+onMounted(loadUsage)
 </script>

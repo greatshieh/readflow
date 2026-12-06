@@ -57,6 +57,9 @@
     <ShortcutsModal :open="showShortcuts" @close="showShortcuts = false" />
     <!-- 命令面板：Ctrl/⌘K 唤起，挂在最外层以覆盖全部界面（含主屏关系图视图） -->
     <CommandPalette />
+    <!-- 研究助手抽屉：右侧常驻浮层，非模态（不遮罩），入口在标题栏与命令面板。
+         挂在最外层是因为它要覆盖全部主屏视图（含整幅的研究 / 行情 / 图谱）。 -->
+    <AgentPanel />
     <!-- 全局弹窗：confirm / prompt / alert 统一由 GlobalModal 渲染 -->
     <GlobalModal />
     <!-- 实体仪表盘弹窗：点实体后由 uiStore.entityDashboardOpen 控制显隐，叠在研究工作台之上 -->
@@ -105,6 +108,7 @@ import { useOriginTrailStore } from '@/stores/originTrail'
 import { useReaderReturnStore } from '@/stores/readerReturn'
 import { useToastStore } from '@/stores/toast'
 import { useWorkbenchStore } from '@/stores/workbench'
+import { useAgentStore } from '@/stores/agent'
 import { isEditableTarget, useContextMenuStore } from '@/stores/contextMenu'
 import { applyAppearance } from '@/utils/appearance'
 import { anyDialogOpen } from '@/utils/dialogStack'
@@ -131,6 +135,7 @@ import GlobalModal from './components/GlobalModal.vue'
 import ToastHost from './components/ToastHost.vue'
 import ContextMenuHost from './components/ContextMenuHost.vue'
 import CommandPalette from './components/CommandPalette.vue'
+import AgentPanel from './components/AgentPanel.vue'
 
 /** 订阅源 store 实例：供 mounted 触发首次加载 */
 const feedsStore = useFeedsStore()
@@ -238,6 +243,13 @@ const originTrail = useOriginTrailStore()
 const readerReturn = useReaderReturnStore()
 /** toast：只为"返回暂时不行"这类需要解释的失败 */
 const toast = useToastStore()
+/**
+ * 研究助手 store：只用来在 Esc 分支里关抽屉
+ *
+ * 抽屉的开合状态归 store 所有（标题栏按钮与命令面板也要写），App 只是其中一个
+ * "按键要关掉它"的消费方。
+ */
+const agentStore = useAgentStore()
 
 /** 设置模态显隐状态，由 `open-settings` 窗口事件置为 true */
 const showSettings = ref(false)
@@ -654,6 +666,18 @@ function handleKeydown(e: KeyboardEvent) {
   // 所以这里只 setMainView，**不要**顺手清任何复盘状态——那会把"按 Esc 看一眼别处"
   // 变成"这次复盘作废"。
   if (e.key === 'Escape') {
+    // 研究助手抽屉是最上层的临时浮层：先收它，再谈退出当前视图。
+    // 有弹窗打开、或下层已有人抢走 Esc（命令面板的 `@keydown.esc.prevent`）时不接管——
+    // 否则会出现"关命令面板的同时，背后的抽屉也没了"。
+    if (
+      agentStore.open &&
+      !e.defaultPrevented &&
+      !anyDialogOpen.value &&
+      !modalStore.activeModal
+    ) {
+      agentStore.closeDrawer()
+      return
+    }
     if (uiStore.focusMode) {
       uiStore.setFocusMode(false)
       return

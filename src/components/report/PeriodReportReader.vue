@@ -49,6 +49,17 @@
       </div>
     </header>
 
+    <!-- 校验提示：有数字对不上素材时如实说明。
+         不放正文顶部当横幅，是因为这份报告本来就要发出去——提示的位置要能看见，
+         但不能喧宾夺主到像"这份报告不可信"。 -->
+    <div v-if="!failed && detail.summary.unverifiedCount > 0" class="rd-verify">
+      <span class="rd-verify-tag">数字待核</span>
+      <span class="rd-verify-text">
+        {{ detail.summary.verifyNote || `${detail.summary.unverifiedCount} 处数字在素材中找不到出处` }}。
+        标记为〔未核实〕处请自行核对原文。
+      </span>
+    </div>
+
     <!-- 失败态：正文是空的，硬渲染只会得到一片白。
          直接把原因和下一步写清楚，用户不必猜"是不是还在生成"。 -->
     <div v-if="failed" class="rd-failed">
@@ -663,6 +674,30 @@ onBeforeUnmount(() => {
 }
 
 /* ── 失败态 ─────────────────────────────────────────────────────────── */
+/* 数字待核提示：弱提示而非警告色——报告仍然可用，只是有几处需要人核对。
+   用 warn 语义色是为了在长报告里能被一眼看到，但不至于像错误。 */
+.rd-verify {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-4) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+}
+.rd-verify-tag {
+  flex: none;
+  font-size: var(--fs-modal-meta);
+  font-weight: 500;
+  color: color-mix(in srgb, var(--warning) 80%, var(--text-primary));
+}
+.rd-verify-text {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
 .rd-failed {
   flex: 1;
   min-height: 0;

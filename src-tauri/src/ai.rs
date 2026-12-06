@@ -74,8 +74,50 @@ static CLIENT: crate::net::ClientSlot = crate::net::ClientSlot::new();
 /// # 为什么复用 `net` 而不在本模块自己建
 /// 代理配置只有一处真源（`net::proxy_url`）。AI 请求若绕过它，用户会遇到
 /// "订阅能抓、摘要报错"这种半通不通的状态，比两边都不通更难理解。
-fn client() -> Client {
+pub(crate) fn client() -> Client {
     crate::net::shared(&CLIENT, REQUEST_TIMEOUT)
+}
+
+/// 以非流式方式提交一次聊天补全，返回服务端**原始 JSON**
+///
+/// # 为什么需要这条独立出口
+/// Agent 循环要读 `tool_calls` / `usage` 这些本模块不建模的字段，走 [`chat_with_messages`]
+/// 会在解析成 `String` 的过程中把它们丢掉。但 HTTP 层不能因此出现第二份实现：
+/// 凭据怎么传、状态码怎么校验、代理与超时怎么取，都只能有一处真源。
+/// 所以这里只做"发出去、校验状态、拿回 JSON"，结构解析交给调用方。
+///
+/// # 参数
+/// * `provider` - 提供商配置（端点、密钥、模型名由调用方写进 body）
+/// * `body` - 完整请求体（含 model / messages / tools / stream）
+///
+/// # 返回值
+/// 服务端响应体反序列化后的 JSON
+///
+/// # 错误
+/// 网络不可达、HTTP 非 2xx、响应体不是合法 JSON 时返回可读错误
+pub(crate) async fn post_chat_raw(
+    provider: &AIProvider,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let endpoint = build_endpoint(&provider.api_url);
+    let response = client()
+        .post(&endpoint)
+        // 与其他链路一致：密钥只走请求头，不进 URL，避免被网关日志捕获
+        .header("Authorization", format!("Bearer {}", provider.api_key))
+        .header("Content-Type", "application/json")
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| format!("AI 服务请求失败: {e}"))?;
+    // 必须显式校验状态码：错误响应体也可能是合法 JSON，交给调用方解析就会
+    // 变成"解析成功但没有 choices"，错误信息反而更难定位
+    let response = response
+        .error_for_status()
+        .map_err(|e| format!("AI 服务返回错误: {e}"))?;
+    response
+        .json()
+        .await
+        .map_err(|e| format!("AI 响应不是合法 JSON: {e}"))
 }
 
 /// AI 聊天补全请求体
@@ -122,14 +164,31 @@ pub struct Message {
     pub content: String,
 }
 
+/// 一次调用的 token 用量
+///
+/// 服务商不一定返回（流式响应默认不返回，除非请求里带 `stream_options`），
+/// 因此全部字段都允许缺省：拿不到就记 0，而不是把整次调用判成失败。
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+pub struct Usage {
+    /// 输入侧 token 数
+    #[serde(default)]
+    pub prompt_tokens: i64,
+    /// 输出侧 token 数
+    #[serde(default)]
+    pub completion_tokens: i64,
+}
+
 /// AI 聊天补全响应体
 ///
-/// 只声明真正需要的字段，服务端返回的其他字段（usage、created、id 等）
-/// 由 serde 默认忽略，不会因为新增字段而解析失败。
+/// 只声明真正需要的字段，服务端返回的其他字段（created、id 等）由 serde 默认
+/// 忽略，不会因为新增字段而解析失败。
 #[derive(Deserialize)]
 pub struct ChatResponse {
     /// 候选回复列表，对应 API 字段 `choices`
     pub choices: Vec<Choice>,
+    /// token 用量；部分兼容实现不返回
+    #[serde(default)]
+    pub usage: Option<Usage>,
 }
 
 /// 单个候选回复，对应 API 响应中的 `choices[]` 元素
@@ -150,6 +209,9 @@ pub struct Choice {
 struct StreamChunk {
     #[serde(default)]
     choices: Vec<StreamChoice>,
+    /// 用量帧：OpenAI 兼容实现在流末单独发一帧 `{"usage": {...}, "choices": []}`
+    #[serde(default)]
+    usage: Option<Usage>,
 }
 
 /// 流式帧中的候选元素
@@ -231,7 +293,7 @@ pub async fn generate_summary_custom(
         .ok_or("Article not found")?;
 
     // 使用调用方传入的自定义 prompt，不再拼接全局默认
-    let summary = chat_stream(provider, custom_prompt, None, on_delta).await?;
+    let summary = chat_stream(provider, custom_prompt, None, on_delta, "摘要").await?;
 
     sqlx::query(
         "UPDATE articles SET has_ai_summary = 1, ai_summary = ?, ai_model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -312,7 +374,7 @@ pub async fn translate_article(
     // 发送请求：与摘要共用同一个出口，认证方式、状态码校验、SSE 解析完全一致。
     // 注意空结果的报错文案统一为"未返回内容"（原为"未返回译文"）——
     // 出口只有一份，不再为每条链路维护各自的措辞。
-    let raw_translation = chat_stream(provider, &prompt, None, on_delta).await?;
+    let raw_translation = chat_stream(provider, &prompt, None, on_delta, "翻译").await?;
 
     // 模型返回的是"保留标签的 HTML"，必须经与正文相同的消毒流程再入库：
     // 剥离 <script> / on* 事件 / 危险协议，但保留 p/h1/ul/img 等排版标签，
@@ -446,6 +508,8 @@ struct SseParser {
     buf: Vec<u8>,
     /// 是否已收到 `data: [DONE]`
     done: bool,
+    /// 流末用量帧（服务商不返回时为 `None`）
+    usage: Option<Usage>,
 }
 
 impl SseParser {
@@ -494,6 +558,10 @@ impl SseParser {
             }
             let frame: StreamChunk =
                 serde_json::from_str(payload).map_err(|e| format!("解析流式响应失败: {}", e))?;
+            // 用量帧的 choices 是空数组：先收下用量，正文那一步自然跳过
+            if frame.usage.is_some() {
+                self.usage = frame.usage;
+            }
             // 首帧只带 role、末帧只带 finish_reason，二者都没有 content，跳过即可
             if let Some(text) = frame.choices.first().and_then(|c| c.delta.content.as_deref()) {
                 out.push_str(text);
@@ -547,6 +615,7 @@ pub async fn chat_with_messages(
     temperature: Option<f32>,
     on_delta: DeltaSink<'_>,
     request_id: Option<&str>,
+    scene: &str,
 ) -> Result<String, String> {
     // 用基础地址拼出完整的聊天补全端点（自动补 /chat/completions）
     let endpoint = build_endpoint(&provider.api_url);
@@ -591,6 +660,7 @@ pub async fn chat_with_messages(
         // 整包回退同样回调一次：上层无需区分流式与否，一律按"最后收到一整段"处理，
         // 界面逻辑因此只有一条路径
         on_delta(&text);
+        record_usage(scene, &provider.model, chat_response.usage).await;
         return Ok(text);
     }
 
@@ -641,7 +711,39 @@ pub async fn chat_with_messages(
     if text.is_empty() {
         return Err(EMPTY_REPLY_MSG.to_string());
     }
+    record_usage(scene, &provider.model, parser.usage).await;
     Ok(text)
+}
+
+/// 记一笔 AI 用量
+///
+/// # 为什么记账失败不算失败
+/// 用量统计是观测，不是业务前置条件。库还没初始化、写盘出错，都不该让一次
+/// 已经成功的模型调用变成失败——那会让用户重试一次，白花一份 token。
+///
+/// # 为什么记在这里
+/// [`chat_with_messages`] 是全模块唯一的 HTTP 出口（摘要 / 翻译 / 简报 / 提取 /
+/// 追问全部经过它），在这里记一笔就不会漏场景，也不用每个调用方各自记账。
+/// 研究 Agent 走自己的 `agent/llm.rs`，它的用量已经记在 `agent_traces`。
+///
+/// # 参数
+/// * `scene` - 场景标签（中文，直接显示在设置页）
+/// * `model` - 模型名，便于换模型后对比
+/// * `usage` - 服务商返回的用量；`None` 时不记行
+async fn record_usage(scene: &str, model: &str, usage: Option<Usage>) {
+    let Some(u) = usage else { return };
+    let Ok(pool) = crate::db_pool().await else {
+        return;
+    };
+    let _ = sqlx::query(
+        "INSERT INTO ai_usage (scene, model, prompt_tokens, completion_tokens) VALUES (?, ?, ?, ?)",
+    )
+    .bind(scene)
+    .bind(model)
+    .bind(u.prompt_tokens)
+    .bind(u.completion_tokens)
+    .execute(&pool)
+    .await;
 }
 
 /// 发起一次单轮聊天补全（[`chat_with_messages`] 的薄封装）
@@ -666,6 +768,7 @@ async fn chat_stream(
     prompt: &str,
     temperature: Option<f32>,
     on_delta: DeltaSink<'_>,
+    scene: &str,
 ) -> Result<String, String> {
     // 单轮请求就是"只有一条 user 消息"的多轮请求，无需再写一份请求体构造。
     // 单轮链路（摘要 / 翻译 / 简报 / 提取）没有取消入口，request_id 传 None
@@ -673,7 +776,7 @@ async fn chat_stream(
         role: "user".to_string(),
         content: prompt.to_string(),
     }];
-    chat_with_messages(provider, &messages, temperature, on_delta, None).await
+    chat_with_messages(provider, &messages, temperature, on_delta, None, scene).await
 }
 
 /// 按「字符」截断文本，并回报是否真的发生了截断
@@ -886,7 +989,7 @@ pub async fn generate_chat(
     // 注意这不是"换一条非流式实现"：请求体仍带 `stream: true`，
     // 收尾语义（trim 非空才算成功、否则不落库）与非流式完全一致。
     let noop = |_: &str| {};
-    chat_stream(provider, prompt, None, &noop).await
+    chat_stream(provider, prompt, None, &noop, "简报").await
 }
 
 /// 发起一次带温度参数的聊天补全（结构化提取等确定性任务专用）
@@ -899,6 +1002,7 @@ pub async fn generate_chat(
 /// * `provider` - AI 提供商配置
 /// * `prompt` - 完整提示词（任务约束 + 输入内容一体）
 /// * `temperature` - 采样温度；`None` 时不携带该字段（服务端默认）
+/// * `scene` - 用量记账的场景标签（起标题 / 指标提取 / 周期报告 …）
 ///
 /// # 返回值
 /// 模型生成的文本内容（已去除首尾空白）
@@ -913,10 +1017,11 @@ pub async fn chat_completion(
     provider: &AIProvider,
     prompt: &str,
     temperature: Option<f32>,
+    scene: &str,
 ) -> Result<String, String> {
     // 结构化提取跑在后台任务里，逐字回传没有消费方，同 generate_chat 传空回调
     let noop = |_: &str| {};
-    chat_stream(provider, prompt, temperature, &noop).await
+    chat_stream(provider, prompt, temperature, &noop, scene).await
 }
 
 /// 按 provider_id 从 settings 表装配 AI 提供商配置

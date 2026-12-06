@@ -539,6 +539,29 @@ pub async fn annotation_delete(pool: &SqlitePool, id: i64) -> Result<(), String>
 }
 
 /// 删除某篇笔记的全部批注（笔记索引行被移除时由 [`crate::notes`] 调用）
+/// 把批注从旧笔记行搬到新行
+///
+/// 文件在应用外被改名 / 移动时，索引会新增一行、删除一行。批注挂在 `note_id` 上，
+/// 不搬就等于静默丢失——用户在 Obsidian 里整理一次目录，高亮全没了，而且没有任何
+/// 提示。这里按 frontmatter 的 `readflow_id` 认亲（见 `notes::scan`）。
+///
+/// # 参数
+/// * `old_id` - 旧笔记行 id
+/// * `new_id` - 新笔记行 id
+pub async fn rebind_annotations(
+    pool: &SqlitePool,
+    old_id: i64,
+    new_id: i64,
+) -> Result<(), String> {
+    sqlx::query("UPDATE doc_annotations SET note_id = ? WHERE note_id = ?")
+        .bind(new_id)
+        .bind(old_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub async fn delete_annotations_of_note(pool: &SqlitePool, note_id: i64) -> Result<(), String> {
     sqlx::query("DELETE FROM doc_annotations WHERE note_id = ?")
         .bind(note_id)

@@ -52,6 +52,10 @@ export interface PeriodSummary {
   isRead: boolean
   status: string
   error: string
+  /** 正文里在素材中找不到出处的数字处数（0 = 全部有据可查） */
+  unverifiedCount: number
+  /** 校验说明（哪几个数字没找到出处），可直接展示 */
+  verifyNote: string
   createdAt: string
   model: string
 }

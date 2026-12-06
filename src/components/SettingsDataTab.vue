@@ -34,6 +34,60 @@
       </div>
     </section>
 
+    <!-- ── 磁盘占用 ─────────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">磁盘占用</div>
+      <div class="s-card">
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">数据库文件</div>
+            <div class="srow-desc" v-if="disk">
+              {{ formatBytes(disk.total_bytes) }}，其中 {{ formatBytes(disk.free_bytes) }} 是删除后未回收的空闲页
+            </div>
+            <div class="srow-desc" v-else>正在读取…</div>
+          </div>
+          <div class="srow-ctl">
+            <button class="btn btn-default" :disabled="vacuuming" @click="handleVacuum">
+              {{ vacuuming ? '压缩中…' : '压缩数据库' }}
+            </button>
+          </div>
+        </div>
+        <div class="s-actions">
+          <span class="action-hint">
+            压缩会先备份、再检查完整性，期间界面会短暂无响应；不会删除任何数据
+          </span>
+        </div>
+        <div class="s-actions" v-if="vacuumMsg">
+          <span class="action-hint">{{ vacuumMsg }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── 台账登记簿 ───────────────────────────────────────────────────── -->
+    <section class="s-section">
+      <div class="s-section-head">台账登记簿</div>
+      <div class="s-card">
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">完整性核对</div>
+            <div class="srow-desc">
+              论点变更、证据增删、报告生成都会记进一条哈希链。核对能发现绕开软件的改动，
+              但不能阻止改动——它证明"没被无声改过"，不证明"内容正确"
+            </div>
+          </div>
+          <div class="srow-ctl">
+            <button class="btn btn-default" :disabled="verifying" @click="handleAuditVerify">
+              {{ verifying ? '核对中…' : '核对' }}
+            </button>
+            <button class="btn btn-default" @click="handleExportHead">另存链头</button>
+          </div>
+        </div>
+        <div class="s-actions" v-if="auditMsg">
+          <span class="action-hint" :class="{ 'hint-bad': auditBroken }">{{ auditMsg }}</span>
+        </div>
+      </div>
+    </section>
+
     <!-- ── 订阅源 ───────────────────────────────────────────────────────── -->
     <section class="s-section">
       <div class="s-section-head">订阅源</div>
@@ -88,10 +142,45 @@ interface Stats {
 }
 /** 统计数据（进入本标签页时拉取一次） */
 const stats = ref<Stats | null>(null)
+/** 数据库磁盘占用快照（总大小 + 可回收空闲页） */
+const disk = ref<DiskUsage | null>(null)
+/** 压缩操作的反馈信息 */
+const vacuumMsg = ref('')
+/** 压缩进行中：按钮置灰，避免重复触发（VACUUM 会独占数据库） */
+const vacuuming = ref(false)
+/** 登记簿核对进行中 */
+const verifying = ref(false)
+/** 登记簿操作反馈 */
+const auditMsg = ref('')
+/** 核对结果是否发现断点（决定提示颜色） */
+const auditBroken = ref(false)
 /** 备份/恢复操作的反馈信息 */
 const backupMsg = ref('')
 /** OPML 操作的反馈信息（导入成功数 / 失败原因） */
 const opmlMsg = ref('')
+
+/** 磁盘占用（字段与后端 `db::DiskUsage` 一一对应） */
+interface DiskUsage {
+  total_bytes: number
+  free_bytes: number
+  page_size: number
+  page_count: number
+  freelist_count: number
+}
+
+/**
+ * 把字节数格式化成可读大小
+ *
+ * 只保留一位小数，超过 1 GB 用 GB，否则用 MB——数据管理页不需要精确到 KB，
+ * 精确值反而让人去算差值。
+ *
+ * @param bytes - 字节数
+ * @returns 形如 `530.2 MB` 的字符串
+ */
+function formatBytes(bytes: number): string {
+  const mb = bytes / 1048576
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
 
 /** 五格统计的展示顺序与文案（与后端字段一一对应） */
 const statCells = computed(() => {
@@ -122,7 +211,128 @@ async function loadStats() {
 }
 
 // 挂载即拉取一次统计（本组件只在切到「数据」tab 时挂载）
-onMounted(loadStats)
+onMounted(() => {
+  void loadStats()
+  void loadDiskUsage()
+})
+
+/**
+ * 读取数据库磁盘占用
+ *
+ * 与统计分开取：统计查的是行数，占用读的是文件元数据与 PRAGMA，
+ * 任一失败不该让另一块空白。
+ *
+ * @returns 无返回值；失败仅打印日志
+ */
+async function loadDiskUsage() {
+  try {
+    disk.value = await invoke<DiskUsage>('db_disk_usage')
+  } catch (e) {
+    console.error('读取磁盘占用失败:', e)
+  }
+}
+
+/**
+ * 压缩数据库（VACUUM）
+ *
+ * 后端会先备份、跑 integrity_check、合并 FTS 索引段，再执行 VACUUM。
+ * 期间数据库被独占，其他读写会阻塞，所以按钮要置灰并提示。
+ *
+ * @returns 无返回值；结果通过 vacuumMsg 反馈
+ */
+async function handleVacuum() {
+  const ok = await modalStore.showConfirm({
+    title: '压缩数据库',
+    message:
+      '压缩会先备份当前数据库，再重建文件以回收已删除数据占用的空间。' +
+      '期间界面会短暂无响应，需要约 2 倍库大小的临时磁盘空间。',
+  })
+  if (!ok) return
+
+  vacuuming.value = true
+  vacuumMsg.value = ''
+  try {
+    const r = await invoke<{
+      before_bytes: number
+      after_bytes: number
+      freed_bytes: number
+      backup_path: string
+      fts_optimized: number
+      fts_optimize_error: string | null
+    }>('db_vacuum')
+    const freed = formatBytes(r.freed_bytes)
+    vacuumMsg.value =
+      r.freed_bytes > 0
+        ? `已从 ${formatBytes(r.before_bytes)} 压缩到 ${formatBytes(r.after_bytes)}，释放 ${freed}`
+        : `已是紧凑状态（${formatBytes(r.after_bytes)}），本次未释放空间`
+    // FTS 合并失败不阻断压缩，但必须如实告知，否则用户会以为索引也优化过了
+    if (r.fts_optimize_error) {
+      vacuumMsg.value += `；全文索引合并失败：${r.fts_optimize_error}`
+    }
+    await Promise.all([loadStats(), loadDiskUsage()])
+  } catch (err) {
+    vacuumMsg.value = '压缩失败：' + (err instanceof Error ? err.message : String(err))
+  } finally {
+    vacuuming.value = false
+  }
+}
+
+/**
+ * 核对台账登记簿
+ *
+ * 逐条重算哈希、检查序号与前后衔接。结果分三种说法：完整、有断点（给出第几条
+ * 与原因）、空链。文案刻意不写"已保护"——它只能发现改动，不能阻止改动。
+ *
+ * @returns 无返回值；结果通过 auditMsg 反馈
+ */
+async function handleAuditVerify() {
+  verifying.value = true
+  auditMsg.value = ''
+  auditBroken.value = false
+  try {
+    const r = await invoke<{
+      entries: number
+      head: string
+      ok: boolean
+      brokenAt: number
+      reason: string
+      path: string
+    }>('audit_verify')
+    if (r.entries === 0) {
+      auditMsg.value = '登记簿还是空的：改一次论点或生成一份报告后就会有记录'
+      return
+    }
+    if (r.ok) {
+      auditMsg.value = `${r.entries} 条记录完整，链头 ${r.head.slice(0, 12)}…`
+      return
+    }
+    auditBroken.value = true
+    auditMsg.value = `第 ${r.brokenAt} 条起对不上：${r.reason}（文件：${r.path}）`
+  } catch (err) {
+    auditBroken.value = true
+    auditMsg.value = '核对失败：' + (err instanceof Error ? err.message : String(err))
+  } finally {
+    verifying.value = false
+  }
+}
+
+/**
+ * 把当前链头另存成一份小文件
+ *
+ * 用途：抄到别处之后，即使整份登记簿被重写，也能靠这份记录发现"链头不对"。
+ *
+ * @returns 无返回值；结果通过 auditMsg 反馈
+ */
+async function handleExportHead() {
+  try {
+    const path = await invoke<string>('audit_export_head')
+    auditBroken.value = false
+    auditMsg.value = `链头已保存到 ${path}`
+  } catch (err) {
+    auditBroken.value = true
+    auditMsg.value = '另存失败：' + (err instanceof Error ? err.message : String(err))
+  }
+}
 
 /**
  * 数据库备份（导出 SQLite 文件）
@@ -242,6 +452,11 @@ async function handleExportOpml() {
   text-align: center;
   font-size: var(--fs-modal-meta);
   color: var(--text-tertiary);
+}
+
+/* 断点提示用 danger 文字色：这不是"操作失败"，是"历史被改过"，严重程度不同 */
+.hint-bad {
+  color: var(--danger-text);
 }
 
 /* 动作结果提示：长路径允许任意位置折行，否则会把卡片撑出横向滚动条 */

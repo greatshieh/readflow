@@ -204,6 +204,27 @@ export interface Highlight {
 }
 
 /**
+ * 一篇"有批注的文章"（资料库 → 批注档的左栏条目）
+ *
+ * 与 `Highlight` 的区别：这里是**文章维度**的摘要，用于先选文章再看批注；
+ * 一篇长文可能划了十几处，平铺所有高亮会把别的文章挤出屏幕。
+ */
+export interface AnnotatedArticle {
+  /** 文章 ID（点进去跳转要用） */
+  articleId: number
+  /** 文章标题 */
+  title: string
+  /** 来源名（订阅源已删时为空串） */
+  feedName: string
+  /** 高亮总数 */
+  total: number
+  /** 其中写了批注的条数（0 = 只划过线，没写字） */
+  noted: number
+  /** 最近一条批注的时间 */
+  lastAt: string
+}
+
+/**
  * 智能摘要里的一个实体分组
  *
  * 后端 `high_score_articles` 的返回元素：命中判定（实体名出现在标题或摘要中）

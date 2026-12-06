@@ -24,20 +24,30 @@
         <span v-if="ns.readOnly" class="ne-badge">文章导出件 · 只读</span>
         <span v-else class="ne-status" :class="{ dirty: ns.dirty }">{{ statusText }}</span>
 
-        <div class="ne-modes" role="group" aria-label="编辑模式">
-          <button
-            v-for="m in visibleModes"
-            :key="m.key"
-            class="ne-mode"
-            :class="{ on: mode === m.key }"
-            type="button"
-            :title="m.label"
-            @click="mode = m.key"
-          >
-            {{ m.short }}
-          </button>
-        </div>
+        <!-- 三档循环：源码 → 实时预览 → 预览。一个按钮比三个并排更省位置，
+             而且"下一个是什么"比"现在在哪一档"更贴近实际用法 -->
+        <button
+          v-if="!ns.readOnly"
+          class="ne-mode-cycle"
+          type="button"
+          :title="`${modeLabel}（Ctrl+E 切换）`"
+          @click="cycleMode"
+        >
+          <component :is="modeIcon" class="ne-ico" />
+          <span class="ne-mode-t">{{ modeShort }}</span>
+        </button>
 
+        <button
+          v-if="!ns.readOnly"
+          class="ne-act"
+          type="button"
+          :disabled="!canSuggestTitle || titling"
+          :title="titleHint"
+          aria-label="AI 起标题"
+          @click="onSuggestTitle"
+        >
+          <IconSparkles class="ne-ico" :class="{ spin: titling }" />
+        </button>
         <button
           v-if="!ns.readOnly"
           class="ne-act"
@@ -93,30 +103,49 @@
       </div>
 
       <div class="ne-body">
-        <div class="ne-main" :class="[`mode-${mode}`, { 'is-readonly': ns.readOnly }]">
-          <textarea
-            v-if="!ns.readOnly && mode !== 'preview'"
-            ref="ta"
-            class="ne-source"
-            :value="ns.draft"
-            spellcheck="false"
-            placeholder="从这里开始写……"
-            @input="onInput"
-            @keydown="onKeydown"
-          ></textarea>
+        <div
+          class="ne-main"
+          :class="[`mode-${mode}`, { 'is-readonly': ns.readOnly, 'is-dropping': dropping }]"
+          @dragover.prevent="onDragOver"
+          @dragleave="onDragLeave"
+          @drop.prevent="onDrop"
+          @paste.capture="onPaste"
+        >
+          <!-- 源码与实时预览共用一个 CodeMirror 实例：切模式只是关掉装饰层，
+               文档、撤销栈、光标都不重建（见 MarkdownEditor.vue 模块头）。
+               预览档用 v-show 藏起来而不是卸载：Ctrl+E 循环一圈不该把撤销栈清掉。 -->
+          <MarkdownEditor
+            v-if="!ns.readOnly"
+            v-show="mode !== 'preview'"
+            :key="ns.current?.rel_path ?? ''"
+            ref="ed"
+            class="ne-editor"
+            :model-value="ns.draft"
+            :live="mode === 'live'"
+            :annotations="annMarks"
+            :active-ann-id="activeId"
+            @update:model-value="ns.setDraft"
+            @save="ns.flush()"
+            @wikilink="onWikilink"
+            @wikilink-open="openWikilink"
+            @article-open="openArticle"
+            @ann-request="onAnnRequest"
+            @ann-select="onAnnSelect"
+            @lost="onAnnLost"
+          />
 
           <!-- 不走 v-html：每次重绘都要先把高亮 <mark> 清掉重铺，innerHTML 由脚本接管
                （见 paint） -->
           <article
-            v-if="mode !== 'source' || ns.readOnly"
+            v-if="mode === 'preview' || ns.readOnly"
             ref="previewEl"
             class="rc ne-preview"
-            @mouseup="onPreviewMouseUp"
+            @mouseup="onPreviewMouseUp($event)"
             @click="onPreviewClick"
           ></article>
 
-          <!-- 只读 + 源码模式：没有可编辑的东西，给一句解释而不是禁用的 textarea -->
-          <div v-if="ns.readOnly && mode === 'source'" class="ne-readonly-hint">
+          <!-- 只读导出件：正文由导出流程维护，给一句解释而不是禁用的编辑区 -->
+          <div v-if="ns.readOnly" class="ne-readonly-hint">
             这是文章导出件，正文由导出流程维护。要写自己的看法，用
             <button class="ne-linkbtn" type="button" @click="compileFromArticle">汇编成笔记</button>。
           </div>
@@ -129,7 +158,7 @@
           class="ne-ann"
           :annotations="ds.annotations"
           :lost-ids="lostIds"
-          :hint="mode === 'source' ? '切到预览即可划选高亮' : '在预览里划选文字即可高亮'"
+          :hint="mode === 'preview' ? '在预览里划选文字即可高亮' : '划选正文即可高亮'"
           empty="还没有批注。在预览里划选一段文字、选个颜色，它会出现在这里。"
           @locate="locateAnn"
           @remove="removeAnn"
@@ -140,9 +169,11 @@
       <HighlightPalette
         v-if="pending"
         :colors="HIGHLIGHT_COLORS"
+        :x="pendingPos?.x ?? null"
+        :y="pendingPos?.y ?? null"
         @pick="createHighlight"
         @annotate="(note) => createHighlight('yellow', note)"
-        @cancel="pending = null"
+        @cancel="cancelPending"
       />
 
       <!-- 关联：默认收起，只在有内容时出现 -->
@@ -239,10 +270,15 @@
 /**
  * 笔记编辑器
  *
- * # 为什么是「源码 + 预览」而不是所见即所得
- * 渲染器是 Markdown 的一个子集（表格、围栏代码块是后补的），WYSIWYG 会让人插进
- * 渲染不出来的东西、切到源码才发现坏了。写研报的人需要表格对齐、脚注、callout
- * 这些语法本身，它们是表达力而不是负担。成本上，textarea + renderMarkdown 也最省。
+ * # 为什么是三档而不是所见即所得
+ * 渲染器是 Markdown 的一个子集（表格、围栏代码块是后补的），纯 WYSIWYG 会让人
+ * 插进渲染不出来的东西、切到源码才发现坏了。写研报的人需要表格对齐、脚注、
+ * callout 这些语法本身，它们是表达力而不是负担。
+ *
+ * 所以给三档：`source` 纯源码、`live` 实时预览（光标所在行显源码，其余按渲染
+ * 效果显示）、`preview` 只读渲染。默认 `live`——绝大多数时候人要的是"看起来
+ * 像成稿、需要时能改标记"，这正是 Live Preview 的定义。三档共用同一份源码，
+ * `live` 只是把装饰层关掉（见 `MarkdownEditor.vue`）。
  *
  * # 为什么引用选择器只有"笔记 / 文章"两级
  * 高亮级引用（引用文章里的某一句话）不在这个面板里做，交给「汇编」：离开原文语境
@@ -261,9 +297,10 @@
  * 已知限制：在 Obsidian 里移动或改名文件后，索引行会重建、id 变化，这篇笔记的
  * 高亮随之失效（找不到宿主）。要解决需要给笔记加稳定标识，暂未做。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { showConfirm } from '@/stores/modal'
+import { useToastStore } from '@/stores/toast'
 import { useNotesStore } from '@/stores/notes'
 import { useDocumentsStore, type DocAnnotation } from '@/stores/documents'
 import { useUiStore } from '@/stores/ui'
@@ -280,6 +317,7 @@ import {
 } from '@/utils/mdAnchor'
 import HighlightPalette from '@/components/HighlightPalette.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
+import MarkdownEditor from './MarkdownEditor.vue'
 // 预览与报告共用同一套 `.rc` 版式（表格/代码块/任务项/双链的样式都在里面）。
 // 这份 CSS 是按需引入的，别的组件引入过也不会对本组件生效——各引各的。
 import '@/styles/report-content.css'
@@ -292,13 +330,18 @@ import IconExternalLink from '~icons/lucide/external-link'
 import IconNotebookPen from '~icons/lucide/notebook-pen'
 import IconHighlighter from '~icons/lucide/highlighter'
 import IconNewspaper from '~icons/lucide/newspaper'
+import IconSparkles from '~icons/lucide/sparkles'
+import IconCode from '~icons/lucide/code'
+import IconPenLine from '~icons/lucide/pen-line'
+import IconEye from '~icons/lucide/eye'
 
-type Mode = 'split' | 'source' | 'preview'
+type Mode = 'source' | 'live' | 'preview'
 
-const MODES: { key: Mode; short: string; label: string }[] = [
-  { key: 'split', short: '分栏', label: '源码与预览并排' },
-  { key: 'source', short: '源码', label: '只看 Markdown 源码' },
-  { key: 'preview', short: '预览', label: '只看渲染结果' },
+/** 三档按这个顺序循环；`live` 是默认档，也是唯一"边写边看"的档 */
+const MODES: { key: Mode; short: string; label: string; icon: Component }[] = [
+  { key: 'source', short: '源码', label: '纯源码，标记全部显形', icon: IconCode },
+  { key: 'live', short: '实时预览', label: '实时预览：光标所在行显源码，其余按渲染效果显示', icon: IconPenLine },
+  { key: 'preview', short: '预览', label: '只看渲染结果，不可编辑', icon: IconEye },
 ]
 
 const ns = useNotesStore()
@@ -306,21 +349,61 @@ const ds = useDocumentsStore()
 const uiStore = useUiStore()
 const articlesStore = useArticlesStore()
 
-const mode = ref<Mode>('split')
+const mode = ref<Mode>('live')
 
-/** 只读件没有可编辑的源码区，"分栏"这一档没有意义 */
-const visibleModes = computed(() =>
-  ns.readOnly ? MODES.filter((m) => m.key !== 'split') : MODES
+/** 只读件（文章导出件）只有预览：没有可编辑的源码，切档没有意义 */
+watch(
+  () => ns.readOnly,
+  (ro) => {
+    if (ro) mode.value = 'preview'
+  },
+  { immediate: true },
 )
+
+const currentMode = computed(() => MODES.find((m) => m.key === mode.value) ?? MODES[1])
+const modeShort = computed(() => currentMode.value.short)
+const modeLabel = computed(() => currentMode.value.label)
+const modeIcon = computed(() => currentMode.value.icon)
+
+function cycleMode(): void {
+  const i = MODES.findIndex((m) => m.key === mode.value)
+  mode.value = MODES[(i + 1) % MODES.length].key
+}
+
 const footOpen = ref(false)
-const ta = ref<HTMLTextAreaElement | null>(null)
+const ed = ref<InstanceType<typeof MarkdownEditor> | null>(null)
+
+/** 批注 → 编辑器装饰需要的字段（与 `AnnMark` 同形） */
+const annMarks = computed(() =>
+  ds.annotations.map((a) => ({
+    id: a.id,
+    text: a.text,
+    prefix: a.prefix,
+    suffix: a.suffix,
+    color: a.color,
+    note: a.note,
+  })),
+)
 
 /** 正向引用（这篇引用了什么）：[kind, ref_id, excerpt] */
 const links = ref<[string, number, string][]>([])
 /** 反向引用（谁链到了这篇） */
 const backlinks = ref<NoteBacklink[]>([])
 
-const html = computed(() => renderMarkdown(ns.draft || ''))
+/**
+ * 当前笔记所在目录（相对笔记根目录，根目录为空串）
+ *
+ * 图片的相对路径以**笔记所在目录**为基准，不是笔记根目录：用户在子文件夹里写
+ * `![](图.png)`，指的就是那个子文件夹里的图。根目录用空串表达，拼路径时会被
+ * `joinRelative` 跳过。
+ */
+const noteDir = computed(() => {
+  const rel = ns.current?.rel_path ?? ''
+  const cut = rel.lastIndexOf('/')
+  return cut < 0 ? '' : rel.slice(0, cut)
+})
+
+const html = computed(() => renderMarkdown(ns.draft || '', { baseDir: noteDir.value }))
 
 /* ─── 高亮批注 ──────────────────────────────────────────────────────────── */
 
@@ -339,6 +422,9 @@ const ANCHOR_CHARS = 32
 
 /** 待高亮的引文锚点（调色板确认后用它建批注） */
 const pending = ref<{ text: string; prefix: string; suffix: string } | null>(null)
+
+/** 调色板锚点（视口坐标）。null 时退回工具条下方的默认位置——键盘触发的选区没有鼠标坐标 */
+const pendingPos = ref<{ x: number; y: number } | null>(null)
 
 /** 高亮块的外观：颜色按批注写在内联 background 上，带批注的给悬浮提示 */
 function decorateMark(mark: HTMLElement, id: number): void {
@@ -387,21 +473,44 @@ watch(
   () => ns.current?.id,
   (id) => {
     activeId.value = null
+    lostIds.value = new Set()
     if (id && canAnnotate.value) void ds.loadNoteAnnotations(id).catch(() => ds.clearAnnotations())
     else ds.clearAnnotations()
   },
   { immediate: true },
 )
 
-/** 侧栏条目被点击：滚到正文里的高亮块 */
+/** 侧栏条目被点击：滚到正文里的高亮块（实时预览滚编辑器，预览档滚 DOM） */
 function locateAnn(id: number): void {
+  if (!ns.readOnly && mode.value !== 'preview' && ed.value) {
+    ed.value.scrollToAnn(id)
+    return
+  }
   previewEl.value
     ?.querySelector(`mark[data-ann-id="${id}"]`)
     ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
+/** 编辑器里划选了一段：浮出调色板（只读件与未进索引的笔记不做） */
+function onAnnRequest(anchor: { text: string; prefix: string; suffix: string }): void {
+  pending.value = canAnnotate.value ? anchor : null
+  // 键盘/快捷键触发的选区没有鼠标坐标，退回工具条下方
+  pendingPos.value = null
+}
+
+/** 点编辑器里的高亮块：展开侧栏对应条目 */
+function onAnnSelect(id: number): void {
+  activeId.value = id
+  annOpen.value = true
+}
+
+/** 编辑器报告定位失败：侧栏标"未定位" */
+function onAnnLost(ids: Set<number>): void {
+  lostIds.value = ids
+}
+
 /** 预览松开鼠标：捕获选区并浮出调色板 */
-function onPreviewMouseUp(): void {
+function onPreviewMouseUp(e: MouseEvent): void {
   const el = previewEl.value
   const selection = window.getSelection()
   if (!el || !canAnnotate.value || !selection || selection.isCollapsed || selection.rangeCount === 0) {
@@ -426,6 +535,21 @@ function onPreviewMouseUp(): void {
     return
   }
   pending.value = anchor
+  // 调色板贴着鼠标落位：长文里顶部居中的浮层与选区隔着半屏，用户会以为没选中。
+  // 用鼠标松手处而不是 range 的矩形——矩形在跨段选区内会取整块包围盒，中心可能落在别的段上。
+  pendingPos.value =
+    e.clientX > 0 || e.clientY > 0
+      ? { x: e.clientX, y: e.clientY }
+      : (() => {
+          const r = range.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.bottom }
+        })()
+}
+
+/** 放弃这次选区：锚点一起清掉，否则下次从工具栏触发会用到旧坐标 */
+function cancelPending(): void {
+  pending.value = null
+  pendingPos.value = null
 }
 
 /** 按所选颜色创建高亮（可带一句批注）；第一次创建时顺手展开侧栏 */
@@ -433,7 +557,10 @@ async function createHighlight(color: string, note = ''): Promise<void> {
   const p = pending.value
   const noteId = ns.current?.id ?? 0
   pending.value = null
-  window.getSelection()?.removeAllRanges()
+  pendingPos.value = null
+  // 预览档的选区是浏览器原生选区，用完清掉；实时预览的选区归 CodeMirror 管，
+  // 从外面 removeAllRanges 会和它的内部状态对不上
+  if (mode.value === 'preview') window.getSelection()?.removeAllRanges()
   if (!p || !noteId) return
   await ds.addNoteAnnotation(noteId, { ...p, page: 0, rects: [], color, note })
   annOpen.value = true
@@ -484,50 +611,127 @@ watch(
 
 /** 离开编辑器前落盘：切空间、关窗口都走这条 */
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKey)
   void ns.flush()
 })
+
+/**
+ * Ctrl/Cmd+E 切档
+ *
+ * 挂在 window 上而不是编辑器上：预览档没有编辑器实例，而"从预览切回去"恰恰
+ * 是最需要快捷键的时候。只读件不响应。
+ */
+function onGlobalKey(e: KeyboardEvent): void {
+  if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'e') return
+  if (ns.readOnly || !ns.current) return
+  e.preventDefault()
+  cycleMode()
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKey))
 
 /* ─── 输入与插入 ────────────────────────────────────────────────────────── */
 
 /** 待替换的起点（输入 `[[` 时记下，插入引用时把这两个字符换掉） */
 let replaceStart = -1
 
-function onInput(e: Event): void {
-  const el = e.target as HTMLTextAreaElement
-  ns.setDraft(el.value)
-  const pos = el.selectionStart
-  if (el.value.slice(pos - 2, pos) === '[[') {
-    replaceStart = pos - 2
-    openPicker()
-  }
+/** 编辑器刚输入了 `[[`：记下替换起点并打开引用选择器 */
+function onWikilink(pos: number): void {
+  replaceStart = pos - 2
+  openPicker()
 }
 
-/** Tab 插入两个空格而不是跳焦点：Markdown 里缩进是语法 */
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-    e.preventDefault()
-    insertText('  ')
-  }
-  // Ctrl/Cmd+S 立即保存（不在冲突态才响应）
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault()
-    void ns.flush()
-  }
-}
-
-/** 在光标处插入文本，并把光标移到插入内容之后 */
+/** 在光标处插入文本（图片、Tab 缩进都走这里） */
 function insertText(text: string): void {
-  const el = ta.value
-  if (!el) return
-  const start = el.selectionStart
-  const end = el.selectionEnd
-  const next = el.value.slice(0, start) + text + el.value.slice(end)
-  ns.setDraft(next)
-  void nextTick(() => {
-    el.focus()
-    const caret = start + text.length
-    el.setSelectionRange(caret, caret)
-  })
+  ed.value?.insertText(text)
+}
+
+/* ─── 图片：粘贴 / 拖入 ──────────────────────────────────────────────────── */
+
+/** 拖拽悬停中：给编辑区加一层虚线框，告诉用户"松手就插进来" */
+const dropping = ref(false)
+
+/** 允许落盘的图片类型 → 扩展名（与 `src-tauri/src/asset.rs` 的白名单一致） */
+const IMAGE_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/svg+xml': 'svg',
+}
+
+/**
+ * 从 FileList 里挑出图片
+ *
+ * @param list - 剪贴板或拖拽带来的文件列表
+ * @returns 图片文件（其余类型忽略，不打断正常的文本粘贴 / 拖入）
+ */
+function imageFilesOf(list: FileList | null | undefined): File[] {
+  if (!list) return []
+  return Array.from(list).filter((f) => f.type.startsWith('image/'))
+}
+
+function onDragOver(e: DragEvent): void {
+  if (ns.readOnly || !e.dataTransfer?.types.includes('Files')) return
+  dropping.value = true
+  e.dataTransfer.dropEffect = 'copy'
+}
+
+/** 移到子元素上也会触发 dragleave，靠 relatedTarget 判断是否真的离开了容器 */
+function onDragLeave(e: DragEvent): void {
+  const el = e.currentTarget as HTMLElement | null
+  if (el && e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return
+  dropping.value = false
+}
+
+async function onDrop(e: DragEvent): Promise<void> {
+  dropping.value = false
+  if (ns.readOnly) return
+  const files = imageFilesOf(e.dataTransfer?.files)
+  if (files.length) await insertImages(files)
+}
+
+async function onPaste(e: ClipboardEvent): Promise<void> {
+  const files = imageFilesOf(e.clipboardData?.files)
+  if (!files.length) return
+  // 有图片就整段接管：否则文本域会把文件名当文本粘进来
+  e.preventDefault()
+  if (!ns.readOnly) await insertImages(files)
+}
+
+/**
+ * 落盘并插入图片引用
+ *
+ * 一张一张写：附件名带时间戳，同一秒内多张靠 `unique_file` 加序号，
+ * 串行才能保证序号与插入顺序一致。
+ *
+ * @param files - 要落盘的图片
+ */
+async function insertImages(files: File[]): Promise<void> {
+  const note = ns.current
+  if (!note) return
+  // 预览模式没有可编辑区：先切回实时预览，否则插入无处落地
+  if (mode.value === 'preview') {
+    mode.value = 'live'
+    await nextTick()
+  }
+  const marks: string[] = []
+  for (const f of files) {
+    const ext = IMAGE_EXT[f.type] ?? 'png'
+    const name = f.name.includes('.') ? f.name : `粘贴图片.${ext}`
+    const data = Array.from(new Uint8Array(await f.arrayBuffer()))
+    try {
+      const rel = await invoke<string>('notes_save_attachment', {
+        relPath: note.rel_path,
+        fileName: name,
+        data,
+      })
+      marks.push(`![](${rel})`)
+    } catch (err) {
+      useToastStore().show(`插入图片失败：${String(err)}`)
+    }
+  }
+  if (marks.length) insertText(`${marks.join('\n')}\n`)
 }
 
 /* ─── 引用选择器 ────────────────────────────────────────────────────────── */
@@ -542,6 +746,8 @@ const cursor = ref(0)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 function openPicker(): void {
+  // 预览档没有可编辑区：先切回实时预览，否则插入的结果用户看不见
+  if (mode.value === 'preview') mode.value = 'live'
   picker.value = true
   pickerQuery.value = ''
   noteHits.value = []
@@ -549,7 +755,7 @@ function openPicker(): void {
   cursor.value = 0
   if (replaceStart < 0) {
     // 从工具栏点开：替换点就是当前光标
-    replaceStart = ta.value?.selectionStart ?? -1
+    replaceStart = ed.value?.cursor() ?? -1
   }
   void nextTick(() => pickerInput.value?.focus())
 }
@@ -616,21 +822,15 @@ function insertArticle(a: Article): void {
 
 /** 把选择器选中的内容写进正文，替换掉触发用的 `[[` */
 function applyInsert(text: string): void {
-  const el = ta.value
-  if (!el) {
+  const editor = ed.value
+  if (!editor) {
     closePicker()
     return
   }
-  const start = replaceStart >= 0 ? replaceStart : el.selectionStart
-  const end = el.selectionStart
-  const next = el.value.slice(0, start) + text + el.value.slice(end)
-  ns.setDraft(next)
+  const caret = editor.cursor()
+  const start = replaceStart >= 0 ? replaceStart : caret
   closePicker()
-  void nextTick(() => {
-    el.focus()
-    const caret = start + text.length
-    el.setSelectionRange(caret, caret)
-  })
+  editor.replaceRange(start, caret, text)
 }
 
 /* ─── 预览里的链接 ──────────────────────────────────────────────────────── */
@@ -654,19 +854,7 @@ async function onPreviewClick(e: MouseEvent): Promise<void> {
   const wiki = target.closest('[data-wikilink]') as HTMLElement | null
   if (wiki) {
     e.preventDefault()
-    const title = wiki.dataset.wikilink ?? ''
-    if (!title) return
-    const hit = ns.notes.find((n) => n.title === title)
-    if (hit) {
-      await ns.open(hit.rel_path)
-      return
-    }
-    // 链到了一个还不存在的标题：问一句再建，免得打错一个字就多出一篇空笔记
-    const ok = await showConfirm({
-      title: '创建这篇笔记',
-      message: `目录里还没有「${title}」，现在创建它吗？`,
-    })
-    if (ok) await ns.create(title)
+    await openWikilink(wiki.dataset.wikilink ?? '')
     return
   }
 
@@ -674,13 +862,85 @@ async function onPreviewClick(e: MouseEvent): Promise<void> {
   if (ref) {
     e.preventDefault()
     const m = /readflow:\/\/article\/(\d+)/.exec(ref.dataset.rfRef ?? '')
-    if (!m) return
-    uiStore.setMainView('articles')
-    await articlesStore.selectArticle(Number(m[1]))
+    if (m) await openArticle(Number(m[1]))
   }
 }
 
+/**
+ * 打开双链：目录里有同名笔记就跳，没有就问一句再建
+ *
+ * 问一句是必要的：打错一个字就凭空多出一篇空笔记，比"点了没反应"更让人困惑。
+ */
+async function openWikilink(title: string): Promise<void> {
+  if (!title) return
+  const hit = ns.notes.find((n) => n.title === title)
+  if (hit) {
+    await ns.open(hit.rel_path)
+    return
+  }
+  const ok = await showConfirm({
+    title: '创建这篇笔记',
+    message: `目录里还没有「${title}」，现在创建它吗？`,
+  })
+  if (ok) await ns.create(title)
+}
+
+/** 打开文章引用：回到阅读区并选中那篇 */
+async function openArticle(id: number): Promise<void> {
+  uiStore.setMainView('articles')
+  await articlesStore.selectArticle(id)
+}
+
 /* ─── 动作 ──────────────────────────────────────────────────────────────── */
+
+/** 起标题进行中：按钮转圈并禁用，避免连点发出多次请求 */
+const titling = ref(false)
+
+/** 正文（不含 frontmatter）的字符数，用于判断"够不够起标题" */
+const bodyChars = computed(() => {
+  const text = ns.draft || ''
+  // 粗略剥掉 frontmatter：以 --- 开头的首段
+  const body = text.startsWith('---') ? text.replace(/^---[\s\S]*?---\n?/, '') : text
+  return body.trim().length
+})
+
+/**
+ * 能不能起标题
+ *
+ * 门槛放在 50 字：太短的正文让模型只能瞎猜，给出的标题反而误导。
+ * 与后端 `suggest_title` 的 20 字下限是两道，前者是交互提示，后者是数据保证。
+ */
+const canSuggestTitle = computed(() => !ns.readOnly && bodyChars.value >= 50)
+
+/** 按钮 tooltip：禁用时说清原因，不要只留一个灰按钮 */
+const titleHint = computed(() => {
+  if (ns.readOnly) return '只读文件不能改标题'
+  if (bodyChars.value < 50) return `正文写到 50 字再起标题（现在 ${bodyChars.value} 字）`
+  return '根据正文让 AI 起一个标题（会改文件名）'
+})
+
+/**
+ * 让 AI 读当前正文起标题，确认后改名
+ *
+ * 两步而不是一步：AI 给的标题未必合意，直接改文件名会让用户措手不及
+ * （文件名就是标题，改了就改了）。这里先弹确认，用户看到建议再决定。
+ */
+async function onSuggestTitle(): Promise<void> {
+  if (!canSuggestTitle.value || titling.value) return
+  titling.value = true
+  try {
+    const suggested = await ns.suggestTitle()
+    if (!suggested) return
+    const ok = await showConfirm({
+      title: '用这个标题？',
+      message: `「${suggested}」\n\n确认后会同时改文件名、frontmatter 与正文一级标题。`,
+    })
+    if (!ok) return
+    await ns.rename(suggested)
+  } finally {
+    titling.value = false
+  }
+}
 
 async function onRemove(): Promise<void> {
   const file = ns.current
@@ -827,29 +1087,29 @@ async function compileFromArticle(): Promise<void> {
   font-size: 11px;
 }
 
-.ne-modes {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
+/* 单按钮循环切档：图标 + 当前档名，比三个并排按钮省一半宽度 */
+.ne-mode-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
   border-radius: var(--r-sm);
   background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
   flex-shrink: 0;
 }
 
-.ne-mode {
-  border: none;
-  background: transparent;
-  border-radius: 4px;
-  padding: 2px 7px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  cursor: pointer;
+.ne-mode-cycle:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
-.ne-mode.on {
-  background: var(--surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-xs);
+.ne-mode-t {
+  white-space: nowrap;
 }
 
 .ne-act {
@@ -886,6 +1146,17 @@ async function compileFromArticle(): Promise<void> {
   flex-shrink: 0;
 }
 
+/* 起标题进行中：图标转圈，比换文案更省空间（标题栏按钮只有图标） */
+.ne-ico.spin {
+  animation: ne-spin 1s linear infinite;
+}
+
+@keyframes ne-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ── 冲突条 ── */
 .ne-conflict {
   flex-shrink: 0;
@@ -917,49 +1188,33 @@ async function compileFromArticle(): Promise<void> {
 .ne-main {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-direction: column;
 }
 
-.ne-main.mode-source,
-.ne-main.mode-preview,
-/* 只读时没有 textarea，分栏会留出半个空列 */
-.ne-main.is-readonly {
-  grid-template-columns: 1fr;
+/* 拖入图片：整块编辑区套一层虚线，说明"松手会插进正文" */
+.ne-main.is-dropping {
+  outline: 2px dashed var(--primary, #7c6ff0);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--primary, #7c6ff0) 6%, transparent);
 }
 
-.ne-source {
+/* 编辑器自己撑满：CM 的滚动条在 `.cm-scroller` 上，这里不能再滚一层 */
+.ne-editor {
+  flex: 1;
   min-height: 0;
-  width: 100%;
-  resize: none;
-  border: none;
-  outline: none;
-  padding: var(--sp-4) var(--sp-5);
-  background: var(--surface);
-  color: var(--text-primary);
-  font-family: var(--font-num);
-  font-size: 13.5px;
-  line-height: 1.75;
-  tab-size: 2;
-}
-
-.mode-split .ne-source {
-  border-right: 1px solid var(--border);
 }
 
 .ne-preview {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: var(--sp-4) var(--sp-6) 15vh;
   background: var(--bg);
 }
 
-.ne-main {
-  flex: 1;
-}
-
 .ne-readonly-hint {
-  grid-column: 1 / -1;
+  flex-shrink: 0;
   padding: var(--sp-3) var(--sp-5);
   font-size: var(--fs-sm);
   color: var(--text-secondary);

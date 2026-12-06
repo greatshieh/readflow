@@ -81,6 +81,9 @@ export interface ShareCard {
   stats: ShareCardStats
   aiUsed: boolean
   fallbackReason: string
+  /** 因数字在素材里找不到出处而被整条丢弃的要点 / 事实条数（旧存档缺省 0）
+   *  图上不画这个数（图是截图转发的），只在弹窗里说明"丢了几条" */
+  droppedNumbers?: number
 }
 
 /**

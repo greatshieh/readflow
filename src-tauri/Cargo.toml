@@ -69,3 +69,6 @@ uuid = "1"
 dirs = "5.0"
 quick-xml = "0.31"
 ammonia = "4"
+# sha2：台账防篡改登记簿的哈希链（src/audit.rs）。纯 Rust、无 C 依赖，
+# 版本与 Cargo.lock 里已有的 0.10.9 一致，本机 registry 已解包，零下载。
+sha2 = "0.10"

@@ -75,6 +75,23 @@ function plainTextOf(root: HTMLElement): string {
 }
 
 /**
+ * 在正文纯文本里定位高亮片段
+ *
+ * 优先信 `start_offset`：同一句话在一篇文章里出现两次是常事（小标题复述、
+ * 列表里重复的结论），只用 `indexOf` 会把两处都标在第一处上——看起来就是
+ * "高亮标错了位置"。偏移对不上（正文改过、译文切过）时才退回首次匹配。
+ *
+ * @param full - 正文纯文本
+ * @param needle - 要高亮的片段（已 trim）
+ * @param hint - 记录下来的起点偏移
+ * @returns 起点下标；找不到返回 -1
+ */
+function locateNeedle(full: string, needle: string, hint: number): number {
+  if (hint > 0 && full.startsWith(needle, hint)) return hint
+  return full.indexOf(needle)
+}
+
+/**
  * 把一个高亮片段包成 <mark>
  *
  * @param root - 正文容器
@@ -98,7 +115,7 @@ function wrapHighlight(root: HTMLElement, highlight: Highlight): boolean {
     cursor += text.data.length
   }
 
-  const at = full.indexOf(needle)
+  const at = locateNeedle(full, needle, highlight.start_offset)
   if (at < 0) return false
   const from = at
   const to = at + needle.length
@@ -166,6 +183,14 @@ export function useHighlights(options: {
    * 往往已经空了。快照同时存下纯文本偏移量，与渲染阶段用同一套坐标系。
    */
   const pendingSelection = ref<PendingSelection | null>(null)
+
+  /**
+   * 调色板的落位锚点（视口坐标）
+   *
+   * 取鼠标松开处：那是用户视线的焦点，浮层出现在那里，动作链"划选 → 选色"
+   * 才是连续的。键盘拉选区时没有鼠标坐标，退回选区末端的矩形。
+   */
+  const palettePos = ref<{ x: number; y: number } | null>(null)
 
   /**
    * 把当前文章的全部高亮画进正文
@@ -236,10 +261,35 @@ export function useHighlights(options: {
    *
    * 点一下（没拖选）也会触发 mouseup：此时收起调色板，避免它挂着一份已经失效的选区。
    *
-   * @returns 无返回值；副作用为切换 `showHighlightPalette`
+   * @param e - mouseup 事件；有 clientX/Y 就按鼠标位置落位
+   * @returns 无返回值；副作用为切换 `showHighlightPalette` 与 `palettePos`
    */
-  function onContentMouseUp() {
-    if (captureSelection()) showHighlightPalette.value = true
+  function onContentMouseUp(e?: MouseEvent) {
+    if (captureSelection()) {
+      palettePos.value = anchorPointOf(e)
+      showHighlightPalette.value = true
+    } else {
+      palettePos.value = null
+    }
+  }
+
+  /**
+   * 取调色板锚点
+   *
+   * @param e - mouseup 事件（可缺省：键盘选出的选区没有鼠标位置）
+   * @returns 视口坐标；连选区矩形都拿不到时返回视口上方居中的兜底值
+   */
+  function anchorPointOf(e?: MouseEvent): { x: number; y: number } {
+    if (e && (e.clientX > 0 || e.clientY > 0)) {
+      return { x: e.clientX, y: e.clientY }
+    }
+    const selection = window.getSelection()
+    const rect =
+      selection && selection.rangeCount > 0 ? selection.getRangeAt(0).getBoundingClientRect() : null
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      return { x: rect.left + rect.width / 2, y: rect.bottom }
+    }
+    return { x: window.innerWidth / 2, y: 120 }
   }
 
   /**
@@ -252,6 +302,7 @@ export function useHighlights(options: {
     const article = articlesStore.selectedArticle
     const pending = pendingSelection.value
     showHighlightPalette.value = false
+    palettePos.value = null
     pendingSelection.value = null
     if (!article || !pending) return
 
@@ -320,6 +371,7 @@ export function useHighlights(options: {
    */
   function cancelHighlight() {
     showHighlightPalette.value = false
+    palettePos.value = null
     pendingSelection.value = null
   }
 
@@ -340,16 +392,25 @@ export function useHighlights(options: {
     nextTick(renderHighlightMarks)
   }
 
-  /** 正文变化（换文章、切原文/译文）或高亮列表变化后重画标记 */
+  /**
+   * 正文变化（换文章、切原文/译文）或高亮列表变化后重画标记
+   *
+   * `deep: true` 是必需的，不是保险：`createHighlight` 走的是
+   * `highlights.value.push(...)`——**同一个数组原地追加**，getter 返回的引用没变，
+   * 浅层 watch 不会触发。症状就是"刚画的高亮不出现，切到别的文章再回来才有"；
+   * 而删除走 `filter` 换了新数组，所以删除反而能立刻看到。批注文本的修改同理。
+   */
   watch(
     [displayContent, () => articlesStore.highlights],
     () => {
       nextTick(renderHighlightMarks)
-    }
+    },
+    { deep: true }
   )
 
   return {
     showHighlightPalette,
+    palettePos,
     pendingSelection,
     activeHighlight,
     captureSelection,

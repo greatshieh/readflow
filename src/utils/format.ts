@@ -44,6 +44,67 @@ function shortDate(date: Date): string {
 }
 
 /**
+ * 后端时间字符串 → Date
+ *
+ * SQLite 的 `CURRENT_TIMESTAMP` 产出 `2026-12-06 08:00:00`：空格分隔、**无时区标记**。
+ * `new Date()` 会把它按本地时区解析，界面上就会整体偏 8 小时（东八区）。
+ * 这里补成 `T` + `Z` 强制按 UTC 读，与后端下发的语义一致。
+ *
+ * @param raw - 后端时间字符串（可能已是带 `T` 的 ISO 形式）
+ * @returns 解析结果；空串或非法时间返回 null（调用方决定显示什么）
+ */
+export function parseUtc(raw: string): Date | null {
+  if (!raw) return null
+  const iso = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/**
+ * 相对时间（秒级时间戳）→ "刚刚 / N 分钟前 / N 小时前 / N 天前 / 月日"
+ *
+ * 全应用只有这一处把时间差翻译成中文：文章列表、笔记列表、批注列表原本各写一份，
+ * 三处的"几天前"分界点还不一致（一处 7 天、一处 30 天）。
+ *
+ * @param mtime - Unix 秒级时间戳；0 或负值视为"没有时间"
+ * @returns 相对时间文案；超过一周退化为中文短日期，无时间时返回空串
+ */
+export function formatAgo(mtime: number): string {
+  if (!mtime || mtime <= 0) return ''
+  const diff = Date.now() / 1000 - mtime
+  if (diff < 60) return '刚刚'
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} 天前`
+  return shortDate(new Date(mtime * 1000))
+}
+
+/**
+ * 后端时间字符串（UTC）→ 相对时间
+ *
+ * @param raw - 后端下发的时间串
+ * @returns 相对时间文案；解析失败返回空串（列表里宁可留白也不显示 "Invalid Date"）
+ */
+export function formatAgoUtc(raw: string): string {
+  const date = parseUtc(raw)
+  return date ? formatAgo(date.getTime() / 1000) : ''
+}
+
+/**
+ * 后端时间字符串（UTC）→ 中文短日期（如"12 月 6 日"）
+ *
+ * 用于"这条记录是哪天留下的"这类只关心日期的场景；与 `formatAgoUtc` 分工：
+ * 一个回答"多久以前"，一个回答"哪天"。
+ *
+ * @param raw - 后端下发的时间串
+ * @returns 中文短日期；解析失败返回空串
+ */
+export function formatDateUtc(raw: string): string {
+  const date = parseUtc(raw)
+  return date ? shortDate(date) : ''
+}
+
+/**
  * 将时间格式化为相对时间描述（如"3 分钟前"）
  *
  * 采用"相对时间 + 超过一周退化为绝对日期"的分级策略：阅读器场景中用户最关心
@@ -57,17 +118,7 @@ function shortDate(date: Date): string {
 export function formatDistance(dateStr: string): string {
   const date = new Date(dateStr)
   if (Number.isNaN(date.getTime())) return '—'
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  const minutes = Math.floor(diff / (1000 * 60))
-  const hours = Math.floor(diff / (1000 * 60 * 60))
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24))
-
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  if (hours < 24) return `${hours} 小时前`
-  if (days < 7) return `${days} 天前`
-  return shortDate(date)
+  return formatAgo(date.getTime() / 1000) || '—'
 }
 
 /**

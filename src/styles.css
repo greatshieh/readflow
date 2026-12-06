@@ -1441,6 +1441,79 @@ select:focus-visible {
   background: var(--surface-muted);
 }
 
+/* section 标题右侧的文字按钮（"刷新""查看"这类低权重动作）。
+   用文字而不是图标：设置页里图标按钮没有常驻的 tooltip 位置，一个孤立的
+   圆圈箭头到底刷的是用量还是模型，用户得先点一次才知道。 */
+.s-linkbtn {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  font-weight: 500;
+  color: var(--primary-text);
+  cursor: pointer;
+}
+.s-linkbtn:hover { text-decoration: underline; }
+.s-linkbtn:disabled { color: var(--text-tertiary); cursor: default; text-decoration: none; }
+
+/* ─── 本月用量（设置 → AI）─────────────────────────────────────────────────
+   三个数字横向平铺而不是做成一行行 key-value：用量是"一眼看总量"的信息，
+   竖排三行会把 3 个数字拉成三倍高度，扫读时还要左右移动视线。 */
+.usage-sum {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--border);
+}
+.usage-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--sp-15) var(--sp-35);
+}
+.usage-cell + .usage-cell { border-left: 1px solid var(--border); }
+.usage-num {
+  font-family: var(--font-num);
+  font-size: 18px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.usage-lbl {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.usage-list { margin: 0; padding: 0; list-style: none; }
+.usage-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  padding: var(--sp-15) var(--sp-35);
+  font-size: var(--fs-modal-meta);
+}
+.usage-row + .usage-row { border-top: 1px solid var(--border); }
+.usage-scene {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-vals {
+  flex-shrink: 0;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.usage-empty {
+  padding: var(--sp-3) var(--sp-35);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
 /* ─── 分段控件（3~4 个选项的枚举用，不再用下拉）────────────────────────────
    下拉需要两次点击（展开 + 选中）才能看到并改变当前值，而 3~4 个选项全部平铺
    的成本只有 120px 宽。取值越少，平铺越划算。 */

@@ -19,6 +19,7 @@
 //! - [`review`]：周复盘——判据、健康度规则、会话与提醒
 //! - [`coverage`]：覆盖范围与组装——我盯哪些标的、为什么盯、把判断拼成一页
 //! - [`search`]：统一检索自己写的东西，以及一条判断的来水构成（分歧度）
+//! - [`palette`]：命令面板的补充检索——流水线产出的事件与周期报告
 //!
 //! 本模块同时承载自动化任务的**统一执行器**（[`run_task_once`]）：
 //! cron 调度与手动触发共用同一条执行路径，运行结果统一回写任务行。
@@ -27,11 +28,13 @@ pub mod aliases;
 pub mod coverage;
 pub mod extract;
 pub mod normalize;
+pub mod palette;
 pub mod period;
 pub mod report;
 pub mod review;
 pub mod search;
 pub mod thesis;
+pub mod verify;
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

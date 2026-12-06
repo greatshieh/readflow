@@ -62,8 +62,22 @@
         </span>
       </span>
     </div>
-    <!-- 右侧业务操作区：主题切换 / 刷新订阅源 / 打开设置 -->
+    <!-- 右侧业务操作区：研究助手 / 主题切换 / 刷新订阅源 / 打开设置 -->
     <div class="titlebar-actions">
+      <!-- 研究助手：右侧抽屉的常驻入口。
+           放在这一排而不是 NavRail，是因为它不是"空间"——它不属于任何一栏的内容，
+           而是横跨全库的检索入口。用 on 态表达抽屉当前是否展开。 -->
+      <button
+        class="tb-btn"
+        :class="{ on: agentStore.open }"
+        :aria-pressed="agentStore.open"
+        @click="agentStore.toggleDrawer()"
+        title="研究助手"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+        </svg>
+      </button>
       <button class="tb-btn" @click="toggleTheme" :title="isDark ? '切换浅色主题' : '切换深色主题'">
         <!-- 太阳（当前深色，点击切浅色）/ 月亮（当前浅色，点击切深色）图标 -->
         <svg v-if="isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
@@ -142,6 +156,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useSettingsStore } from '@/stores/settings'
 import { useFeedsStore } from '@/stores/feeds'
 import { useUiStore, type MainView, type Space } from '@/stores/ui'
+import { useAgentStore } from '@/stores/agent'
 import { applyAppearance } from '@/utils/appearance'
 import { formatPrice, formatPct } from '@/utils/format'
 
@@ -166,6 +181,9 @@ const currentView = computed(() => feedsStore.selectedFeed?.name || '全部文�
    导航栏只承载三个空间（见 NavRail.vue）。空间内的内容分类在这里以页签表达：
    骨架不变，只有列表 / 页面的内容变。 */
 const uiStore = useUiStore()
+
+/** 研究助手 store：标题栏按钮要读抽屉的展开态并切换它（状态本身归 store 所有） */
+const agentStore = useAgentStore()
 
 /** 空间名：标题栏里唯一的位置指示，替代原先的"当前订阅源名" */
 const SPACE_LABEL: Record<Space, string> = {
@@ -544,6 +562,9 @@ async function closeApp() {
 }
 
 .tb-btn:hover { background: var(--fill); color: var(--text-primary); }
+/* 抽屉展开态：与 hover 同一底色但常驻。仅靠图标无法表达"这个抽屉是开的"，
+   而这枚按钮同时承担"开关"与"状态指示"两个角色。 */
+.tb-btn.on { background: var(--fill); color: var(--text-primary); }
 .tb-btn svg { width: 16px; height: 16px; }
 
 .win-controls {

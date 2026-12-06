@@ -65,7 +65,7 @@ export type MainView =
 export type Space = 'home' | 'read' | 'notes' | 'workbench' | 'graph'
 
 /** 首页空间（单视图，无二级页签） */
-export const HOME_VIEWS: readonly MainView[] = ['today']
+const HOME_VIEWS: readonly MainView[] = ['today']
 /** 阅读空间的三个子视图（结构同构：列表 + 正文） */
 export const READ_VIEWS: readonly MainView[] = ['articles', 'recommend', 'review']
 /** 资料库空间（列表 + 笔记编辑器 / PDF 查看器，单视图） */
@@ -79,7 +79,7 @@ export const WORK_VIEWS: readonly MainView[] = ['research', 'market']
  * @param view - 任一主屏视图
  * @returns 该视图所属空间；graph 是独立的单视图空间
  */
-export function spaceOf(view: MainView): Space {
+function spaceOf(view: MainView): Space {
   if (HOME_VIEWS.includes(view)) return 'home'
   if (READ_VIEWS.includes(view)) return 'read'
   if (NOTE_VIEWS.includes(view)) return 'notes'
@@ -154,6 +154,22 @@ export const useUiStore = defineStore('ui', () => {
    * 实体仪表盘为弹窗，不在此枚举内。
    */
   const mainView = ref<MainView>('articles')
+
+  /**
+   * 资料库左栏当前展示哪一档（`notes` = 笔记与 PDF，`annotations` = 有批注的文章）
+   *
+   * 放在 store 而不是 NoteList 的局部状态：右栏（NotesView）要据此决定渲染
+   * 笔记编辑器、PDF 查看器还是批注面板——两个组件是兄弟关系，共享状态只能往上放。
+   */
+  const libraryTab = ref<'notes' | 'annotations'>('notes')
+
+  /**
+   * 批注档当前选中的文章 ID（null = 还没选）
+   *
+   * 只存 ID 不存整篇文章：左栏列表会随批注增删刷新，存对象就会出现
+   * "列表已经变了、右栏还拿着旧那份"的两份真值。
+   */
+  const annotationArticleId = ref<number | null>(null)
 
   /**
    * 切换主屏内容类型
@@ -413,7 +429,7 @@ export const useUiStore = defineStore('ui', () => {
     localStorage.setItem(RAIL_W_KEY, String(w))
   }
 
-  return { focusMode, toggleFocusMode, setFocusMode, mainView, setMainView, space, setSpace, applyStartup, localDateKey, lastReadView, lastWorkView, toggleGraphView, toggleRecommendView, toggleReviewView, entityDashboardOpen, entityDashboardId, openEntityDashboard, closeEntityDashboard, feedColWidth, articleColWidth, railWidth, setFeedColWidth, setArticleColWidth, setRailWidth }
+  return { focusMode, toggleFocusMode, setFocusMode, mainView, setMainView, space, setSpace, applyStartup, localDateKey, lastReadView, lastWorkView, toggleGraphView, toggleRecommendView, toggleReviewView, entityDashboardOpen, entityDashboardId, openEntityDashboard, closeEntityDashboard, feedColWidth, articleColWidth, railWidth, setFeedColWidth, setArticleColWidth, setRailWidth, libraryTab, annotationArticleId }
 })
 
 // 开发期热更新：用新定义重建 Pinia 实例。

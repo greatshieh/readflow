@@ -31,7 +31,9 @@
 
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Article, AiStreamPayload, Highlight } from '@/types'
+import type { Article, AiStreamPayload, Highlight, AnnotatedArticle } from '@/types'
+// 批注档跳转要切主视图；ui store 不反向依赖本 store，静态导入不会成环
+import { useUiStore } from './ui'
 // 批量标记已读后需要同步侧边栏未读角标，因此依赖 feeds store 的 loadFeeds；
 // Pinia 的 store 之间可以互相 useStore()，在函数体内调用可避免模块初始化阶段的循环依赖。
 import { useFeedsStore } from './feeds'
@@ -461,6 +463,42 @@ export const useArticlesStore = defineStore('articles', () => {
   }
 
   /**
+   * 删除文章（硬删除，不可撤销）
+   *
+   * 后端 `article_delete` 会先把引用表（报告来源、档案引用、论点证据来源）的
+   * `article_id` 置空再删行，快照字段保留，因此已生成的报告不会因此变空白。
+   *
+   * 成功后从列表移除并清空选中项：文章已经不存在，继续展示正文只会让后续操作
+   * 全部失败。订阅源未读数由后端重算，这里同步减去本地计数，避免角标短暂不一致。
+   *
+   * @param id - 文章 ID
+   * @returns 删除成功返回 true；失败返回 false 并打印日志
+   * @throws 不向外抛出：异常被捕获后打印日志
+   */
+  async function removeArticle(id: number): Promise<boolean> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const target = articles.value.find((a) => a.id === id)
+      const wasUnread = target ? !target.is_read : false
+      await invoke<void>('article_delete', { articleId: id })
+
+      const idx = articles.value.findIndex((a) => a.id === id)
+      if (idx !== -1) articles.value.splice(idx, 1)
+      if (selectedArticle.value?.id === id) selectedArticle.value = null
+
+      if (wasUnread && target?.feed_id !== undefined) {
+        const feedsStore = useFeedsStore()
+        const feed = feedsStore.feeds.find((f) => f.id === target.feed_id)
+        if (feed && feed.unread_count > 0) feed.unread_count -= 1
+      }
+      return true
+    } catch (e) {
+      console.error('删除文章失败:', e)
+      return false
+    }
+  }
+
+  /**
    * 精确设置文章的已读 / 未读状态
    *
    * 由后端 `article_set_read` 持久化，并同步所属源的未读数（见 Rust 端 `Article::set_read`）。
@@ -718,6 +756,62 @@ export const useArticlesStore = defineStore('articles', () => {
   const highlights = ref<Highlight[]>([])
 
   /**
+   * 有批注的文章（资料库 → 批注档左栏）
+   *
+   * 按最近一条批注时间倒序。这是"我写过什么"的入口：没有它，批注只能靠
+   * 回到原文才看得见，等于写完就散落。
+   */
+  const annotatedArticles = ref<AnnotatedArticle[]>([])
+
+  /** 是否已加载过一次（区分"还没加载"与"一条批注都没有"） */
+  const annotatedLoaded = ref(false)
+
+  /**
+   * 待定位的高亮 ID
+   *
+   * 从批注档点进文章时先记在这里，ContentColumn 渲染完正文与标记后消费掉
+   * （滚到那条 mark 并闪一下）。放在 store 是因为跳转会跨空间，
+   * 组件之间没有直接的父子关系。
+   */
+  const focusHighlightId = ref<number | null>(null)
+
+  /**
+   * 加载"有批注的文章"
+   *
+   * @param limit - 最多多少篇（左栏窄，缺省 200）
+   * @returns 无返回值；结果写入 `annotatedArticles`
+   */
+  async function loadAnnotatedArticles(limit = 200): Promise<void> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      annotatedArticles.value = await invoke<AnnotatedArticle[]>(
+        'highlights_annotated_articles',
+        { limit }
+      )
+    } catch (e) {
+      console.error('加载批注文章失败:', e)
+      annotatedArticles.value = []
+    } finally {
+      annotatedLoaded.value = true
+    }
+  }
+
+  /**
+   * 从批注档跳到原文并定位到某条高亮
+   *
+   * 顺序不能反：先把 mainView 切到阅读空间，再选文章——反过来的话
+   * selectArticle 会在资料库空间里跑一遍，用户看到的是列表闪一下。
+   *
+   * @param articleId - 文章 ID
+   * @param highlightId - 要高亮并滚动到的那条批注
+   */
+  function jumpToHighlight(articleId: number, highlightId: number): void {
+    focusHighlightId.value = highlightId
+    useUiStore().setMainView('articles')
+    void selectArticle(articleId)
+  }
+
+  /**
    * 加载某文章的全部高亮
    *
    * @param articleId - 文章 ID
@@ -787,8 +881,7 @@ export const useArticlesStore = defineStore('articles', () => {
    * @param id - 高亮 ID
    * @returns 无返回值；成功时从 `highlights` 中移除
    */
-  async function deleteHighlight(id: number): Promise<void> {
-    try {
+  async function deleteHighlight(id: number): Promise<void> {    try {
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke<void>('highlights_delete', { id })
       highlights.value = highlights.value.filter((h) => h.id !== id)
@@ -847,6 +940,7 @@ export const useArticlesStore = defineStore('articles', () => {
     setProgress,
     markAllRead,
     toggleBookmark,
+    removeArticle,
     setPreference,
     generateSummary,
     generateTranslation,
@@ -854,6 +948,11 @@ export const useArticlesStore = defineStore('articles', () => {
     searching,
     searchArticles,
     highlights,
+    annotatedArticles,
+    annotatedLoaded,
+    focusHighlightId,
+    loadAnnotatedArticles,
+    jumpToHighlight,
     loadHighlights,
     createHighlight,
     deleteHighlight,

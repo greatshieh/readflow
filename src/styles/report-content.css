@@ -98,9 +98,6 @@
 .rc .md-li-children {
   margin-top: 0.2em;
 }
-.rc .md-indented {
-  margin: 0.3em 0;
-}
 
 .rc blockquote.md-quote {
   margin: 0.6em 0;
@@ -233,6 +230,18 @@
   background: var(--surface-muted, #f6f7f9);
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* 图片：宽度跟着栏宽走，不撑破版心；高度交给等比缩放。
+   图片来自 `readflow-asset://` 协议（见 `src-tauri/src/asset.rs`），
+   协议只放行笔记目录内的图片，所以这里不需要额外的来源限制。 */
+.rc img.md-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border-radius: 6px;
+  border: 1px solid var(--border, #e6eaf0);
 }
 
 /* 围栏代码块：不做语法高亮（零依赖），只保证等宽、可横向滚、与正文区分 */

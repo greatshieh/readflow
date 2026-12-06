@@ -155,12 +155,14 @@
     <HighlightPalette
       v-if="selectedArticle && showHighlightPalette"
       :colors="HIGHLIGHT_COLORS"
+      :x="palettePos?.x ?? null"
+      :y="palettePos?.y ?? null"
       @pick="createHighlight"
       @annotate="annotateSelection"
       @cancel="cancelHighlight"
     >
       <template #extra>
-        <button class="palette-thesis" type="button" @click.stop="openThesisPicker">
+        <button class="palette-thesis" type="button" @click.stop="openThesisPicker($event)">
           挂到论点
         </button>
       </template>
@@ -178,8 +180,16 @@
 
     <!-- 挂到论点的二级面板：选论点 + 标立场。
          单独一层而不是塞进调色板：调色板一行放不下 6 个论点 + 3 个立场，
-         挤进去会把"高亮四色"这个主功能推到看不见。 -->
-    <div v-if="thesisPicker" class="thesis-picker" @mousedown.prevent>
+         挤进去会把"高亮四色"这个主功能推到看不见。
+         位置默认贴在工具条下方；调色板跟鼠标走时改由 `tpStyle` 定位到它正下方，
+         否则两个浮层会隔着半屏，用户不知道后者是前者点出来的。 -->
+    <div
+      v-if="thesisPicker"
+      class="thesis-picker"
+      :class="{ 'is-anchored': tpStyle !== undefined }"
+      :style="tpStyle"
+      @mousedown.prevent
+    >
       <div class="tp-row">
         <span class="tp-hint">挂到</span>
         <AppSelect
@@ -450,6 +460,13 @@ function onReadingScroll(): void {
   if (activeHighlight.value) {
     closeBubble()
     bubbleAnchor.value = null
+  }
+  // 调色板同理：它现在贴着鼠标落位，正文一滚，选中的那句话就跑掉了，
+  // 再点色块等于给一段看不见的文字上色。收起即可，重新划选只多一步。
+  if (showHighlightPalette.value) {
+    // 二级面板也挂在调色板上，一起收（它自己会连带收起调色板）
+    if (thesisPicker.value) closeThesisPicker()
+    else cancelHighlight()
   }
   if (progressSuppressed) return
   const id = selectedArticle.value?.id
@@ -743,6 +760,7 @@ function rebuildToc(): void {
 // contentBodyRef / displayContent 已在上方声明，此处依赖安全。
 const {
   showHighlightPalette,
+  palettePos,
   pendingSelection,
   activeHighlight,
   captureSelection,
@@ -762,6 +780,53 @@ const bubbleAnchor = ref<DOMRect | null>(null)
 function annotateSelection(note: string) {
   void createHighlight('yellow', note)
 }
+
+/**
+ * 从资料库「批注」档跳进来后，把目标高亮滚到眼前并闪一下
+ *
+ * # 为什么要重试而不是等一次 nextTick
+ * 标记是脚本写进 DOM 的（`renderHighlightMarks`），它自己还要等
+ * `highlights` 变化后的下一拍；而 `scrollIntoView` 又要求元素已经存在。
+ * 这里按"每 60ms 找一次、最多 8 次"退让，比在组件之间传时序回调简单得多，
+ * 也容忍了慢机器上的一次长任务。
+ *
+ * # 为什么不 await
+ * 调用点在切文章的流程里，后面还跟着 AI 摘要；滚动是纯视觉，不该挡摘要。
+ */
+async function focusPendingHighlight(): Promise<void> {
+  const id = articlesStore.focusHighlightId
+  if (!id) return
+  // 先取走：无论成功与否都只消费一次，否则之后每次切文章都会重复滚动
+  articlesStore.focusHighlightId = null
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await nextTick()
+    const el = contentBodyRef.value?.querySelector<HTMLElement>(
+      `mark[data-highlight-id="${id}"]`
+    )
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.classList.add('hl-flash')
+      window.setTimeout(() => el.classList.remove('hl-flash'), 1200)
+      return
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 60))
+  }
+}
+
+/**
+ * 已经在读这篇时，从资料库「批注」档点「回到原文」
+ *
+ * 那种情况下 `selectedArticle.id` 没变，上面那条切文章的 watcher 不会触发，
+ * 于是只有 `focusHighlightId` 变了。这里补一次；换文章的情况**不能**在这里处理——
+ * 那一刻 `highlights` 还是旧文章的，mark 尚未渲染，交给切文章流程里的调用更可靠。
+ */
+watch(
+  () => articlesStore.focusHighlightId,
+  (id) => {
+    if (!id) return
+    if (articlesStore.highlights.some((h) => h.id === id)) void focusPendingHighlight()
+  }
+)
 
 /** 删除当前气泡对应的那条高亮 */
 async function removeActiveHighlight() {
@@ -811,8 +876,10 @@ function onContentContextMenu(e: MouseEvent) {
     ],
     actions: {
       // 只把调色板叫回来，颜色由用户点——「高亮所选」直接落一个默认色的话，
-      // 用户会得到一个自己没选过的颜色，而且没法在同一个动作里改
+      // 用户会得到一个自己没选过的颜色，而且没法在同一个动作里改。
+      // 落位沿用右键处：从菜单里叫回来的调色板出现在顶部会让人找不到它。
       highlight: () => {
+        palettePos.value = { x: e.clientX, y: e.clientY }
         showHighlightPalette.value = true
       },
       copy: () => navigator.clipboard.writeText(text),
@@ -836,6 +903,8 @@ const toastStore = useToastStore()
 
 /** 二级面板是否展开（false 时调色板只露「挂到论点」一个入口） */
 const thesisPicker = ref(false)
+/** 二级面板的落位（null = 走 CSS 默认的顶部居中） */
+const tpPos = ref<{ left: number; top: number } | null>(null)
 /** 选中的论点 ID（空串 = 未选，AppSelect 不吃 null） */
 const tpThesisId = ref<string | number>('')
 /** 立场：默认 `mixed`（存疑）。
@@ -867,17 +936,47 @@ const tpOptions = computed(() =>
 )
 
 /** 打开二级面板 */
-function openThesisPicker() {
+/**
+ * 二级面板的落位（`undefined` = 用 CSS 里的工具条下方居中）
+ *
+ * 量的是调色板实体的 `getBoundingClientRect`，而不是拿 `palettePos` 自己算：
+ * 调色板可能因为贴近窗口下沿翻到鼠标上方，宽高也会随批注输入态变化，
+ * 只有现量才对得上。
+ */
+const tpStyle = computed(() =>
+  tpPos.value
+    ? { left: `${tpPos.value.left}px`, top: `${tpPos.value.top}px` }
+    : undefined
+)
+
+function openThesisPicker(e?: MouseEvent) {
   thesisPicker.value = true
   tpThesisId.value = ''
   tpStance.value = 'mixed'
   // 列表可能在两处都没加载过（用户开机就直奔阅读区）→ 打开时补一次
   if (thesesStore.list.length === 0) void thesesStore.loadList()
+
+  const host = (e?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(
+    '.highlight-palette'
+  )
+  if (!host) {
+    tpPos.value = null
+    return
+  }
+  const r = host.getBoundingClientRect()
+  // 左右各留 170px（面板半宽 + 边距），免得贴边时被窗口切掉
+  const half = 170
+  const left = Math.min(
+    Math.max(r.left + r.width / 2, half),
+    Math.max(half, window.innerWidth - half)
+  )
+  tpPos.value = { left, top: r.bottom + 8 }
 }
 
 /** 关闭二级面板，并把外层调色板一起收起（否则浮层挂着却无事可做） */
 function closeThesisPicker() {
   thesisPicker.value = false
+  tpPos.value = null
   tpThesisId.value = ''
   cancelHighlight()
 }
@@ -1094,11 +1193,9 @@ watch(
     // 挂到论点的二级面板同理：留着它挂的就是上一篇的选区
     thesisPicker.value = false
     tpThesisId.value = ''
+    tpPos.value = null
     // 丢弃上一篇文章的选区快照：留着会把高亮建到新文章上
     pendingSelection.value = null
-    // 批注气泡同理：它显示的是上一篇的引文，留着会让人以为这句话在新文章里
-    closeBubble()
-    bubbleAnchor.value = null
     // 批注气泡同理：它显示的是上一篇的引文，留着会让人以为这句话在新文章里
     closeBubble()
     bubbleAnchor.value = null
@@ -1118,6 +1215,8 @@ watch(
 
     // 异步加载高亮（加载完由下面的 watch 负责把它们画进正文）
     await articlesStore.loadHighlights(selectedArticle.value.id)
+    // 从资料库「批注」档点进来时，正文渲染完要把那条高亮滚到眼前
+    void focusPendingHighlight()
 
     // 重新检查状态（防止在 loadHighlights 期间状态变化）
     const currentArticle = selectedArticle.value
@@ -1629,6 +1728,12 @@ onUnmounted(() => {
   box-shadow: var(--shadow-hover);
   min-width: 380px;
   max-width: min(560px, 92%);
+}
+/* 调色板跟鼠标走时，面板改由行内 left/top 定位到它正下方 */
+.thesis-picker.is-anchored {
+  position: fixed;
+  top: auto;
+  transform: translateX(-50%);
 }
 .tp-row {
   display: flex;

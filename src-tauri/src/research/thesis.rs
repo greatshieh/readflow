@@ -691,6 +691,25 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: ThesisPatch) -> Result<()
     }
     sets.push("updated_at = CURRENT_TIMESTAMP");
 
+    // 先登记再写库：追加失败就不改，避免出现「改了但没记」。
+    // 反向情况（登记成功、写库失败）会留一条指向不存在变更的记录，核对时能看出来，
+    // 属于可检测状态，不是静默损坏。
+    let change: Vec<String> = revs
+        .iter()
+        .map(|(f, from, to)| format!("{} {from}→{to}", field_label(f)))
+        .collect();
+    if let Err(e) = crate::audit::record(
+        "thesis",
+        &format!("thesis:{id}"),
+        &format!(
+            "{}（理由：{}）",
+            change.join("；"),
+            if reason.is_empty() { "未填" } else { &reason }
+        ),
+    ) {
+        return Err(format!("登记簿写入失败，本次修改未保存：{e}"));
+    }
+
     let sql = format!("UPDATE theses SET {} WHERE id = ?", sets.join(", "));
     let mut q = sqlx::query(&sql);
     for b in &binds {
@@ -705,6 +724,16 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: ThesisPatch) -> Result<()
         record_revision(pool, id, field, &from, &to, &reason).await?;
     }
     Ok(())
+}
+
+/// 变更字段的中文名（登记簿里给人读的）
+fn field_label(field: &str) -> &'static str {
+    match field {
+        "statement" => "判断",
+        "status" => "状态",
+        "confidence" => "置信度",
+        _ => "字段",
+    }
 }
 
 /// 删除论点（证据与变更记录随 CASCADE 删；未开外键时显式删）
@@ -795,6 +824,12 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
         // 老证据可能还没有 source 行（本表建出来之前挂的），`INSERT OR IGNORE` 顺手补齐；
         // 已有行时**不覆盖**——来源身份记的是"我当时从哪看到的"，不该随改立场而重写。
         write_source_identity(pool, eid, article_id, &identity).await?;
+        // 改立场 / 备注也算一次变更：台账的价值在于"什么时候因为什么改了主意"
+        let _ = crate::audit::record(
+            "evidence",
+            &format!("thesis:{}", input.thesis_id),
+            &format!("改证据#{eid} 立场={stance}"),
+        );
         return Ok(eid);
     }
 
@@ -813,6 +848,11 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
     .map_err(|e| format!("挂载证据失败：{e}"))?;
     touch(pool, input.thesis_id).await?;
     write_source_identity(pool, id, article_id, &identity).await?;
+    let _ = crate::audit::record(
+        "evidence",
+        &format!("thesis:{}", input.thesis_id),
+        &format!("挂证据#{id} {kind}:{} 立场={stance}", input.ref_id),
+    );
     Ok(id)
 }
 
@@ -919,6 +959,11 @@ pub async fn remove_evidence(pool: &SqlitePool, evidence_id: i64) -> Result<(), 
         .map_err(|e| format!("移除证据失败：{e}"))?;
     if let Some(tid) = thesis_id {
         touch(pool, tid).await?;
+        let _ = crate::audit::record(
+            "evidence",
+            &format!("thesis:{tid}"),
+            &format!("摘掉证据#{evidence_id}"),
+        );
     }
     Ok(())
 }
@@ -1037,6 +1082,9 @@ mod tests {
 
     /// 建一个内存库并落表（只建本模块用得到的表）
     async fn test_pool() -> SqlitePool {
+        // 登记簿是进程级单例（OnceLock）：测试里指到临时目录，避免往用户真实
+        // 数据目录写测试记录；重复 init 会返回 Err，忽略即可
+        let _ = crate::audit::init(std::env::temp_dir().join("readflow-audit-test"));
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")

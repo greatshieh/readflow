@@ -273,6 +273,48 @@ export const useNotesStore = defineStore('notes', () => {
     }
   }
 
+  /**
+   * 让模型根据当前草稿正文起一个标题
+   *
+   * 只取不落盘：改不改由用户决定。返回 `null` 表示失败（已 toast），
+   * 调用方不必再判断错误信息。
+   */
+  async function suggestTitle(): Promise<string | null> {
+    if (!draft.value) return null
+    try {
+      return await invoke<string>('notes_suggest_title', { content: draft.value })
+    } catch (e) {
+      toast.show(String(e))
+      return null
+    }
+  }
+
+  /**
+   * 重命名当前笔记（文件名 + frontmatter title + 正文 H1 一起改）
+   *
+   * 后端只改索引的 `rel_path`，行 id 不变，批注与双链不断。
+   * 成功后重新打开新路径，编辑器标题栏立即显示新名字。
+   *
+   * @returns 新的相对路径；失败返回 null（已 toast）
+   */
+  async function rename(newTitle: string): Promise<string | null> {
+    const cur = current.value
+    if (!cur) return null
+    const rel = cur.rel_path
+    try {
+      const next = await invoke<string>('notes_rename', {
+        relPath: rel,
+        newTitle,
+      })
+      await refresh(false)
+      await open(next)
+      return next
+    } catch (e) {
+      toast.show(String(e))
+      return null
+    }
+  }
+
   /** 删除笔记（后端移入回收目录，不是真删） */
   async function remove(relPath: string): Promise<void> {
     try {
@@ -363,6 +405,8 @@ export const useNotesStore = defineStore('notes', () => {
     flush,
     resolveConflict,
     create,
+    suggestTitle,
+    rename,
     remove,
     close,
     backlinksOfArticle,

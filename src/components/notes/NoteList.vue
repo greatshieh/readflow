@@ -3,16 +3,13 @@
   <aside class="nl" aria-label="资料库">
     <header class="nl-head">
       <h2 class="nl-title">资料库</h2>
-      <!-- 计数不显示 0：空目录下面挂一个「0」只会让人以为出了错 -->
-      <span v-if="ns.notes.length || ds.documents.length" class="nl-count">
-        {{ ns.notes.length + ds.documents.length }}
-      </span>
+      <!-- 计数不显示 0：空目录下面挂一个「0」只会让人以为出了错。
+           跟着当前档走——批注档下列「12 篇笔记」会让人以为切错了。 -->
+      <span v-if="headCount" class="nl-count">{{ headCount }}</span>
       <span class="nl-grow"></span>
-      <!-- 导入：一个对话框收 PDF 与 Markdown。Markdown 落成笔记（进「导入/」子文件夹），
-           PDF 进应用数据目录。两者都要一个"家"——没配置笔记目录时 Markdown 无处可去，
-           所以入口与新建笔记同样挂在 root 上。 -->
+      <!-- 导入与新建只属于笔记档：批注是在阅读空间里划出来的，这里没有可新建的东西 -->
       <button
-        v-if="ns.root"
+        v-if="ns.root && ui.libraryTab === 'notes'"
         class="nl-icon-btn"
         type="button"
         title="导入 PDF 或 Markdown"
@@ -23,7 +20,7 @@
         <IconFileUp class="nl-ico" />
       </button>
       <button
-        v-if="ns.root"
+        v-if="ns.root && ui.libraryTab === 'notes'"
         class="nl-icon-btn"
         type="button"
         title="新建笔记"
@@ -33,7 +30,7 @@
         <IconPlus class="nl-ico" />
       </button>
       <button
-        v-if="ns.root"
+        v-if="ns.root && ui.libraryTab === 'notes'"
         class="nl-icon-btn"
         type="button"
         title="重新扫描目录（外部新建或移动过文件时用）"
@@ -45,8 +42,34 @@
       </button>
     </header>
 
+    <!-- 两档切换：笔记与 PDF 是"存下来的资料"，批注是"我在原文上写过的东西"。
+         同属资料库，但找法不同——前者按文件找，后者按"哪篇文章"找。
+         必须排在下面的 v-if / v-else-if 链**之前**：中间插一个不带条件的元素
+         会让 v-else-if 找不到它的 if，模板编译直接报错。 -->
+    <div class="nl-tabs seg" role="group" aria-label="资料库内容">
+      <button
+        class="seg-item"
+        :class="{ active: ui.libraryTab === 'notes' }"
+        type="button"
+        @click="ui.libraryTab = 'notes'"
+      >
+        笔记
+      </button>
+      <button
+        class="seg-item"
+        :class="{ active: ui.libraryTab === 'annotations' }"
+        type="button"
+        @click="switchToAnnotations"
+      >
+        批注
+        <span v-if="articlesStore.annotatedArticles.length" class="nl-tab-n">
+          {{ articlesStore.annotatedArticles.length }}
+        </span>
+      </button>
+    </div>
+
     <!-- 根目录未配置：这里不是错误，是新用户的第一屏 -->
-    <div v-if="!ns.root" class="nl-guide">
+    <div v-if="!ns.root && ui.libraryTab === 'notes'" class="nl-guide">
       <p class="nl-guide-t">还没指定笔记目录</p>
       <p class="nl-guide-d">
         笔记存成普通的 .md 文件，放在你选的文件夹里。可以用 Obsidian、Typora 打开，
@@ -59,7 +82,7 @@
       <p class="nl-guide-hint">也可以先读文章——右栏「笔记」页签里能把批注汇编成笔记。</p>
     </div>
 
-    <template v-else>
+    <template v-else-if="ui.libraryTab === 'notes'">
       <div class="nl-search">
         <IconSearch class="nl-search-ico" />
         <input v-model="ns.query" class="nl-search-input" type="search" placeholder="搜索笔记与 PDF 标题" />
@@ -84,7 +107,7 @@
             >
               <span class="nl-item-t">{{ n.title }}</span>
               <span class="nl-item-x">
-                <span class="nl-item-time">{{ ago(n.mtime) }}</span>
+                <span class="nl-item-time">{{ formatAgo(n.mtime) }}</span>
                 <span class="nl-dot" aria-hidden="true"></span>
                 <span>{{ n.words }} 字</span>
               </span>
@@ -110,7 +133,7 @@
               <span class="nl-item-x">
                 <span v-if="d.pages">{{ d.pages }} 页</span>
                 <span class="nl-dot" aria-hidden="true"></span>
-                <span>{{ importedAgo(d) }}</span>
+                <span>{{ formatAgoUtc(d.created_at) }}</span>
                 <button
                   class="nl-item-del"
                   type="button"
@@ -143,7 +166,7 @@
             >
               <span class="nl-item-t">{{ n.title }}</span>
               <span class="nl-item-x">
-                <span class="nl-item-time">{{ ago(n.mtime) }}</span>
+                <span class="nl-item-time">{{ formatAgo(n.mtime) }}</span>
               </span>
             </li>
           </ul>
@@ -162,6 +185,44 @@
         <p v-if="(ns.notes.length || ds.documents.length) && !ns.filtered.length && !pdfs.length" class="nl-empty">
           没有匹配「{{ ns.query }}」的资料
         </p>
+      </div>
+    </template>
+
+    <!-- 批注档：按文章列，点一篇进右栏看它的全部批注 -->
+    <template v-else>
+      <div class="nl-scroll">
+        <p v-if="!articlesStore.annotatedLoaded" class="nl-empty">正在读取…</p>
+
+        <div v-else-if="articlesStore.annotatedArticles.length === 0" class="nl-empty">
+          <p class="nl-empty-t">还没有批注</p>
+          <p class="nl-empty-hint">
+            读文章时划一段、写一句，这里就会按文章把它们汇总起来。
+          </p>
+        </div>
+
+        <ul v-else class="nl-list nl-ann-list">
+          <li
+            v-for="a in articlesStore.annotatedArticles"
+            :key="a.articleId"
+            class="nl-item"
+            :class="{ on: ui.annotationArticleId === a.articleId }"
+            role="button"
+            tabindex="0"
+            @click="openAnnotations(a.articleId)"
+            @keydown.enter.prevent="openAnnotations(a.articleId)"
+          >
+            <span class="nl-item-t">{{ a.title }}</span>
+            <span class="nl-item-x">
+              <span v-if="a.feedName">{{ a.feedName }}</span>
+              <span v-if="a.feedName" class="nl-dot" aria-hidden="true"></span>
+              <span>{{ a.total }} 条</span>
+              <!-- 只有划了线、一句没写的，给一个更淡的提示：不然"批注档"里
+                   全是纯高亮，用户会以为写批注那一步没生效 -->
+              <span v-if="a.noted === 0" class="nl-ann-bare">未写</span>
+              <span class="nl-item-time">{{ formatAgoUtc(a.lastAt) }}</span>
+            </span>
+          </li>
+        </ul>
       </div>
     </template>
   </aside>
@@ -187,9 +248,12 @@
  * 秒级时间戳，语义也更准确——它就是"文件最后被改动的时刻"。
  */
 import { computed, onMounted } from 'vue'
-import { showPrompt, showConfirm } from '@/stores/modal'
+import { showConfirm } from '@/stores/modal'
 import { useNotesStore } from '@/stores/notes'
 import { useDocumentsStore, type DocumentMeta } from '@/stores/documents'
+import { useArticlesStore } from '@/stores/articles'
+import { useUiStore } from '@/stores/ui'
+import { formatAgo, formatAgoUtc } from '@/utils/format'
 import type { NoteMeta } from '@/types'
 import IconPlus from '~icons/lucide/plus'
 import IconFileUp from '~icons/lucide/file-up'
@@ -199,6 +263,8 @@ import IconTrash2 from '~icons/lucide/trash-2'
 
 const ns = useNotesStore()
 const ds = useDocumentsStore()
+const articlesStore = useArticlesStore()
+const ui = useUiStore()
 
 /** 搜索框同时过滤 PDF：只看标题（PDF 没有摘要，全文检索在后续的统一素材索引里做） */
 const pdfs = computed(() => {
@@ -207,23 +273,12 @@ const pdfs = computed(() => {
   return ds.documents.filter((d) => d.title.toLowerCase().includes(q))
 })
 
-/** 导入时间 → 相对时间。`created_at` 是 UTC 且无时区标记，要显式按 UTC 解析 */
-function importedAgo(d: DocumentMeta): string {
-  const ms = Date.parse(`${d.created_at.replace(' ', 'T')}Z`)
-  return Number.isNaN(ms) ? '' : ago(ms / 1000)
-}
-
-/** 相对时间：只关心"刚改过 / 今天 / 几天前"三档，不追求精确 */
-function ago(mtime: number): string {
-  if (!mtime) return ''
-  const diff = Date.now() / 1000 - mtime
-  if (diff < 60) return '刚刚'
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
-  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} 天前`
-  const d = new Date(mtime * 1000)
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`
-}
+/** 标题右侧的计数：跟着当前档走，0 时不显示 */
+const headCount = computed(() =>
+  ui.libraryTab === 'annotations'
+    ? articlesStore.annotatedArticles.length
+    : ns.notes.length + ds.documents.length
+)
 
 /** 打开一篇笔记：先落盘上一篇的改动（open 内部会 flush） */
 function open(n: NoteMeta): void {
@@ -260,14 +315,15 @@ async function onRemovePdf(d: DocumentMeta): Promise<void> {
 }
 
 /** 新建：标题即文件名，用户可随时在文件管理器里改名（索引会跟随） */
+/**
+ * 新建笔记：不弹窗，直接落一篇「未命名」并进入编辑器
+ *
+ * 与 Obsidian 一致：新建那一刻用户通常还不知道该叫什么，先有内容再起标题才顺。
+ * 编辑器标题栏有「AI 起标题」，读完正文后可以一键改。连点两次会得到
+ * 「未命名」「未命名 (2)」——重名由后端 unique_name 处理，不会覆盖。
+ */
 async function onCreate(): Promise<void> {
-  const title = await showPrompt({
-    title: '新建笔记',
-    message: '给这篇笔记起个名字（之后可以改文件名，笔记内容不受影响）',
-    defaultValue: '',
-  })
-  if (title === null || !title.trim()) return
-  await ns.create(title.trim())
+  await ns.create('未命名')
 }
 
 /** 长按/右键删除的入口留给后续；这里先提供一个明确的确认流程供列表复用 */
@@ -281,10 +337,30 @@ async function confirmRemove(n: NoteMeta): Promise<void> {
 
 defineExpose({ confirmRemove })
 
+/* ─── 批注档 ─────────────────────────────────────────────────────────────── */
+
+/**
+ * 切到批注档
+ *
+ * 每次切都重拉一次：批注是在阅读空间里产生的，用户可能刚写完就切过来，
+ * 缓存一份"上次的结果"只会让人以为没记上。聚合查询按文章分组，量级是几十行。
+ */
+function switchToAnnotations(): void {
+  ui.libraryTab = 'annotations'
+  void articlesStore.loadAnnotatedArticles()
+}
+
+/** 选中一篇文章，右栏显示它的全部批注 */
+function openAnnotations(articleId: number): void {
+  ui.annotationArticleId = articleId
+}
+
 onMounted(() => {
   // 列表自己保证有数据：直接进资料库时不必让父组件先加载
   void ns.refresh(false)
   void ds.load().catch((e) => console.error('加载 PDF 列表失败:', e))
+  // 批注计数要显示在分段控件上，所以进资料库就取一次
+  void articlesStore.loadAnnotatedArticles()
 })
 </script>
 
@@ -362,6 +438,42 @@ onMounted(() => {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ─── 两档切换（笔记 / 批注）───
+   用现成的 .seg 分段控件：设置页与工具条已用它表达"几选一"，
+   这里不再发明第二种样式。左右留白与搜索框对齐（--sp-2）。 */
+.nl-tabs {
+  margin: var(--sp-2) var(--sp-2) 0;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+/* 批注档的条数徽标：数字小一号、颜色淡一档，不抢"批注"两个字 */
+.nl-tab-n {
+  margin-left: var(--sp-1);
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+.seg-item.active .nl-tab-n {
+  color: inherit;
+}
+
+/* 批注档列表：条目是两行（标题 + 元信息），比笔记行多一行高度 */
+.nl-ann-list .nl-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.nl-ann-list .nl-item-t {
+  width: 100%;
+}
+/* "只划线没写字"的提示：不是错误，只是状态，所以用中性色而不是警示色 */
+.nl-ann-bare {
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--text-tertiary);
 }
 
 .nl-search {

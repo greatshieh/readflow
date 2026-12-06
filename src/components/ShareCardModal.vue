@@ -49,6 +49,10 @@
           还没有归纳出标题与要点：{{ card.fallbackReason || '模型没有返回可用结果' }}
         </p>
         <p v-else-if="card.fallbackReason" class="sc-hint">{{ card.fallbackReason }}</p>
+        <!-- 有内容因数字对不上素材被丢弃时说明条数：图上不留痕迹，这里必须交代 -->
+        <p v-if="card.droppedNumbers" class="sc-hint">
+          有 {{ card.droppedNumbers }} 条内容因数字在素材中找不到出处被丢弃（图上不显示）
+        </p>
         <p class="sc-privacy">图片会保存到你选择的位置，之后不再受本地数据库保护。</p>
       </template>
     </div>

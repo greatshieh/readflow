@@ -132,6 +132,7 @@ import { useFeedsStore } from '@/stores/feeds'
 import { useArticlesStore } from '@/stores/articles'
 import { useToastStore } from '@/stores/toast'
 import { useContextMenuStore } from '@/stores/contextMenu'
+import { useModalStore } from '@/stores/modal'
 import { tagColorVar } from '@/stores/tags'
 import { formatDistance } from '@/utils/format'
 import { getThumbnail } from '@/utils/articleThumb'
@@ -173,6 +174,7 @@ const feedsStore = useFeedsStore()
 const articlesStore = useArticlesStore()
 const toastStore = useToastStore()
 const ctxMenu = useContextMenuStore()
+const modalStore = useModalStore()
 
 /** 来源名称：订阅源列表里查不到时退回 `Feed {id}`，保证不出现空白来源 */
 const feedName = computed<string>(() => {
@@ -255,6 +257,9 @@ function onContextMenu(e: MouseEvent) {
         icon: CTX_ICONS.external,
         disabled: !link,
       },
+      { key: 'sep-2', separator: true },
+      // 放在最后并带分隔线：不可撤销的破坏性动作，不该紧挨着「标为已读」这种高频项
+      { key: 'delete', label: '删除文章', icon: CTX_ICONS.trash, danger: true },
     ],
     actions: {
       read: () => articlesStore.setRead(a.id, true),
@@ -278,6 +283,17 @@ function onContextMenu(e: MouseEvent) {
       // 走 Rust 侧的 open_external：协议白名单在那边（只放行 http/https），
       // 前端直接调 window.open 会把任意字符串交给系统打开器
       openBrowser: () => invoke('open_external', { url: link }),
+      delete: async () => {
+        const ok = await modalStore.showConfirm({
+          title: '删除文章',
+          message:
+            `将永久删除《${a.title}》，不可撤销。` +
+            '已生成的报告与论点证据会保留标题快照，但无法再点回原文。',
+        })
+        if (!ok) return
+        const done = await articlesStore.removeArticle(a.id)
+        toastStore.show(done ? '已删除' : '删除失败')
+      },
     },
   })
 }

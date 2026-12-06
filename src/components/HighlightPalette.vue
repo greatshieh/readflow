@@ -1,13 +1,22 @@
 <template>
-  <!-- 高亮调色板：在正文里选中文字后浮出。刻意做成"工具条下方居中的浮层"
-       而不是跟随鼠标的浮标——选区可能在任意位置，固定位置不会挡住所选内容，
-       也不必处理滚动导致的定位漂移。
+  <!-- 高亮调色板：在正文里选中文字后浮出。
+       宿主给了坐标（`x` / `y`）就贴着鼠标落位，否则退回"工具条下方居中"的旧行为
+       （笔记编辑器与 PDF 查看器目前没传坐标）。
+
+       为什么要贴着鼠标：长文读到屏幕下半部分划选时，顶部居中的调色板与选区隔着
+       大半个屏幕，视觉上根本连不到一起，用户会以为"没选中"或"没反应"。
 
        `@mousedown.prevent` 是必需的：点色块会先触发一次 mousedown，浏览器默认会在
        那一刻折叠文档选区，等到 click 再读 `window.getSelection()` 往往已经空了
        （选区快照虽已在 mouseup 时存好，但阻止折叠能少一条依赖）。
        内部按钮都用 `@click.stop`：不让点击冒泡到 document 的浮层外点关闭逻辑。 -->
-  <div class="highlight-palette" @mousedown.prevent>
+  <div
+    ref="rootEl"
+    class="highlight-palette"
+    :class="{ 'is-anchored': pos !== null }"
+    :style="pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined"
+    @mousedown.prevent
+  >
     <!-- 选色态 -->
     <template v-if="!annotating">
       <span class="palette-hint">高亮</span>
@@ -73,11 +82,15 @@
  * 阻止 mousedown 默认行为是"点色块时保住选区"的关键，属于本组件的交互契约，
  * 不能上提到父容器（父容器还包着别的元素，一律 prevent 会误伤文本选择）。
  */
-import { nextTick, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-defineProps<{
+const props = defineProps<{
   /** 可选的高亮色板（key 同时决定色块样式类 `swatch-{key}`） */
   colors: { key: string; label: string }[]
+  /** 锚点横坐标（视口坐标系，通常是鼠标松开处）；缺省则不跟随 */
+  x?: number | null
+  /** 锚点纵坐标 */
+  y?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -93,6 +106,74 @@ const emit = defineEmits<{
 const annotating = ref(false)
 const noteText = ref('')
 const noteInput = ref<HTMLTextAreaElement | null>(null)
+const rootEl = ref<HTMLElement | null>(null)
+
+/**
+ * 落位坐标（null = 不跟随鼠标，用 CSS 里的顶部居中）
+ *
+ * 存绝对像素而不是只存锚点：贴边翻转、左右收拢都要用自身宽高算，
+ * 每次重算都要量一次 DOM，把结果缓存下来渲染层就只剩赋值。
+ */
+const pos = ref<{ left: number; top: number } | null>(null)
+
+/** 视口留白：贴着窗口边缘的浮层看起来像被切掉了一块 */
+const VIEWPORT_GAP = 8
+/** 浮层与鼠标之间的间隙：盖住选中的文字就白选了一次 */
+const ANCHOR_GAP = 12
+
+/**
+ * 按锚点算落位：默认落在鼠标下方，下方放不下翻到上方，左右越界则收拢
+ *
+ * @returns 无返回值；结果写入 `pos`；没有锚点或元素未挂载时置空（退回 CSS 默认）
+ */
+function place(): void {
+  if (props.x == null || props.y == null) {
+    pos.value = null
+    return
+  }
+  const el = rootEl.value
+  if (!el) return
+  // 切到批注输入态后浮层会变高变宽，所以每次都要现量，不能缓存首次尺寸
+  const rect = el.getBoundingClientRect()
+  const maxLeft = window.innerWidth - rect.width - VIEWPORT_GAP
+  const left = Math.min(Math.max(props.x - rect.width / 2, VIEWPORT_GAP), Math.max(VIEWPORT_GAP, maxLeft))
+
+  const below = props.y + ANCHOR_GAP
+  const above = props.y - rect.height - ANCHOR_GAP
+  const fitsBelow = below + rect.height + VIEWPORT_GAP <= window.innerHeight
+  // 下方放不下就翻到上方；上方也放不下（窗口太矮）时贴底，至少保证整条可见
+  const top = fitsBelow
+    ? below
+    : above >= VIEWPORT_GAP
+      ? above
+      : Math.max(VIEWPORT_GAP, window.innerHeight - rect.height - VIEWPORT_GAP)
+
+  pos.value = { left, top }
+}
+
+/** 锚点或自身尺寸变化后重新落位（等 DOM 更新完再量） */
+watch(
+  () => [props.x, props.y, annotating.value] as const,
+  () => void nextTick(place),
+)
+
+/**
+ * 窗口尺寸变化：贴着鼠标的浮层在窗口变窄后可能溢出
+ *
+ * 只重算不关闭——用户可能只是拖了一下窗口，还没选完色。
+ */
+function onResize(): void {
+  if (pos.value) place()
+}
+
+onMounted(() => {
+  void nextTick(place)
+  window.addEventListener('resize', onResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+})
 
 function startAnnotate(): void {
   annotating.value = true
@@ -130,6 +211,14 @@ function confirmAnnotate(): void {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-hover);
+}
+
+/* 跟随鼠标：改用视口坐标，left/top 由脚本给（见 place）。
+   `transform` 必须清掉——它来自上面那套"居中"定位，留着会把落位整体左移半宽。
+   用 fixed 而不是 absolute：选区在滚动容器里，absolute 会随容器滚动而与文字脱开。 */
+.highlight-palette.is-anchored {
+  position: fixed;
+  transform: none;
 }
 .palette-hint { font-size: var(--fs-sm); color: var(--text-tertiary); }
 /* 扩展位与色板之间的竖分隔线 */

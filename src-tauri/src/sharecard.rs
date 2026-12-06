@@ -204,6 +204,13 @@ pub struct ShareCard {
     pub ai_used: bool,
     /// 降级原因（ai_used 为 false 时给出人话解释）
     pub fallback_reason: String,
+    /// 因数字在素材里找不到出处而被整条丢弃的要点 / 事实条数
+    ///
+    /// 图面不显示这个数（版式是截图转发的，不能带"免责声明"字样），
+    /// 但存档与弹窗要能说清"这张图丢了几条"，否则用户以为模型只写了这么多。
+    /// `default` 是给旧存档用的：字段缺失时按 0 解析。
+    #[serde(default)]
+    pub dropped_numbers: i64,
 }
 
 /// 窗口内文章（内部行）
@@ -212,8 +219,6 @@ struct DayArticle {
     title: String,
     summary: String,
     feed_id: i64,
-    #[allow(dead_code)]
-    feed_name: String,
     /// 是否中文素材
     ///
     /// 不来自 SQL：库里没有语言字段，而「标题里有没有汉字」这件事在 Rust 侧判断
@@ -275,6 +280,8 @@ struct Draft {
     highlights: Vec<ShareCardHighlight>,
     domestic: Option<ShareCardDomestic>,
     topics: Vec<ShareCardTopic>,
+    /// 数字对不上素材而被丢弃的条数（见 [`numbers_grounded`]）
+    dropped: i64,
 }
 
 /// 组装一张要闻速览图
@@ -326,6 +333,7 @@ pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, Strin
             },
             ai_used: false,
             fallback_reason: format!("{coverage}没有收录到文章"),
+            dropped_numbers: 0,
         });
     }
 
@@ -333,6 +341,7 @@ pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, Strin
         Ok(provider) => match compose_with_ai(&provider, &rows, &coverage).await {
             Ok(draft) => {
                 let topics_n = draft.topics.len() as i64;
+                let dropped_numbers = draft.dropped;
                 let card = ShareCard {
                     date,
                     weekday,
@@ -349,6 +358,7 @@ pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, Strin
                     },
                     ai_used: true,
                     fallback_reason: String::new(),
+                    dropped_numbers,
                 };
                 // 只有真用上模型的结果才存档。降级版是「缺配置/调用失败」的临时状态，
                 // 存下来会让用户补好 API Key 再打开时，永远拿到那张朴素提纲图。
@@ -391,7 +401,6 @@ async fn fetch_window_articles(
                    a.title,
                    a.summary,
                    a.feed_id,
-                   f.name AS feed_name,
                    COALESCE(a.published_at, a.created_at) AS ts,
                    ROW_NUMBER() OVER (
                        PARTITION BY a.feed_id
@@ -401,7 +410,7 @@ async fn fetch_window_articles(
             JOIN feeds f ON f.id = a.feed_id
             WHERE date(COALESCE(a.published_at, a.created_at), 'localtime') = ?
         )
-        SELECT title, summary, feed_id, feed_name
+        SELECT title, summary, feed_id
         FROM ranked
         WHERE rn <= ?
         ORDER BY ts DESC, aid DESC
@@ -470,13 +479,15 @@ async fn save_archive(
         return;
     };
     let res = sqlx::query(
-        "INSERT INTO share_cards (coverage_date, payload, article_count, feed_count, model) \
-         VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO share_cards \
+            (coverage_date, payload, article_count, feed_count, model, dropped_numbers) \
+         VALUES (?, ?, ?, ?, ?, ?) \
          ON CONFLICT(coverage_date) DO UPDATE SET \
             payload = excluded.payload, \
             article_count = excluded.article_count, \
             feed_count = excluded.feed_count, \
             model = excluded.model, \
+            dropped_numbers = excluded.dropped_numbers, \
             created_at = CURRENT_TIMESTAMP",
     )
     .bind(coverage_date)
@@ -484,6 +495,7 @@ async fn save_archive(
     .bind(card.stats.articles)
     .bind(card.stats.feeds)
     .bind(model)
+    .bind(card.dropped_numbers)
     .execute(pool)
     .await;
     if let Err(e) = res {
@@ -567,7 +579,7 @@ async fn compose_with_ai(
     // temperature 0：同一份材料 + 同一个提示词，尽量给出同一份结果。它不保证
     // 逐字一致（多数推理后端仍有非确定性），但把随机幅度压到最小——真正的"每次都
     // 一样"由存档负责，这里只是让首次生成更稳、重跑时不会面目全非。
-    let raw = ai::chat_completion(provider, &prompt, Some(0.0)).await?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.0), "速览图").await?;
     let corpus = number_corpus(rows);
     let mut draft = parse_draft(&raw, &corpus, coverage)
         .ok_or_else(|| "模型返回的内容无法解析成日报结构".to_string())?;
@@ -599,7 +611,7 @@ async fn compose_domestic(
         return None;
     }
     let prompt = build_domestic_prompt(&zh, coverage);
-    let raw = ai::chat_completion(provider, &prompt, Some(0.0)).await.ok()?;
+    let raw = ai::chat_completion(provider, &prompt, Some(0.0), "行业归类").await.ok()?;
     parse_domestic(&raw, corpus)
 }
 
@@ -763,6 +775,10 @@ fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
     };
     let lead = strip_attribution(&clip(&parsed.lead, MAX_LEAD_CHARS));
 
+    // 数字对不上素材而被丢弃的条数：只统计"本可以显示、但数字没出处"的那些，
+    // 长度不够的废句不计入——那不是可信度问题，是模型没写够。
+    let mut dropped: i64 = 0;
+
     let highlights: Vec<ShareCardHighlight> = parsed
         .highlights
         .iter()
@@ -772,6 +788,7 @@ fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
                 return None;
             }
             if !numbers_grounded(&text, corpus) {
+                dropped += 1;
                 return None;
             }
             Some(ShareCardHighlight {
@@ -794,7 +811,16 @@ fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
                 .facts
                 .iter()
                 .map(|f| strip_attribution(&clip(f, MAX_FACT_CHARS)))
-                .filter(|f| !f.is_empty() && numbers_grounded(f, corpus))
+                .filter(|f| {
+                    if f.is_empty() {
+                        return false;
+                    }
+                    if !numbers_grounded(f, corpus) {
+                        dropped += 1;
+                        return false;
+                    }
+                    true
+                })
                 .take(MAX_FACTS)
                 .collect(),
         })
@@ -809,6 +835,7 @@ fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
         highlights,
         domestic: clean_domestic(parsed.domestic, corpus),
         topics,
+        dropped,
     })
 }
 
@@ -975,6 +1002,8 @@ async fn fallback(
         topics,
         ai_used: false,
         fallback_reason: reason.to_string(),
+        // 降级版是直接取标题拼的，没有经过模型，也就没有"编数字"这回事
+        dropped_numbers: 0,
     }
 }
 
@@ -1204,7 +1233,6 @@ mod tests {
             title: title.into(),
             summary: summary.into(),
             feed_id: 1,
-            feed_name: "测试源".into(),
             is_zh: has_cjk(title),
         }
     }
@@ -1557,6 +1585,7 @@ mod tests {
     /// 一份用于存档测试的最小卡片
     fn fallback_card() -> ShareCard {
         ShareCard {
+            dropped_numbers: 0,
             date: "2026.12.03".into(),
             weekday: "周四".into(),
             coverage: "12-02 全天".into(),
