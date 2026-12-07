@@ -136,9 +136,16 @@ pub(crate) async fn effective_event_types(pool: &SqlitePool) -> Result<Vec<Strin
 /// 可显著控制 token 成本与延迟，同时覆盖绝大多数文章的全部关键事实。
 const MAX_CONTENT_CHARS: usize = 8000;
 
+/// 单篇文章最多归属的主题数
+///
+/// 提示词里说"0–2 个"，但模型偶尔给 3–4 个。截断而不是丢弃：清单顺序即相关度，
+/// 多出来的那几个通常正是"沾边但不算"的。上限存在的意义是防一个主题包打天下——
+/// 一篇文章挂 6 个主题，等于这 6 个主题都失去区分度。
+pub const MAX_TOPICS_PER_ARTICLE: usize = 2;
+
 /// 组装结构化提取 prompt
 ///
-/// 结构：任务定性 → 固定枚举说明 → 输出 schema → **已知实体清单** → few-shot 示例 → 正文。
+/// 结构：任务定性 → 固定枚举说明 → 输出 schema → **已知实体清单** → **主题归属** → few-shot 示例 → 正文。
 /// 正文放在最后，让模型先带着明确的输出契约再读内容。
 ///
 /// # 参数
@@ -147,6 +154,7 @@ const MAX_CONTENT_CHARS: usize = 8000;
 /// * `content` - 纯文本正文（调用方已做 HTML 剥离与截断）
 /// * `event_types` - 生效的事件类型枚举（预设领域并集 + 自定义类型）
 /// * `known` - 已知实体清单段落（见 `research::aliases::render_known`），空串表示跳过
+/// * `topic_block` - 已有主题清单段落（见 `topics::render_prompt_block`），空串表示库里还没有主题
 ///
 /// # 返回值
 /// 完整提示词
@@ -156,6 +164,7 @@ fn build_extract_prompt(
     content: &str,
     event_types: &[String],
     known: &str,
+    topic_block: &str,
 ) -> String {
     // 枚举清单：用顿号连接，作为"只能从以下枚举选择"的候选
     let enum_list = if event_types.is_empty() {
@@ -173,6 +182,21 @@ fn build_extract_prompt(
     // 这段是"自动不分裂"的主路径——模型看到清单就会照抄规范名，
     // 归一化随即命中已有实体，`aliases` 自动累积（见 research::aliases 模块头）。
     let known_section = render_known_section(known);
+    // 主题段：只在「库里已经有主题」时出现。空清单时整段不出现——
+    // 摆一个空清单等于邀请模型自己编主题名，那和"实体别名分裂"是同一类问题。
+    let topic_section = render_topic_section(topic_block);
+    // 没有主题清单时，连输出契约里都不出现 `topics` 字段：
+    // schema 里摆一个带示例值的字段，等于请模型照着编名字。宁可少一个字段，
+    // 也不要每篇文章都产出几个必然被丢弃的假主题。
+    let (topics_field, topics_empty_field, topics_note) = if topic_section.is_empty() {
+        (String::new(), String::new(), String::new())
+    } else {
+        (
+            "\"topics\": [\"固态电池\"], ".to_string(),
+            "\"topics\": [], ".to_string(),
+            "\n`topics` 是**文章级**的：整篇文章在讲哪几个主题，不是每条事件各属什么主题。\n".to_string(),
+        )
+    };
     // 发布日期是相对时间折算的基准：「昨日」「上周五」「三天前」这类写法要靠它
     // 才落得成绝对日期。空串时整行不出现——没有基准就别摆一个空的参照物，
     // 模型只会更倾向于自己编一个日期。
@@ -211,18 +235,19 @@ price_change 股价涨跌幅、guidance 业绩指引、acquisition_price 收购�
 revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值或忽略，同一篇文章里同一指标只抽一条）；\
 确不属于以上枚举的指标（如用户数、出货量、数据中心营收），**直接用中文写指标名**，\
 不要译成英文。数值保留原文写法（含单位），不要换算、不要补单位
-8. 文章中没有可抽取的事件时输出 {{\"events\": []}}；某个维度没有事实就不要编造
-{known_section}
+8. 文章中没有可抽取的事件时输出 {{{topics_empty_field}\"events\": []}}；某个维度没有事实就不要编造
+{known_section}{topic_section}
 输出格式（只输出 JSON，不要任何其他文字或代码围栏）：
-{{\"events\": [{{\"canonical_name\": \"...\", \"aliases\": [\"...\"], \
+{{{topics_field}\"events\": [{{\"canonical_name\": \"...\", \"aliases\": [\"...\"], \
 \"entity_type\": \"company\", \"event_type\": \"product\", \
 \"event_date\": \"2026-09-20\", \"fact\": \"...\", \"evidence\": \"...\", \
 \"sentiment\": \"positive\", \"sentiment_confidence\": 0.85, \
 \"financial_metrics\": [[\"metric_key\", \"metric_value\"]}}]}}
 
+{topics_note}
 示例：
 文章（发布于 2025-04-10）：OpenAI 宣布以 30 亿美元收购 io Devices，CEO 奥特曼称将进军硬件领域。
-输出：{{\"events\": [{{\"canonical_name\": \"OpenAI\", \"aliases\": [], \
+输出：{{{topics_empty_field}\"events\": [{{\"canonical_name\": \"OpenAI\", \"aliases\": [], \
 \"entity_type\": \"company\", \"event_type\": \"{ex_a}\", \"event_date\": \"2025-04-10\", \
 \"fact\": \"OpenAI 以30亿美元收购io Devices\", \
 \"evidence\": \"OpenAI 宣布以 30 亿美元收购 io Devices\", \
@@ -243,25 +268,72 @@ revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值�
     )
 }
 
-/// 从模型输出中容错地解析出事件列表
+/// 一次抽取的产物：事件 + 文章级主题归属
+///
+/// 主题不挂到每条事件上：同一篇文章里的事件基本同属一个主题，逐条重复只会
+/// 放大 token 与"模型给同文不同事件标了不同主题"这种自相矛盾。
+#[derive(Debug, Clone, Default)]
+pub struct ExtractOutcome {
+    /// 校验通过的事件
+    pub events: Vec<ExtractedEvent>,
+    /// 命中的主题名（已去空、去重、截断到 [`MAX_TOPICS_PER_ARTICLE`]；**尚未**映射为 id）
+    pub topics: Vec<String>,
+}
+
+/// 从模型输出中容错地解析出事件与主题
 ///
 /// 剥离代码围栏、截取 JSON 片段这套降级逻辑在 [`super::parse_json_loose`]，
-/// 本函数只负责"取出 events 字段并按 [`ExtractedEvent`] 反序列化"。
-/// 全部失败时返回空列表而不是错误——批量提取场景下单篇解析失败
+/// 本函数只负责"取出 events / topics 字段并反序列化"。
+/// 全部失败时返回空值而不是错误——批量提取场景下单篇解析失败
 /// 不应中断整批任务，调用方以"0 条事件"记录该篇即可。
+///
+/// topics 只做形状清理（非字符串元素忽略、空串丢弃、去重、截断），
+/// **不校验名字是否在清单内**——那是 `topics::resolve_names` 的职责：
+/// 清单可能在本批抽取期间被用户改过，校验只能贴着写入那一刻做。
 ///
 /// # 参数
 /// * `raw` - 模型原始输出文本
 ///
 /// # 返回值
-/// 解析出的事件列表（可能为空）
-fn parse_events_loose(raw: &str) -> Vec<ExtractedEvent> {
+/// 事件列表与主题名列表（都可能为空）
+fn parse_extract_output(raw: &str) -> ExtractOutcome {
     let Some(value) = super::parse_json_loose(raw) else {
-        return Vec::new();
+        return ExtractOutcome::default();
     };
-    // 模型偶尔省略外层对象，直接给数组：此时 value 本身就是事件数组
-    let events_value = value.get("events").cloned().unwrap_or(value);
-    serde_json::from_value::<Vec<ExtractedEvent>>(events_value).unwrap_or_default()
+    // 模型偶尔省略外层对象，直接给数组：此时 value 本身就是事件数组，没有 topics 可读。
+    // 先判形状再取值，避免 `cloned().unwrap_or(value)` 把 value 整体移走。
+    let events: Vec<ExtractedEvent> = if value.is_array() {
+        serde_json::from_value(value.clone()).unwrap_or_default()
+    } else {
+        value
+            .get("events")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    };
+
+    let mut topics: Vec<String> = Vec::new();
+    if let Some(arr) = value.get("topics").and_then(|v| v.as_array()) {
+        for item in arr {
+            // 模型偶尔写成 {"name": "..."}：能救就救，救不了就跳过。
+            // 不值得为它再加一条宽松解析路径——主题漏标的代价远小于误标。
+            let name = match item.as_str() {
+                Some(s) => s.to_string(),
+                None => match item.get("name").and_then(|v| v.as_str()) {
+                    Some(n) => n.to_string(),
+                    None => continue,
+                },
+            };
+            let name = name.trim();
+            if name.is_empty() || topics.iter().any(|t| t == name) {
+                continue;
+            }
+            topics.push(name.to_string());
+        }
+    }
+    topics.truncate(MAX_TOPICS_PER_ARTICLE);
+
+    ExtractOutcome { events, topics }
 }
 
 /// 过滤非法事件：枚举校验 + 空事实剔除
@@ -322,6 +394,30 @@ fn render_known_section(known: &str) -> String {
     )
 }
 
+/// 渲染提示词里的「已有主题」段落
+///
+/// 与 `topics::render_prompt_block` 的关系：那边负责列清单（名字 + 边界），
+/// 这里负责说**怎么用**这份清单（输出到哪个字段、最多几个、不许新建）。
+/// 拆开是因为清单由 topics 模块拥有，而"怎么答"是抽取契约的一部分——
+/// 放在 topics 模块里会让那个模块承担它不该知道的输出格式。
+///
+/// # 参数
+/// * `topic_block` - 主题清单正文（空串表示库里没有主题，返回空串）
+///
+/// # 返回值
+/// 可直接拼进提示词的段落，以换行开头
+fn render_topic_section(topic_block: &str) -> String {
+    if topic_block.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{}主题归属：从上面的清单里选 0–2 个最贴合**整篇文章**的主题，写进顶层 topics 数组\
+（不是每条事件各写一个）；只能原样照抄清单里的名字，不得新建、不得改写；\
+不属于任何主题就输出空数组——宁可空着，也不要硬套一个沾边的。\n",
+        topic_block.trim_start_matches('\n')
+    )
+}
+
 /// 对单篇文章执行结构化提取（只提取，不落库）
 ///
 /// # 参数
@@ -331,9 +427,11 @@ fn render_known_section(known: &str) -> String {
 /// * `custom_extract_prompt` - 可选的自定义提取 prompt；若为空则使用默认 prompt
 /// * `effective` - 生效的事件类型枚举
 /// * `known` - 已知实体清单段落；批量调用时由调用方读一次、整批复用
+/// * `topic_block` - 已有主题清单段落；同上，整批复用
 ///
 /// # 返回值
-/// 校验通过的事件列表；文章无内容或模型无可抽取事件时为空列表
+/// 校验通过的事件 + 文章级主题名。文章无内容或模型无可抽取事件时事件为空、
+/// 主题可能仍有值（"这篇属于固态电池，但没抽出可入库的事件"是合法结论）
 ///
 /// # 错误
 /// 文章不存在、网络请求失败时返回错误信息（JSON 解析失败不视为错误）
@@ -344,7 +442,8 @@ pub async fn extract_article(
     custom_extract_prompt: Option<&str>,
     effective: &[String],
     known: &str,
-) -> Result<Vec<ExtractedEvent>, String> {
+    topic_block: &str,
+) -> Result<ExtractOutcome, String> {
     let article = sqlx::query_as::<_, Article>("SELECT * FROM articles WHERE id = ? LIMIT 1")
         .bind(article_id)
         .fetch_optional(pool)
@@ -381,20 +480,31 @@ pub async fn extract_article(
         } else {
             format!("\n发布日期：{}", published)
         };
+        // 主题段与实体清单同属"系统约束"：用户换提示词不该让归属失效，
+        // 否则自定义提示词的源会成为主题层的盲区。清单为空时这段自然为空。
         format!(
-            "{}{}\n\n现在处理以下文章。\n\n标题：{}{}\n\n正文：\n{}",
+            "{}{}{}\n\n现在处理以下文章。\n\n标题：{}{}\n\n正文：\n{}",
             custom,
             render_known_section(known),
+            render_topic_section(topic_block),
             article.title,
             published_line,
             truncated
         )
     } else {
-        build_extract_prompt(&article.title, &published, &truncated, effective, known)
+        build_extract_prompt(
+            &article.title,
+            &published,
+            &truncated,
+            effective,
+            known,
+            topic_block,
+        )
     };
     let raw_output = ai::chat_completion(provider, &prompt, Some(0.1), "指标提取").await?;
 
-    let mut events = validate_events(parse_events_loose(&raw_output), effective);
+    let outcome = parse_extract_output(&raw_output);
+    let mut events = validate_events(outcome.events, effective);
     if events.is_empty() {
         eprintln!("[research] 文章 {} 未抽出事件（或解析失败）", article_id);
     } else {
@@ -405,7 +515,35 @@ pub async fn extract_article(
             e.article_link = Some(article.link.clone());
         }
     }
-    Ok(events)
+    Ok(ExtractOutcome {
+        events,
+        topics: outcome.topics,
+    })
+}
+
+/// 把主题名落到 `article_topics`，失败只记日志
+///
+/// 归属是**附加信息**：写不进去不该让整篇抽取失败、连带把事件也丢了——
+/// 事件是主产物，主题是索引。而且清单可能在抽取期间被改过，名字解析不到
+/// 属于正常情况（`resolve_names` 会静默丢弃未知名字）。
+///
+/// # 参数
+/// * `pool` - 数据库连接池
+/// * `article_id` - 文章 ID
+/// * `names` - 模型给出的主题名（可含清单外的名字）
+pub(crate) async fn attach_topics(pool: &SqlitePool, article_id: i64, names: &[String]) {
+    // 名字为空也要写：`attach_ai` 传空数组等于"这篇文章现在不属于任何主题"，
+    // 这是重抽后的合法新结论。跳过不写会让上一轮的旧归属永远留着。
+    let ids = match crate::topics::resolve_names(pool, names).await {
+        Ok(ids) => ids,
+        Err(e) => {
+            eprintln!("[research] 文章 {} 主题名解析失败: {}", article_id, e);
+            return;
+        }
+    };
+    if let Err(e) = crate::topics::attach_ai(pool, article_id, &ids).await {
+        eprintln!("[research] 文章 {} 主题归属写入失败: {}", article_id, e);
+    }
 }
 
 /// 标记文章已完成提取尝试
@@ -495,6 +633,10 @@ pub async fn extract_batch(
     // 已知实体清单同理：整批读一次。它在抽取期间不会变（本批新建的实体会被
     // 归一化的内存索引接住），所以不必每篇重读。
     let known = super::aliases::known_block(pool).await?;
+    // 主题清单同理整批读一次：它的读取代价与实体清单同级，而每篇重读只是浪费一次查库。
+    // 与实体清单一样，抽取期间新建的主题进不了本批——本批产出的归属只会指向读到的清单。
+    let topic_block =
+        crate::topics::render_prompt_block(&crate::topics::prompt_refs(pool).await?);
 
     let mut processed = 0usize;
     let mut total_events: u64 = 0;
@@ -502,8 +644,16 @@ pub async fn extract_batch(
     // notify 侧按各自门槛二次筛选，这里只负责原样回传，避免重复往返查库
     let mut all_events: Vec<ExtractedEvent> = Vec::new();
     for article_id in candidates {
-        match extract_article(pool, article_id, provider, None, &effective, &known).await {
-            Ok(events) => {
+        match extract_article(
+            pool, article_id, provider, None, &effective, &known, &topic_block,
+        )
+        .await
+        {
+            Ok(outcome) => {
+                let events = &outcome.events;
+                // 归属先于事件入库：即使事件一条都没写进去（归一化失败），
+                // "这篇文章属于哪个主题"仍然成立，不该跟着一起丢
+                attach_topics(pool, article_id, &outcome.topics).await;
                 // 入库失败只影响本篇：标记留在未置位状态，下一轮会重试
                 match super::normalize::normalize_and_store_events(
                     pool,
@@ -524,7 +674,7 @@ pub async fn extract_batch(
                         total_events += inserted;
                         // 原样收集本篇全部事件，预警的二道筛（强情感 / 实体规则）
                         // 统一下沉到 notify 侧，这里不内置任何门槛
-                        for e in &events {
+                        for e in events {
                             all_events.push(e.clone());
                         }
                     }
@@ -625,12 +775,29 @@ pub async fn reextract_entity(pool: &SqlitePool, entity_id: i64) -> Result<Strin
     let effective = effective_event_types(pool).await?;
     // 重抽是"补历史"，同样要带上已知实体清单，否则补进来的名字又是一批新实体
     let known = super::aliases::known_block(pool).await?;
+    // 补历史也带主题清单：不然补出来的文章全都没有归属，
+    // 主题页签里的"历史数据"会出现一段明文缺口
+    let topic_block = crate::topics::render_prompt_block(&crate::topics::prompt_refs(pool).await?);
 
     let mut processed = 0usize;
     let mut total_events: u64 = 0;
     for article_id in article_ids {
-        match extract_article(pool, article_id, &provider, None, &effective, &known).await {
-            Ok(events) => {
+        match extract_article(
+            pool,
+            article_id,
+            &provider,
+            None,
+            &effective,
+            &known,
+            &topic_block,
+        )
+        .await
+        {
+            Ok(outcome) => {
+                // 归属先写：本篇即使没抽到事件（下面 continue 掉），
+                // "它属于哪个主题"这个结论仍然有值
+                attach_topics(pool, article_id, &outcome.topics).await;
+                let events = &outcome.events;
                 if events.is_empty() {
                     continue;
                 }
@@ -679,7 +846,7 @@ mod tests {
     /// 提示词里的三件事缺一不可——枚举清单、禁止自造、枚举外用中文。
     #[test]
     fn prompt_pins_financial_metric_keys() {
-        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "");
+        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "", "");
         assert!(prompt.contains("revenue_growth"), "应列出标准键");
         assert!(prompt.contains("market_cap"));
         assert!(prompt.contains("不要自造新键"));
@@ -694,7 +861,7 @@ mod tests {
     /// 落成绝对日期的基准，示例必须示范一个真实日期。
     #[test]
     fn prompt_anchors_relative_dates() {
-        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "");
+        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "", "");
         assert!(prompt.contains("发布日期：2026-12-04"), "应传入折算基准");
         assert!(prompt.contains("折算成绝对日期"));
         assert!(
@@ -703,7 +870,7 @@ mod tests {
         );
 
         // 没有发布日时整行不出现，不摆一个空的参照物
-        let bare = build_extract_prompt("标题", "", "正文", &[], "");
+        let bare = build_extract_prompt("标题", "", "正文", &[], "", "");
         assert!(!bare.contains("发布日期："));
     }
 
@@ -793,21 +960,116 @@ mod tests {
     /// 这四条路径来自真实模型的四种输出习惯。解析失败的表现是"0 条事件"，
     /// 与"文章确实没事件"无法区分——不测就只能等用户发现漏抽。
     #[test]
-    fn parse_events_loose_handles_wrapped_output() {
+    fn parse_extract_output_handles_wrapped_output() {
         let body = r#"{"events":[{"canonical_name":"OpenAI","event_type":"product","fact":"发布 GPT-5"}]}"#;
         for raw in [
             body.to_string(),
             format!("```json\n{}\n```", body),
             format!("结果如下：\n{}\n以上。", body),
         ] {
-            let events = parse_events_loose(&raw);
-            assert_eq!(events.len(), 1, "应能解析出事件: {}", raw);
-            assert_eq!(events[0].canonical_name, "OpenAI");
+            let out = parse_extract_output(&raw);
+            assert_eq!(out.events.len(), 1, "应能解析出事件: {}", raw);
+            assert_eq!(out.events[0].canonical_name, "OpenAI");
+            assert!(out.topics.is_empty(), "没写 topics 时应为空而不是报错");
         }
         // 裸数组：模型偶尔省略外层 {"events": ...}
         let bare = r#"[{"canonical_name":"Anthropic","event_type":"ma","fact":"完成融资"}]"#;
-        assert_eq!(parse_events_loose(bare).len(), 1);
+        assert_eq!(parse_extract_output(bare).events.len(), 1);
         // 完全不是 JSON：返回空而不是 panic（单篇失败不能中断整批）
-        assert!(parse_events_loose("抱歉，我无法处理这段内容").is_empty());
+        let none = parse_extract_output("抱歉，我无法处理这段内容");
+        assert!(none.events.is_empty() && none.topics.is_empty());
+    }
+
+    /// 主题解析：只做形状清理，不校验名字是否在清单内
+    ///
+    /// 校验留给写入那一刻的 `topics::resolve_names`——清单可能在本批抽取期间
+    /// 被用户改过，抽取层缓存的名字清单不是判据。这里锁的是三件会被模型破坏的事：
+    /// 元素不是字符串、同一个主题写两遍、给超过 2 个。
+    #[test]
+    fn parse_extract_output_sanitizes_topics() {
+        let raw = r#"{"topics":["固态电池"," 固态电池 ","", "低空经济","关税",{"name":"储能"}],
+            "events":[]}"#;
+        let out = parse_extract_output(raw);
+        assert_eq!(
+            out.topics,
+            vec!["固态电池".to_string(), "低空经济".to_string()],
+            "去空白、去重、对象形式救回名字，再按相关度截断到 2 个"
+        );
+        assert!(out.events.is_empty());
+    }
+
+    /// 归属落库：只写清单内的名字，未知名字静默丢弃，空列表会清掉旧 AI 归属
+    ///
+    /// 三个断言各自锁一件事：
+    /// 1. 模型偶发编出的主题名进不了库（否则主题页签会积累一堆同义空主题）；
+    /// 2. 未知名字不阻断已知名字（不能因为多给一个编造的名字就整篇不归属）；
+    /// 3. 重抽后"不再属于任何主题"是合法结论——不写空等于让旧归属永远留着。
+    #[tokio::test]
+    async fn attach_topics_writes_only_known_names_and_replaces_ai_rows() {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        crate::db::create_tables(&pool).await.expect("建表失败");
+        sqlx::query("INSERT INTO feeds (name, url) VALUES ('测试源', 'https://e.com/f')")
+            .execute(&pool)
+            .await
+            .expect("插订阅源失败");
+        let feed_id: i64 = sqlx::query_scalar("SELECT id FROM feeds LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .expect("读订阅源失败");
+        let aid: i64 = sqlx::query_scalar(
+            "INSERT INTO articles (feed_id, guid, link, title, published_at) \
+             VALUES (?, 'g', 'https://e.com/a', '固态电池中试线投产', '2026-12-01T00:00:00+00:00') \
+             RETURNING id",
+        )
+        .bind(feed_id)
+        .fetch_one(&pool)
+        .await
+        .expect("插文章失败");
+        let tid = crate::topics::create(&pool, "固态电池", "", None)
+            .await
+            .expect("建主题失败");
+
+        attach_topics(
+            &pool,
+            aid,
+            &["固态电池".to_string(), "库里没有的主题".to_string()],
+        )
+        .await;
+        let ids: Vec<i64> =
+            sqlx::query_scalar("SELECT topic_id FROM article_topics WHERE article_id = ?")
+                .bind(aid)
+                .fetch_all(&pool)
+                .await
+                .expect("读归属失败");
+        assert_eq!(ids, vec![tid], "只写清单内的名字");
+
+        attach_topics(&pool, aid, &[]).await;
+        let left: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM article_topics WHERE article_id = ?")
+                .bind(aid)
+                .fetch_one(&pool)
+                .await
+                .expect("统计失败");
+        assert_eq!(left, 0, "空列表应清掉旧 AI 归属");
+    }
+
+    /// 提示词：有主题清单才出现归属段，没有就整段不出现
+    ///
+    /// 空清单不能渲染成"从下面 0 个里选"——那是在教模型自己编主题名，
+    /// 与实体别名分裂是同一类问题。
+    #[test]
+    fn prompt_includes_topic_section_only_when_topics_exist() {
+        let bare = build_extract_prompt("标题", "2026-12-04", "正文", &[], "", "");
+        assert!(!bare.contains("主题归属"), "空清单不该有归属段");
+        assert!(!bare.contains("`topics` 是**文章级**的"), "空清单不该要求输出 topics");
+
+        let block = "\n已有主题清单（只能从这里选，**不得新建**）：\n- 固态电池：电解质与量产线\n";
+        let prompt = build_extract_prompt("标题", "2026-12-04", "正文", &[], "", block);
+        assert!(prompt.contains("主题归属"), "有清单应出现归属段");
+        assert!(prompt.contains("- 固态电池：电解质与量产线"), "清单原文应带进提示词");
+        assert!(prompt.contains("不得新建"), "必须写明禁止新建");
+        assert!(prompt.contains("顶层 topics"), "必须说明写到哪个字段");
     }
 }

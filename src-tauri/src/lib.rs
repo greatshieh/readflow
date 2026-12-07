@@ -4166,15 +4166,21 @@ async fn research_extract_article(
     let effective = research::extract::effective_event_types(&pool).await?;
     // 已知实体清单：与批量任务同一口径——不注入的话，手动提取又是第二个分裂源
     let known = research::aliases::known_block(&pool).await?;
-    let events = research::extract::extract_article(
+    // 主题清单同理：手动提取不写归属的话，"单篇补提取"会成为一个归属盲区
+    let topic_block = topics::render_prompt_block(&topics::prompt_refs(&pool).await?);
+    let outcome = research::extract::extract_article(
         &pool,
         article_id,
         &provider,
         custom_prompt,
         &effective,
         &known,
+        &topic_block,
     )
     .await?;
+    // 归属是附加信息，写失败只记日志：事件才是这次操作的主产物
+    research::extract::attach_topics(&pool, article_id, &outcome.topics).await;
+    let events = &outcome.events;
     let inserted = research::normalize::normalize_and_store_events(
         &pool,
         article_id,

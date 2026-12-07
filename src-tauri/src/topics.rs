@@ -529,16 +529,6 @@ pub async fn article_ids(pool: &SqlitePool, id: i64) -> Result<Vec<i64>, String>
         .map_err(|e| format!("读取主题文章失败：{e}"))
 }
 
-/// 统计一行主题归属（测试与界面校验共用）
-pub async fn count_articles(pool: &SqlitePool, id: i64) -> Result<i64, String> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM article_topics WHERE topic_id = ?")
-        .bind(id)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("统计归属失败：{e}"))?;
-    Ok(n)
-}
-
 // ─── 测试 ──────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -719,7 +709,8 @@ mod tests {
         assert_eq!(d.events[0].fact, "固态电池中试线投产");
         assert_eq!(d.theses.len(), 1, "证据指向本主题文章，应反查到论点");
         assert_eq!(d.theses[0].statement, "固态电池 2027 年量产");
-        assert_eq!(count_articles(&pool, tid).await.expect("统计失败"), 1);
+        // 文章数走 TopicRow 的统计字段，不再单留一个只给测试用的函数
+        assert_eq!(d.topic.article_count, 1);
     }
 
     #[tokio::test]
