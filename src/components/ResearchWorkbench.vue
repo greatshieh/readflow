@@ -24,6 +24,12 @@
         <button class="side-tab" :class="{ active: tab === 'entities' }" @click="tab = 'entities'">
           实体管理
         </button>
+        <!-- 「主题」紧跟实体管理：两者都是"系统按什么组织材料"这一层，但颗粒不同——
+             实体是**谁**（宁德时代），主题是**什么问题**（固态电池、关税落地）。
+             一个主题横跨 N 个实体，混进实体树里既排不出父子关系、也没法按主题筛事件。 -->
+        <button class="side-tab" :class="{ active: tab === 'topics' }" @click="tab = 'topics'">
+          主题
+        </button>
         <!-- 「覆盖」与「实体管理」**平级**（这次改版的结论，别再拆回去）。
              曾被做成实体页签内的第二个视图 + 侧栏子项，理由是"两者共用同一批实体数据"。
              那个理由在数据层成立、在界面层不成立：覆盖只能从已有实体里选，只说明它
@@ -106,6 +112,9 @@
         @entities-changed="onEntitiesChanged"
         @goto-coverage="tab = 'coverage'"
       />
+      <!-- 主题：跨实体的研究对象。根元素自带 `.m-body`（与时间线 / 实体页签一致），
+           故这里不再补容器 -->
+      <ResearchTopicsTab v-show="tab === 'topics'" />
       <!-- 覆盖：与实体管理平级的页签。根节点套 `.m-body` 是本工作台的约定——
            外壳的 scoped 规则按这个类名给内边距与滚动，页签组件自身的根元素
            通常直接带它；CoveragePanel 的根是 `.cv`（它还要能被单独复用），
@@ -173,6 +182,7 @@ import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import ResearchTimelineTab from './ResearchTimelineTab.vue'
 import ResearchReportsTab from './ResearchReportsTab.vue'
 import ResearchEntitiesTab from './ResearchEntitiesTab.vue'
+import ResearchTopicsTab from './ResearchTopicsTab.vue'
 import CoveragePanel from './coverage/CoveragePanel.vue'
 import ThesisPanel from './thesis/ThesisPanel.vue'
 import ReportSegmentBar from './report/ReportSegmentBar.vue'
@@ -209,7 +219,7 @@ const thesisPanelRef = ref<InstanceType<typeof ThesisPanel> | null>(null)
 /** 当前 tab：timeline = 事件时间线；reports = 报告（含周期报告与研究报告两段）；
  *  entities = 实体管理（配置：盯谁）；coverage = 覆盖（台账：为什么盯、何时退出）；
  *  theses = 论点台账 */
-const tab = ref<'timeline' | 'reports' | 'entities' | 'coverage' | 'theses'>('timeline')
+const tab = ref<'timeline' | 'reports' | 'entities' | 'topics' | 'coverage' | 'theses'>('timeline')
 
 /* ── 左列宽度可调（桌面应用的"面板可调"惯例）────────────────────────
    内核此前从 1000px 弹窗迁来：左列 148px 写死，全屏宿主下多余宽度只会变成
@@ -305,6 +315,7 @@ const tabTitle = computed(() => {
     timeline: '事件时间线',
     reports: '报告',
     entities: '实体管理',
+    topics: '主题',
     // 覆盖页签内部不再自带标题（CoveragePanel 已删掉那行 h3），页签名只在这里出现一次
     coverage: '覆盖',
     theses: '论点',

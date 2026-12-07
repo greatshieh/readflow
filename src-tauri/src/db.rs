@@ -4109,6 +4109,55 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
+    // ─── 主题层（模块 6）─────────────────────────────────────────────────────
+    //
+    // 行业是**分类维度**（少而稳定，订阅源打标用），主题是**研究对象**（可增可归档，
+    // 如「固态电池」「低空经济」「关税」）。两者不合并：一个行业下可以有任意多个主题，
+    // 主题也能跨行业（关税同时影响半导体与化工）。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS topics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            -- 一句话边界：哪些算、哪些不算。给模型做归属判定时用它压住同义扩张
+            definition TEXT NOT NULL DEFAULT '',
+            -- 可选归属行业（只用于展示与筛选，不参与任何匹配口径）
+            industry_id INTEGER REFERENCES industries(id) ON DELETE SET NULL,
+            -- active / archived。归档不删：历史归属要留在文章上，搜不到但查得到
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 文章 ↔ 主题：多对多，且**只在文章级归属**。
+    //
+    // 不建 event_topics 是有意的：同一篇文章里的事件属于不同主题的极少，多一张
+    // 冗余表就多一份一致性风险；而「主题 → 事件」查询本来就是
+    // `research_events JOIN article_topics`，加索引后不缺性能。
+    //
+    // source 区分归属来源：'ai' 的可在重新抽取时整批替换，'manual' 的不会被覆盖
+    // ——用户手标的主题比模型猜的优先，模型改不动它。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS article_topics (
+            article_id INTEGER NOT NULL,
+            topic_id INTEGER NOT NULL,
+            source TEXT NOT NULL DEFAULT 'ai',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (article_id, topic_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_article_topics_topic ON article_topics(topic_id, article_id)")
+        .execute(pool)
+        .await?;
+
     // 实体 → 地区：一实体一地区，取值为固定枚举（中国 / 美国 / 欧洲 / 日韩 / 东南亚 / 其他）。
     // 单列主键即「一实体最多一行」，改地区用 UPSERT，不会留下历史脏行。
     sqlx::query(

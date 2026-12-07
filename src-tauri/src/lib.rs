@@ -64,6 +64,8 @@ mod market;
 // 今日待办聚合：跨域只读（论点/复盘/行情/覆盖），单向依赖其余模块
 mod workbench;
 mod sharecard;
+// 主题层：跨实体研究对象（固态电池 / 低空经济），只在文章级归属（见模块头）
+mod topics;
 // 本地研究 Agent：工具抽象 + 有界自主循环 + 轨迹落库（见模块头）
 mod agent;
 mod util;
@@ -594,6 +596,16 @@ pub fn run() {
             industries_list,
             feed_industries_get,
             feed_industries_set,
+            // 主题层（跨实体研究对象）
+            topics_list,
+            topics_get,
+            topics_create,
+            topics_update,
+            topics_set_status,
+            topics_delete,
+            topic_digest,
+            article_topics_get,
+            article_topics_set_manual,
             // 本地研究 Agent（只读工具 + 有界循环 + 写侧提案）
             agent_ask,
             agent_trace_list,
@@ -4261,6 +4273,7 @@ async fn research_events_by_article(article_id: i64) -> Result<Vec<ResearchEvent
 /// # 参数
 /// * `days` - 时间窗口天数（0 表示全部）
 /// * `entity_id` - 实体筛选（None 表示全部实体）
+/// * `topic_id` - 主题筛选（None 表示全部主题）
 ///
 /// # 返回值
 /// 带实体名与来源文章信息的事件列表
@@ -4274,6 +4287,7 @@ async fn research_events_timeline(
     event_type: Option<String>,
     sentiment: Option<String>,
     keyword: Option<String>,
+    topic_id: Option<i64>,
 ) -> Result<Vec<EventWithContext>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     let mut rows =
@@ -4282,6 +4296,16 @@ async fn research_events_timeline(
     // 比为可选条件拼接两份 SQL 更简单且不影响索引使用
     if let Some(eid) = entity_id {
         rows.retain(|r| r.entity_id == eid);
+    }
+    // 主题筛选同样在应用层：归属只在文章级，条件是「事件所属文章在该主题下」。
+    // 先取该主题的文章集合（几百个 id），再按集合筛，比在 SQL 里多一次 JOIN 子查询
+    // 更好读，也不改变 list_with_context 的参数面。
+    if let Some(tid) = topic_id {
+        let arts: std::collections::HashSet<i64> = topics::article_ids(&pool, tid)
+            .await?
+            .into_iter()
+            .collect();
+        rows.retain(|r| arts.contains(&r.article_id));
     }
     Ok(rows)
 }
@@ -5565,5 +5589,93 @@ async fn feed_industries_set(feed_id: i64, industry_ids: Vec<i64>) -> Result<(),
 async fn feed_industries_get(feed_id: i64) -> Result<Vec<i64>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     sharecard::feed_industries(&pool, feed_id).await
+}
+
+// ─── Topic Commands（主题层，模块 6）──────────────────────────────────────────
+
+/// 主题列表（含文章数与近 30 天事件数）
+///
+/// # 参数
+/// * `include_archived` - 是否带出已归档主题
+#[tauri::command]
+async fn topics_list(include_archived: Option<bool>) -> Result<Vec<topics::TopicRow>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::list(&pool, include_archived.unwrap_or(false)).await
+}
+
+/// 单个主题（带统计）
+#[tauri::command]
+async fn topics_get(id: i64) -> Result<topics::TopicRow, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::get(&pool, id).await
+}
+
+/// 新建主题
+///
+/// # 参数
+/// * `name` - 主题名（必填，≤ 30 字，唯一）
+/// * `definition` - 一句话边界（可选，≤ 200 字）
+/// * `industry_id` - 可选归属行业
+#[tauri::command]
+async fn topics_create(
+    name: String,
+    definition: Option<String>,
+    industry_id: Option<i64>,
+) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::create(&pool, &name, definition.as_deref().unwrap_or(""), industry_id).await
+}
+
+/// 修改主题（改名不重建，文章归属与论点关联自动跟着走）
+#[tauri::command]
+async fn topics_update(
+    id: i64,
+    name: String,
+    definition: Option<String>,
+    industry_id: Option<i64>,
+) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::update(&pool, id, &name, definition.as_deref().unwrap_or(""), industry_id).await
+}
+
+/// 归档 / 恢复主题
+///
+/// # 参数
+/// * `status` - 只接受 `active` / `archived`
+#[tauri::command]
+async fn topics_set_status(id: i64, status: String) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::set_status(&pool, id, &status).await
+}
+
+/// 删除主题（有文章归属时拒绝）
+#[tauri::command]
+async fn topics_delete(id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::delete(&pool, id).await
+}
+
+/// 主题详情：窗口内事件 + 关联论点 + 统计
+///
+/// # 参数
+/// * `days` - 事件窗口天数（0 = 全部）
+#[tauri::command]
+async fn topic_digest(id: i64, days: Option<i64>) -> Result<topics::TopicDigest, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::digest(&pool, id, days.unwrap_or(30)).await
+}
+
+/// 读某篇文章已归属的主题 ID
+#[tauri::command]
+async fn article_topics_get(article_id: i64) -> Result<Vec<i64>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::topics_of_article(&pool, article_id).await
+}
+
+/// 手动设置某篇文章的主题归属（整体替换手动归属，AI 归属不受影响）
+#[tauri::command]
+async fn article_topics_set_manual(article_id: i64, topic_ids: Vec<i64>) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    topics::set_manual(&pool, article_id, &topic_ids).await
 }
 
