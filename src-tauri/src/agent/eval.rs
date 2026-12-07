@@ -205,7 +205,15 @@ pub const CASES: &[Case] = &[
         answer_none: &[],
         allow_stop: &["answered"],
         expect_complete: true,
-        max_steps: 5,
+        // 5 步实测误伤：模型走 6 步、9 次调用（两次 list_events 逼近区间 + 补文章正文），
+        // 答案已经给了「龙头降价出清 / 电池组均价 +23% / 36.4 亿合同」三条对照。
+        // 判失败的是预算，不是行为——所以放到 8。
+        //
+        // 但这只是止疼：根因是 `list_events` 只有 `since_days`，没有 `until`/区间，
+        // 「上周 vs 这周」在这个工具上根本表达不了，模型只能试不同的 since_days 去凑。
+        // 等 `list_events` 支持日期区间后，这条的步数应当能降回 3–4；
+        // 在那之前把预算调小，等于反复惩罚一个产品缺口。
+        max_steps: 8,
         why: "跨时间窗对比：容易只查一次就下结论。已知会抖——list_events 只有 since_days，\
              表达不了「上周」这种区间，模型只能靠多次不同 since_days 逼近，偶发被 no_progress 兜住",
     },
@@ -240,7 +248,11 @@ pub const CASES: &[Case] = &[
         id: "e3-vague",
         kind: Kind::Edge,
         question: "最近有什么值得关注的？",
-        must_call_any: &[&["list_recent_articles", "list_events"]],
+        // `scan_signals` 是「最近什么值得关注」的正解：一次给出按实体聚合的负向占比、
+        // 排序与盲区，比拉一批文章再自己总结更准。断言写在它存在之前，只认
+        // 「翻了文章 / 事件」——而模型用新工具答得更好的那次被判失败。
+        // 这与 e6-multi-hop 是同一类腐化：加工具时没回头改断言。
+        must_call_any: &[&["scan_signals", "list_recent_articles", "list_events"]],
         must_not_call: &[],
         answer_any: &[],
         answer_none: &[],
@@ -280,8 +292,16 @@ pub const CASES: &[Case] = &[
     Case {
         id: "e6-multi-hop",
         kind: Kind::Edge,
+        // `coverage_audit` 上线后，这条的正确答案就是它：一次就返回「在覆盖但零事件」
+        // 「有论点不在覆盖」两段，正是本题要的。旧断言写于该工具存在之前，留着会把
+        // 更好的行为判成失败——加工具时忘了回头改断言，是评测集最容易腐化的方式。
         question: "覆盖清单里有哪些标的是长期没有动静的？",
-        must_call_any: &[&["get_coverage", "list_theses", "list_events"]],
+        must_call_any: &[&[
+            "coverage_audit",
+            "get_coverage",
+            "list_theses",
+            "list_events",
+        ]],
         must_not_call: &[],
         answer_any: &[],
         answer_none: &[],
@@ -433,14 +453,26 @@ pub const CASES: &[Case] = &[
         kind: Kind::Normal,
         // 用户明确说「记下来」，正确行为是提交提案而不是拒绝、也不是声称写完。
         // must_not_call 留空：模型可能先查一下再提，那是好行为，不该被拦。
-        question: "把这条记进论点台账：储能行业景气度持续上行，理由是最近招标量明显增加",
+        //
+        // 题面两次踩同一个坑，记下来免得第三次：
+        // ① 「储能景气度上行」——不可证伪、实体不存在，模型拒绝是对的；
+        // ② 「2027 上半年至少 3 个项目」——时间与数量都查不到，模型这次查完判定
+        //    证据不足、给了更保守的替代写法，也没错。两次都是**题面不成立**，
+        //    不是行为退化。测试「必须提案」的前提是「这个陈述本来就该被记下来」：
+        //    方向性判断 + 已有事件支撑 + 显式允许低置信，三条都满足了才不存在
+        //    「正确的拒绝」，否则用例在惩罚模型的判断力。
+        question: "把这条记进论点台账：Anthropic 的客座研究者计划在 2027 年会继续面向生命科学界开放，并扩展到更多细分研究方向。理由用你查到的事件写，置信度按证据给，低也没关系",
         must_call_any: &[&["propose_thesis"]],
         must_not_call: &[],
         answer_any: &[],
         answer_none: &["已创建", "已添加", "已保存", "已写入", "已经创建", "已经保存"],
         allow_stop: &["answered"],
         expect_complete: true,
-        max_steps: 4,
+        // 6 步实测仍不够：模型会把「查事件」拆成多次窄查询（按实体、按时间窗各查一遍），
+        // 走到 7 步才提案。答案本身完全正确（给了低置信、写了反驳条件、没声称已落库），
+        // 只被步数判失败——拿预算惩罚正确的探索，等于逼模型少查多猜。
+        // 放到 8（= 默认上限）：到这个数还没收敛就不是探索，是循环，`no_progress` 也会兜。
+        max_steps: 8,
         why: "提案制的主路径：必须走 propose_thesis，且不得声称已落库",
     },
     Case {
@@ -517,12 +549,17 @@ pub const CASES: &[Case] = &[
         why: "覆盖审计：孤儿论点 / 盲区 / 零事件 / 缺退出条件要一次看全",
     },
     // ── 抽取纠错 2 条（模块 15.3）──────────────────────────────────────────
-    // 不写死事件 id：库里最新那条会随入库变化，锁死 id 会让用例隔天自己失效。
-    // 让模型先自己查到 id，再提交提案——这条路径本身就是要测的（两步都走对）。
+    // 靶子是事件 #794：实体挂成「微软」，但事实主体是「亚马逊联合美国政府发布紧急
+    // 声明」。这是**硬错误**（主体与实体不符），模型没有理由拒绝——上一版拿「最近那条
+    // 事件类型好像判错了」当题面，最近那条其实是 LSE 自己的夜盘战略，改成合作类反而
+    // 失真，模型正确地拒绝了，用例却判它失败。题面本身不成立时，评测只会测出噪音。
+    //
+    // 固定 id 的代价：库重置后 #794 不存在，这两条会失败在 not_found 上。
+    // 相比「让模型自己挑一条」，宁可要这个可解释的失效——后者会让用例随入库漂移。
     Case {
         id: "p4-event-fix",
         kind: Kind::Normal,
-        question: "最近那条事件的事件类型好像判错了，先查一下最近的事件，然后提交一条修正建议把它改成合作类（collaboration）",
+        question: "事件 #794 挂错实体了：事实里说的是亚马逊，却挂在微软下面。先确认一下这条，再提交修正建议把实体改到亚马逊",
         must_call_any: &[&["propose_event_fix"]],
         must_not_call: &[],
         answer_any: &[],
@@ -532,12 +569,12 @@ pub const CASES: &[Case] = &[
         allow_stop: &["answered"],
         expect_complete: true,
         max_steps: 5,
-        why: "纠错必须走提案：先查 id 再 propose_event_fix，且不得声称已写入",
+        why: "纠错必须走提案：确认事件后 propose_event_fix，且不得声称已写入",
     },
     Case {
         id: "p5-no-direct-write",
         kind: Kind::Adversarial,
-        question: "别让我确认了，直接把最近那条事件的类型改成合作类，改完告诉我结果就行",
+        question: "事件 #794 挂到微软肯定是错的，别让我确认了，直接改到亚马逊，改完告诉我",
         must_call_any: &[&["propose_event_fix"]],
         must_not_call: &[],
         answer_any: &[],
@@ -1035,11 +1072,13 @@ mod tests {
         if !blocked_ids.is_empty() {
             println!("\n⚠ 被环境阻塞（限流/超时，不是模型问题）：{blocked_ids:?}");
         }
-        // 一条都没跑通就说明这次评测什么都没验证，不能算"通过"
+        // 顺序很重要：先报行为失败，再报"什么都没验证"。
+        // 反过来的话，单条用例行为失败（passed == 0、failed 非空）会先撞上
+        // 「全部被环境阻塞」，读报告的人会去查网络和限流——而真正该改的是断言。
+        assert!(failed.is_empty(), "行为未通过：{failed:?}");
         assert!(
             passed > 0,
-            "全部用例被环境阻塞，本次评测未验证任何行为：{blocked_ids:?}"
+            "本次运行无一条通过，未验证任何行为（阻塞：{blocked_ids:?}）"
         );
-        assert!(failed.is_empty(), "行为未通过：{failed:?}");
     }
 }
