@@ -12,6 +12,15 @@
         width="auto"
         title="实体筛选"
       />
+      <!-- 主题筛选：与实体筛选并列而不是二选一。两者的问法不同——
+           "宁德时代最近发生了什么"和"固态电池这条线最近发生了什么"，
+           后者的答案必然横跨多个实体，用实体筛选问不出来。 -->
+      <AppSelect
+        v-model="filterTopicId"
+        :options="topicOptions"
+        width="auto"
+        title="主题筛选"
+      />
       <AppSelect
         v-model="filterEventType"
         :options="typeOptions"
@@ -267,6 +276,7 @@ import BaseModal from './BaseModal.vue'
 import { useResearchStore } from '@/stores/research'
 import { useEntitiesStore } from '@/stores/entities'
 import { useEventTypesStore } from '@/stores/eventTypes'
+import { useTopicsStore } from '@/stores/topics'
 import { useOriginTrailStore, type OriginRestore, type OriginRestoreResult } from '@/stores/originTrail'
 import { useThesesStore, type EvidenceStance } from '@/stores/theses'
 import { useAgentStore } from '@/stores/agent'
@@ -290,6 +300,7 @@ const emit = defineEmits<{
 const researchStore = useResearchStore()
 const entitiesStore = useEntitiesStore()
 const eventTypesStore = useEventTypesStore()
+const topicsStore = useTopicsStore()
 const originTrail = useOriginTrailStore()
 const thesesStore = useThesesStore()
 const agentStore = useAgentStore()
@@ -327,6 +338,21 @@ const entityOptions = computed<SelectOption[]>(() => [
     value: e.id,
     label: e.enabled ? e.name : `${e.name}（已禁用）`,
   })),
+])
+
+/** 主题筛选（0 = 全部主题） */
+const filterTopicId = ref<number>(0)
+
+/**
+ * 主题下拉选项：首项"全部主题"，其余来自主题库
+ *
+ * 只列 active：归档主题的语义是"不再自动归属新文章"，
+ * 把它放进日常筛选下拉，等于让一个已经退出视野的题目继续占据选项位置。
+ * 归档主题的历史事件仍可在主题页签里回看。
+ */
+const topicOptions = computed<SelectOption[]>(() => [
+  { value: 0, label: '全部主题' },
+  ...topicsStore.activeTopics.map((t) => ({ value: t.id, label: t.name })),
 ])
 
 /** 事件类型筛选（'' = 全部类型） */
@@ -880,6 +906,7 @@ async function runReload(resetExpanded: boolean): Promise<void> {
     eventType: filterEventType.value,
     sentiment: filterSentiment.value,
     keyword: keyword.value,
+    topicId: filterTopicId.value || undefined,
   })
   // 价格是附加层，**不 await 阻塞列表渲染**：先让事件出现，价格算完再补上。
   // loadPriceReactions 内部吞错，失败只会留在 console。
@@ -965,7 +992,7 @@ watch(keyword, () => {
 })
 
 /** 其余筛选（时间窗 / 实体 / 类型 / 情感）立即生效；排序是前端计算，不触发后端 */
-watch([filterDays, filterEntityId, filterEventType, filterSentiment], async () => {
+watch([filterDays, filterEntityId, filterTopicId, filterEventType, filterSentiment], async () => {
   await reload()
 })
 </script>

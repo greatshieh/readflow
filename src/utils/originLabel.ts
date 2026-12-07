@@ -48,6 +48,7 @@ const DEST_NAME: Record<OriginKind, string> = {
   thesis: '论点',
   coverage: '覆盖',
   entity: '实体',
+  topic: '主题',
 }
 
 /** 失效原因 → 栏上那一句话（主语一律是目的地，句式一律「已不存在」） */

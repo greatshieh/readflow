@@ -114,7 +114,7 @@
       />
       <!-- 主题：跨实体的研究对象。根元素自带 `.m-body`（与时间线 / 实体页签一致），
            故这里不再补容器 -->
-      <ResearchTopicsTab v-show="tab === 'topics'" />
+      <ResearchTopicsTab ref="topicsTabRef" v-show="tab === 'topics'" @close="close" />
       <!-- 覆盖：与实体管理平级的页签。根节点套 `.m-body` 是本工作台的约定——
            外壳的 scoped 规则按这个类名给内边距与滚动，页签组件自身的根元素
            通常直接带它；CoveragePanel 的根是 `.cv`（它还要能被单独复用），
@@ -193,6 +193,7 @@ import { useUiStore } from '@/stores/ui'
 import { useReportPeriodStore, FocusReportError } from '@/stores/reportPeriod'
 import { useOriginTrailStore, type OriginReturnTicket } from '@/stores/originTrail'
 import { useThesesStore } from '@/stores/theses'
+import { useTopicsStore } from '@/stores/topics'
 import { consumeThesisOpen } from '@/utils/thesisJump'
 import { originStaleText, thesisLabel, type ThesisLabelInput } from '@/utils/originLabel'
 import { navigateToArticle } from '@/utils/navigateToArticle'
@@ -209,12 +210,15 @@ const uiStore = useUiStore()
 const reportStore = useReportPeriodStore()
 const originTrail = useOriginTrailStore()
 const thesesStore = useThesesStore()
+const topicsStore = useTopicsStore()
 const toast = useToastStore()
 
 /** 时间线页签：返回时由内核调它的 `restoreFrom`（展开项 + 滚动位置） */
 const timelineTabRef = ref<InstanceType<typeof ResearchTimelineTab> | null>(null)
 /** 论点页签：同上（重新打开那条论点详情 + 滚动位置） */
 const thesisPanelRef = ref<InstanceType<typeof ThesisPanel> | null>(null)
+/** 主题页签：只恢复滚动位置——主题详情是弹窗，关掉了就不该被"返回"重新弹开 */
+const topicsTabRef = ref<InstanceType<typeof ResearchTopicsTab> | null>(null)
 
 /** 当前 tab：timeline = 事件时间线；reports = 报告（含周期报告与研究报告两段）；
  *  entities = 实体管理（配置：盯谁）；coverage = 覆盖（台账：为什么盯、何时退出）；
@@ -362,6 +366,9 @@ onMounted(async () => {
   // 论点页签的小红点依赖 stats，而 stats 来自列表 → 进入时先拉一次，
   // 否则用户看不到"有反证要处理"这个信号（列表页签他自己会再拉，成本很小）
   if (thesesStore.list.length === 0) void thesesStore.loadList()
+  // 时间线的主题筛选下拉要用主题库。不 await：主题是辅助筛选维度，
+  // 它晚几百毫秒到不该拖住返回时的页签恢复（恢复比这几行更急）。
+  if (topicsStore.topics.length === 0) void topicsStore.load()
 
   // ── ① 报告：真正打开（这里才需要列表与实体就绪）──────────────────────
   if (pending !== null) {
@@ -426,7 +433,9 @@ async function settleReturn(ticket: OriginReturnTicket): Promise<void> {
       ? await timelineTabRef.value?.restoreFrom(restore)
       : restore.tab === 'theses'
         ? await thesisPanelRef.value?.restoreFrom(restore)
-        : undefined
+        : restore.tab === 'topics'
+          ? await topicsTabRef.value?.restoreFrom(restore)
+          : undefined
 
   if (result === undefined) {
     // 覆盖 / 实体：本期没有产出这两类来源的入口（`push` 从不写这两个 tab）。

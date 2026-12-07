@@ -76,6 +76,23 @@ pub struct TopicThesisBrief {
     pub updated_at: String,
 }
 
+/// 主题详情里的文章条目
+///
+/// 只要够点开原文的几个字段。不返回正文/摘要：主题详情是"看题目在哪几篇里出现"，
+/// 一屏塞进几篇全文的摘要会让事件段被推到看不见的地方。
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicArticleBrief {
+    pub id: i64,
+    pub title: String,
+    pub link: String,
+    /// 自填来源优先、订阅源名兜底（与列表/正文头同一口径）
+    pub source_name: String,
+    pub published_at: String,
+    /// ai / manual——让人知道这条归属是模型标的还是自己勾的
+    pub source: String,
+}
+
 /// 主题详情：一个主题能看到的三段
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +102,15 @@ pub struct TopicDigest {
     pub events: Vec<crate::db::EventWithContext>,
     /// 关联论点（由证据链反查：证据指向该主题下任意文章 / 事件 / 高亮）
     pub theses: Vec<TopicThesisBrief>,
+    /// 归属到该主题的文章（按发布时间倒序，上限见 [`ARTICLES_LIMIT`]）
+    pub articles: Vec<TopicArticleBrief>,
 }
+
+/// 主题详情里最多带出的文章数
+///
+/// 主题是"持续跟踪的问题"，文章会越攒越多；全量返回会让详情接口随时间线性变重，
+/// 而界面上能用的只是"最近几篇"。更早的走时间线筛选，不在这里翻。
+pub const ARTICLES_LIMIT: i64 = 30;
 
 /// 全部主题（含统计），停用的按需带出
 ///
@@ -504,10 +529,31 @@ pub async fn digest(pool: &SqlitePool, id: i64, days: i64) -> Result<TopicDigest
     .await
     .map_err(|e| format!("读取关联论点失败：{e}"))?;
 
+    let articles = sqlx::query_as::<_, TopicArticleBrief>(
+        r#"
+        SELECT a.id, a.title, a.link,
+               COALESCE(NULLIF(a.source_name, ''), NULLIF(f.name, ''), '') AS source_name,
+               COALESCE(a.published_at, '') AS published_at,
+               at.source
+        FROM article_topics at
+        JOIN articles a ON a.id = at.article_id
+        LEFT JOIN feeds f ON f.id = a.feed_id
+        WHERE at.topic_id = ?
+        ORDER BY a.published_at DESC, a.id DESC
+        LIMIT ?
+        "#,
+    )
+    .bind(id)
+    .bind(ARTICLES_LIMIT)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("读取主题文章失败：{e}"))?;
+
     Ok(TopicDigest {
         topic,
         events,
         theses,
+        articles,
     })
 }
 
@@ -711,6 +757,13 @@ mod tests {
         assert_eq!(d.theses[0].statement, "固态电池 2027 年量产");
         // 文章数走 TopicRow 的统计字段，不再单留一个只给测试用的函数
         assert_eq!(d.topic.article_count, 1);
+
+        // 文章段：只带本主题下的，来源名走"自填优先、订阅源名兜底"，
+        // 未填自填来源时必须是订阅源名而不是空串（空串在界面上会变成"来源未知"）
+        assert_eq!(d.articles.len(), 1, "只该带出归属本主题的文章");
+        assert_eq!(d.articles[0].id, a1);
+        assert_eq!(d.articles[0].source_name, "测试源", "没有自填来源时退回订阅源名");
+        assert_eq!(d.articles[0].source, "ai", "抽取链路写入的归属应标为 ai");
     }
 
     #[tokio::test]

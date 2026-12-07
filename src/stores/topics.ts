@@ -20,6 +20,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import type { ResearchEventWithContext } from '@/types'
 
 /** 主题行（与后端 `TopicRow` 一致，字段名必须对齐） */
 export interface Topic {
@@ -45,22 +46,25 @@ export interface TopicThesisBrief {
   updatedAt: string
 }
 
-/** 主题详情：近 N 天事件 + 关联论点 */
+/** 主题详情里的一条文章 */
+export interface TopicArticleBrief {
+  id: number
+  title: string
+  link: string
+  /** 自填来源优先、订阅源名兜底 */
+  sourceName: string
+  publishedAt: string
+  /** ai / manual：这条归属是模型标的还是自己勾的 */
+  source: 'ai' | 'manual'
+}
+
+/** 主题详情：近 N 天事件 + 关联论点 + 文章列表 */
 export interface TopicDigest {
   topic: Topic
-  events: {
-    id: number
-    articleId: number
-    entityId: number
-    entityName: string
-    eventType: string
-    eventDate: string
-    fact: string
-    sentiment?: string
-    articleTitle: string
-    sourceName?: string
-  }[]
+  /** 事件沿用时间线的行类型（Rust 侧没有 camelCase 转换，字段是 snake_case） */
+  events: ResearchEventWithContext[]
   theses: TopicThesisBrief[]
+  articles: TopicArticleBrief[]
 }
 
 export const useTopicsStore = defineStore('topics', () => {

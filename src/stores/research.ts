@@ -91,12 +91,12 @@ export const useResearchStore = defineStore('research', () => {
    *
    * @param days - 时间窗口天数（0 = 全部）
    * @param entityId - 实体筛选（不传 = 全部实体）
-   * @param filters - 可选筛选：eventType / sentiment / keyword（空串 = 不过滤）
+   * @param filters - 可选筛选：eventType / sentiment / keyword / topicId（空 = 不过滤）
    */
   async function loadEvents(
     days: number,
     entityId?: number,
-    filters?: { eventType?: string; sentiment?: string; keyword?: string }
+    filters?: { eventType?: string; sentiment?: string; keyword?: string; topicId?: number }
   ) {
     eventsLoading.value = true
     eventsError.value = ''
@@ -106,7 +106,8 @@ export const useResearchStore = defineStore('research', () => {
         entityId: entityId ?? null,
         eventType: filters?.eventType || null,
         sentiment: filters?.sentiment || null,
-        keyword: filters?.keyword || null
+        keyword: filters?.keyword || null,
+        topicId: filters?.topicId ?? null
       })
     } catch (e) {
       // 失败时清空列表：留着上一轮结果会让"有内容"和"出错"同时出现，

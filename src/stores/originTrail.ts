@@ -31,7 +31,7 @@ import { ref } from 'vue'
 import { useReportPeriodStore } from '@/stores/reportPeriod'
 
 /** 来源类别：决定栏的失效文案、徽标是否可能出现、读屏里的目的地名词 */
-export type OriginKind = 'report' | 'timeline' | 'thesis' | 'coverage' | 'entity'
+export type OriginKind = 'report' | 'timeline' | 'thesis' | 'coverage' | 'entity' | 'topic'
 
 /** 失效原因：四个值各自对应一句面向用户的话（文案见 `utils/originLabel.ts`） */
 export type OriginStale = 'report-missing' | 'thesis-missing' | 'article-missing' | 'event-missing'
@@ -61,7 +61,7 @@ export interface OriginLabel {
  * 位置快照在此只**持有**，不解释：怎么落到 DOM 上由各页签自己决定（滚动容器不同）。
  */
 export interface OriginRestore {
-  tab: 'timeline' | 'reports' | 'entities' | 'coverage' | 'theses'
+  tab: 'timeline' | 'reports' | 'entities' | 'topics' | 'coverage' | 'theses'
   /** 离开时页签滚动容器的 `scrollTop` */
   scrollTop: number
   /** 时间线：离开时展开的那条事件 */
