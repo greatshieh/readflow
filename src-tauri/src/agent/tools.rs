@@ -1,8 +1,8 @@
 //! 只读工具集
 //!
-//! 本文件只定义这七个**只读、幂等、本地**的工具；`default_registry` 另外注册
-//! `proposal.rs`（六个 `propose_*`，只写待确认表）与 `signals.rs`（两个聚合只读）
-//! 的工具，全量共 15 个。别按本文件的数量去判断工具总数——那已经错过一次。
+//! 本文件只定义这九个**只读、幂等、本地**的工具；`default_registry` 另外注册
+//! `proposal.rs`（七个 `propose_*`，只写待确认表）与 `signals.rs`（两个聚合只读）
+//! 的工具，全量共 18 个。别按本文件的数量去判断工具总数——那已经错过一次。
 //!
 //! - `list_recent_articles`：最近进来了什么
 //! - `list_events`：某个标的最近发生了什么
@@ -11,6 +11,12 @@
 //! - `get_thesis_detail`：某条判断的完整证据与变更史
 //! - `get_coverage`：我盯哪些标的、为什么盯、什么条件退出
 //! - `search_notes`：在我自己写的高亮 / 论点 / 证据里检索
+//! - `list_topics`：我在跟哪些研究主题（题目，不是公司）
+//! - `topic_digest`：某个主题下最近的事件、论点与文章
+//!
+//! 主题与实体是两条正交的轴：实体回答"盯哪家公司"，主题回答"在看哪个问题"。
+//! 一个主题可以横跨多家公司（固态电池横跨宁德时代与比亚迪），所以它不是实体的
+//! 别名，也不该被当成行业分类维度——行业还是 `industries` 那一套。
 //!
 //! 前两个是骨架的竖切片（自由文本筛选 + 别名匹配的结构化查询），后面五个是
 //! "从摘要往下钻"的第二层：模型先 list 到候选，再按 id 取详情。缺这一层，
@@ -47,6 +53,8 @@ pub fn default_registry() -> Result<ToolRegistry, String> {
     registry.register(std::sync::Arc::new(GetThesisDetail))?;
     registry.register(std::sync::Arc::new(GetCoverage))?;
     registry.register(std::sync::Arc::new(SearchNotes))?;
+    registry.register(std::sync::Arc::new(ListTopics))?;
+    registry.register(std::sync::Arc::new(TopicDigestTool))?;
     // 提案工具：写侧的唯一通道，执行时只写 agent_proposals
     for tool in super::proposal::registry_entries() {
         registry.register(tool)?;
@@ -806,15 +814,278 @@ impl Tool for SearchNotes {
     }
 }
 
+// ─── list_topics ──────────────────────────────────────────────────────────────
+
+/// 主题列表查询（题目，不是公司）
+struct ListTopics;
+
+impl Tool for ListTopics {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "list_topics".to_string(),
+            description: "列出用户在跟踪的研究主题（名称 / 一句话定义 / 归属文章数 / 近 30 天事件数）。\
+                用于回答「我在跟哪些题」「固态电池这个题最近动静如何」。\
+                主题和实体是两条轴：实体是「盯哪家公司」，主题是「在看哪个问题」，\
+                一个主题会横跨多家公司，不要拿它替代实体筛选。\
+                要看某个主题下具体发生了什么，用名字调 topic_digest。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "include_archived": {
+                        "type": "boolean",
+                        "description": "是否带上已归档主题，默认 false"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "返回条数，默认 20"
+                    }
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            // 布尔参数宽松解析：模型常给字符串 "true"，为这个类型问题报错不值得
+            let include_archived = args
+                .get("include_archived")
+                .and_then(|v| {
+                    v.as_bool().or_else(|| v.as_str().map(|s| s.trim() == "true"))
+                })
+                .unwrap_or(false);
+            let limit = take_u32(&args, "limit", 20, 1, 50) as usize;
+
+            let all = crate::topics::list(ctx.pool, include_archived)
+                .await
+                .map_err(ToolError::upstream)?;
+            let total = all.len();
+            if total == 0 {
+                let note = if include_archived {
+                    "还没有建过任何研究主题"
+                } else {
+                    "没有活跃的研究主题；可能都归档了，可用 include_archived=true 看归档的"
+                };
+                return Ok(ToolOutput::json(
+                    json!({ "count": 0, "items": [], "note": note }).to_string(),
+                ));
+            }
+
+            let items: Vec<_> = all.into_iter().take(limit).collect();
+            let mut out = json!({ "count": items.len(), "items": items, "total": total });
+            if total > limit {
+                out["note"] = json!(format!("共 {total} 个主题，只返回前 {limit} 个"));
+            }
+            Ok(ToolOutput::json(out.to_string()))
+        })
+    }
+}
+
+// ─── topic_digest ─────────────────────────────────────────────────────────────
+
+/// 单个主题的详情（事件 + 论点 + 文章）
+struct TopicDigestTool;
+
+/// 单个主题内最多回给模型的事件条数
+///
+/// 主题是长期跟踪的题，事件会攒到几百条。全量塞进上下文会挤掉后续推理的空间，
+/// 而模型真正需要的是"最近发生了什么"——按时间倒序取够用的一段，把总数如实报出。
+const TOPIC_EVENTS_LIMIT: usize = 20;
+
+impl Tool for TopicDigestTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "topic_digest".to_string(),
+            description: "取一个研究主题的详情：窗口内的事件、由证据反查到的关联论点、归属文章。\
+                用于回答「这个题最近有什么进展」「我之前对这个题下过什么判断」。\
+                与 list_events 的区别：那个按实体筛，这个按主题筛——同一个题会横跨多家公司，\
+                只按实体查会漏掉别家公司的同一件事。\
+                topic 给名字或 topic_id 都可以；名字要跟主题列表里的写法一致。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "主题名，需与主题列表里的写法一致（已归档的也能查到）"
+                    },
+                    "topic_id": {
+                        "type": "integer",
+                        "description": "主题 ID；与 topic 二选一，给了就以它为准"
+                    },
+                    "days": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 365,
+                        "description": "事件窗口天数，默认 30；0 表示不限时间"
+                    }
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let name = take_str(&args, "topic");
+            let by_id = take_i64(&args, "topic_id");
+            let days = take_u32(&args, "days", 30, 0, 365) as i64;
+
+            let id = match by_id {
+                Some(id) => id,
+                None => {
+                    if name.is_empty() {
+                        return Err(ToolError::bad_args(
+                            "请给出 topic（主题名）或 topic_id 之一",
+                        ));
+                    }
+                    match crate::topics::find_by_name(ctx.pool, &name)
+                        .await
+                        .map_err(ToolError::upstream)?
+                    {
+                        Some((id, _)) => id,
+                        None => {
+                            return Ok(ToolOutput::json(
+                                json!({
+                                    "count": 0,
+                                    "note": format!(
+                                        "没有找到主题「{name}」。先用 list_topics 看有哪些主题，\
+                                         名字要与列表里的写法一致；这里不放宽成模糊匹配，\
+                                         因为张冠李戴的主题会给出一个看似合理却答错题的回答"
+                                    )
+                                })
+                                .to_string(),
+                            ))
+                        }
+                    }
+                }
+            };
+
+            let digest = match crate::topics::digest(ctx.pool, id, days).await {
+                Ok(d) => d,
+                // 名字查到了但 id 失效（并发删除）与直接给错 id 是同一种情况：
+                // 报成工具失败会让模型重试同一次，用 note 让它去 list_topics 更快
+                Err(e) if e == "主题不存在" => {
+                    return Ok(ToolOutput::json(
+                        json!({
+                            "count": 0,
+                            "note": format!("主题 #{id} 不存在，可能已被删除；先用 list_topics 确认")
+                        })
+                        .to_string(),
+                    ))
+                }
+                Err(e) => return Err(ToolError::upstream(e)),
+            };
+
+            let total_events = digest.events.len();
+            let events: Vec<Value> = digest
+                .events
+                .iter()
+                .take(TOPIC_EVENTS_LIMIT)
+                .map(|e| {
+                    json!({
+                        "id": e.id,
+                        "article_id": e.article_id,
+                        "entity": e.entity_name,
+                        "event_type": e.event_type,
+                        "event_date": e.display_date,
+                        "fact": e.fact,
+                        "sentiment": e.sentiment,
+                    })
+                })
+                .collect();
+
+            let theses: Vec<Value> = digest
+                .theses
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id,
+                        "statement": t.statement,
+                        "status": t.status,
+                        "confidence": t.confidence,
+                        "updated_at": t.updated_at,
+                    })
+                })
+                .collect();
+
+            let articles: Vec<Value> = digest
+                .articles
+                .iter()
+                .map(|a| {
+                    json!({
+                        "id": a.id,
+                        "title": a.title,
+                        "source": a.source_name,
+                        "published_at": a.published_at,
+                        // ai / manual：让人知道这条归属是模型标的还是自己勾的
+                        "tagged_by": a.source,
+                    })
+                })
+                .collect();
+
+            let mut out = json!({
+                "topic": {
+                    "id": digest.topic.id,
+                    "name": digest.topic.name,
+                    "definition": digest.topic.definition,
+                    "status": digest.topic.status,
+                    "industry": digest.topic.industry_name,
+                    "article_count": digest.topic.article_count,
+                    "event_count_30d": digest.topic.event_count_30d,
+                },
+                "window_days": days,
+                "event_count": total_events,
+                "events": events,
+                "thesis_count": theses.len(),
+                "theses": theses,
+                "article_count": articles.len(),
+                "articles": articles,
+            });
+
+            // 空结果的原因不止一种，分别说清：模型据此决定是换名字、放宽窗口还是宣布没内容
+            let mut notes: Vec<String> = Vec::new();
+            if digest.topic.definition.trim().is_empty() {
+                notes.push("该主题没有写定义，归属判断只能靠名字。".to_string());
+            }
+            if total_events == 0 {
+                notes.push(if days > 0 {
+                    format!("最近 {days} 天内这个主题下没有事件；可以调大 days 或不限时间再查")
+                } else {
+                    "这个主题下还没有任何事件".to_string()
+                });
+            } else if total_events > TOPIC_EVENTS_LIMIT {
+                notes.push(format!(
+                    "事件共 {total_events} 条，只返回最近 {TOPIC_EVENTS_LIMIT} 条"
+                ));
+            }
+            if digest.topic.article_count == 0 {
+                notes.push(
+                    "这个主题还没有归属文章，因此事件与论点都是空的——不是「查不到」，是还没接上"
+                        .to_string(),
+                );
+            }
+            if !notes.is_empty() {
+                out["note"] = json!(notes.join(" "));
+            }
+
+            Ok(ToolOutput::json(out.to_string()))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_fifteen_tools_and_unique_names() {
+    fn registry_has_eighteen_tools_and_unique_names() {
         let registry = default_registry().expect("默认工具集应能构造");
         let names = registry.names();
-        assert_eq!(names.len(), 15, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 18, "工具数量变化必须同步这条断言");
         for expected in [
             "list_recent_articles",
             "list_events",
@@ -823,10 +1094,13 @@ mod tests {
             "get_thesis_detail",
             "get_coverage",
             "search_notes",
+            "list_topics",
+            "topic_digest",
             "propose_thesis",
             "propose_evidence",
             "propose_coverage",
             "propose_thesis_patch",
+            "propose_topic",
             "scan_signals",
             "coverage_audit",
             "propose_event_fix",

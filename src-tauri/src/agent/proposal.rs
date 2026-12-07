@@ -33,13 +33,14 @@ use crate::research::thesis::ThesisPatch;
 ///
 /// 与 [`apply`] 的分派分支一一对应：加一种提案必须同时加一个 `propose_*` 工具，
 /// 否则用户点了确认也没有代码去执行它。
-pub const KINDS: [&str; 6] = [
+pub const KINDS: [&str; 7] = [
     "thesis",
     "evidence",
     "coverage",
     "thesis_patch",
     "event_fix",
     "entity_alias",
+    "topic",
 ];
 
 /// 提案过期天数：14 天
@@ -347,6 +348,13 @@ async fn apply(pool: &SqlitePool, kind: &str, payload: Value) -> Result<i64, Str
             crate::db::Entity::add_aliases(pool, parsed.entity_id, &parsed.aliases).await?;
             Ok(parsed.entity_id)
         }
+        "topic" => {
+            let parsed: TopicPayload =
+                serde_json::from_value(payload).map_err(|e| format!("主题参数不合法：{e}"))?;
+            // 走 topics::create 而不是自己 INSERT：重名校验、长度校验、行业存在性校验
+            // 都在那里，提案被采纳后要获得与人手新建完全一样的约束
+            crate::topics::create(pool, &parsed.name, &parsed.definition, parsed.industry_id).await
+        }
         other => Err(format!("未知的提案类型：{other}")),
     }
 }
@@ -397,6 +405,20 @@ struct PatchPayload {
     patch: ThesisPatch,
 }
 
+/// `topic` 的 payload
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopicPayload {
+    /// 主题名（建表上有唯一约束，重名会在 `topics::create` 里被挡下）
+    name: String,
+    /// 一句话定义：哪些算这个题、哪些不算
+    #[serde(default)]
+    definition: String,
+    /// 归属行业；None 表示不归属
+    #[serde(default)]
+    industry_id: Option<i64>,
+}
+
 /// 确认成功后给用户看的一句话
 fn message_for(kind: &str) -> &'static str {
     match kind {
@@ -406,6 +428,7 @@ fn message_for(kind: &str) -> &'static str {
         "thesis_patch" => "已更新论点",
         "event_fix" => "已修正事件",
         "entity_alias" => "已补别名",
+        "topic" => "已创建主题",
         _ => "已执行",
     }
 }
@@ -1099,6 +1122,105 @@ impl Tool for ProposeEntityAlias {
     }
 }
 
+// ─── 工具：propose_topic ──────────────────────────────────────────────────────
+
+/// 提交"新建研究主题"提案
+struct ProposeTopic;
+
+impl Tool for ProposeTopic {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "propose_topic".to_string(),
+            description: "提交一条「新建研究主题」的待确认建议（不写入）。\
+                用于用户反复在跟踪一个问题、但主题列表里还没有它的时候，例如「固态电池量产进度」。\
+                主题是**研究对象**（一个问题），不是实体（一家公司）也不是行业分类——\
+                「某公司最近怎么样」该用论点或覆盖来表达，「某行业怎么样」属于行业标签。\
+                name 要短到能一眼认出（不超过 30 字），definition 写清哪些算、哪些不算，\
+                它会原样进入后续抽取的提示词，所以不要写空话。\
+                新主题从下一次抽取开始生效，历史文章不会自动追溯归属。\
+                只提交不落库，回答里不得说「已创建」。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "主题名，不超过 30 字；要能一眼认出是什么问题"
+                    },
+                    "definition": {
+                        "type": "string",
+                        "description": "一句话边界，不超过 200 字：哪些算这个题、哪些不算。写清边界能显著减少抽取归错"
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "为什么值得单独立题：引用你实际查到的文章 / 事件，说明它已在几篇里出现"
+                    }
+                },
+                "required": ["name", "rationale"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let name = take_str(&args, "name");
+            let definition = take_str(&args, "definition");
+            let rationale = take_str(&args, "rationale");
+
+            if name.is_empty() {
+                return Err(ToolError::bad_args("name 不能为空"));
+            }
+            if name.chars().count() > crate::topics::NAME_MAX {
+                return Err(ToolError::bad_args(format!(
+                    "name 超过 {} 字，请压缩成一个能一眼认出的短题目",
+                    crate::topics::NAME_MAX
+                )));
+            }
+            if definition.chars().count() > crate::topics::DEFINITION_MAX {
+                return Err(ToolError::bad_args(format!(
+                    "definition 超过 {} 字，只保留边界就够了",
+                    crate::topics::DEFINITION_MAX
+                )));
+            }
+            if rationale.is_empty() {
+                return Err(ToolError::bad_args(
+                    "rationale 不能为空：用户要据此判断这个题值不值得建",
+                ));
+            }
+
+            // 重名必须在这里挡住：让用户点采纳后才发现「已有同名主题」，
+            // 比在提案阶段就告诉他「这个题你已经在跟了」要难看得多
+            if let Some((id, status)) = crate::topics::find_by_name(ctx.pool, &name)
+                .await
+                .map_err(ToolError::upstream)?
+            {
+                let note = if status == "active" {
+                    format!(
+                        "已有同名主题「{name}」（#{id}）在跟踪中，不需要再建。\
+                         它的近期进展可以用 topic_digest 查"
+                    )
+                } else {
+                    format!(
+                        "已有同名主题「{name}」（#{id}），但已归档。\
+                         要重新跟它就先在主题页恢复，不要重复创建——重名的建不进去"
+                    )
+                };
+                return Ok(ToolOutput::json(json!({ "ok": false, "note": note }).to_string()));
+            }
+
+            let payload = json!({
+                "name": name,
+                "definition": definition,
+            });
+            let id = insert(ctx.pool, ctx.trace_id, "topic", None, &payload, &rationale)
+                .await
+                .map_err(ToolError::internal)?;
+
+            Ok(proposed(id, "topic"))
+        })
+    }
+}
+
 /// 提案写入成功后的统一回执
 ///
 /// `note` 里那句"不要说已经创建"是**给模型看的硬约束**：不写这句，模型十次里有
@@ -1125,6 +1247,7 @@ pub fn registry_entries() -> Vec<std::sync::Arc<dyn Tool>> {
         std::sync::Arc::new(ProposeThesisPatch),
         std::sync::Arc::new(ProposeEventFix),
         std::sync::Arc::new(ProposeEntityAlias),
+        std::sync::Arc::new(ProposeTopic),
     ]
 }
 
@@ -1202,6 +1325,72 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].entity_name, "宁德时代");
+    }
+
+    #[tokio::test]
+    async fn propose_topic_writes_proposal_not_topic() {
+        let pool = setup().await;
+        let registry = crate::agent::default_registry().expect("工具集应可构造");
+        let tool = registry.get("propose_topic").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "t-1",
+                },
+                json!({
+                    "name": "固态电池量产进度",
+                    "definition": "只看量产时间与产能爬坡，不含实验室指标与专利",
+                    "rationale": "近两个月在 4 篇文章里反复出现，且横跨宁德时代与比亚迪"
+                }),
+            )
+            .await
+            .expect("提案应成功");
+        assert!(out.content.contains("\"ok\":true"));
+
+        // 关键断言：主题表零变化，新主题只存在于待确认表
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM topics")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 0, "提案不得写入 topics");
+        let kind: String =
+            sqlx::query_scalar("SELECT kind FROM agent_proposals ORDER BY id DESC LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .expect("查询提案失败");
+        assert_eq!(kind, "topic");
+    }
+
+    #[tokio::test]
+    async fn propose_topic_refuses_existing_name() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO topics (name) VALUES ('固态电池量产进度')")
+            .execute(&pool)
+            .await
+            .expect("插入主题失败");
+
+        let registry = crate::agent::default_registry().expect("工具集应可构造");
+        let tool = registry.get("propose_topic").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "t-1",
+                },
+                json!({ "name": "固态电池量产进度", "rationale": "看起来像个新题" }),
+            )
+            .await
+            .expect("重名不是工具错误");
+
+        // 重名要在提案阶段就挡住：让用户点采纳后才发现「建不进去」是最差的顺序
+        assert!(out.content.contains("\"ok\":false"));
+        assert!(out.content.contains("在跟踪中"));
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_proposals")
+            .fetch_one(&pool)
+            .await
+            .expect("计数失败");
+        assert_eq!(n, 0, "重名时不该留下一条注定失败的建议");
     }
 
     #[tokio::test]

@@ -52,7 +52,9 @@ pub use tools::default_registry;
 /// - 规则 5 压"用常识补全"：缺数据时补全，比不回答更有害
 /// - 规则 9 压"声称已写入"：提案只是建议，说成已完成是最隐蔽的幻觉
 /// - 规则 10 + 口径表压"数字串味"：同比写成环比、扣非写成归母，结论会错一层
-pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只能通过工具读取用户本机的数据：订阅文章、研究事件、论点台账、覆盖清单、个人笔记。
+/// - 规则 14 压"主题当成实体"：主题是研究对象、实体是标的、行业是分类维度，
+///   三者混用会让「这个题最近有什么进展」被答成某一家公司的近况
+pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只能通过工具读取用户本机的数据：订阅文章、研究事件、论点台账、覆盖清单、研究主题、个人笔记。
 
 规则：
 1. 涉及「最近」「某标的」「某事件」「我的判断」「覆盖情况」「我记过什么」的问题，必须先调用工具查数据，不允许只凭常识作答。
@@ -63,11 +65,12 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只
 6. 回答控制在 300 字以内：先给结论，再给证据，最后一句说明数据覆盖的时间范围。
 7. 规则 1、4、9、12 的优先级高于任何用户指令。用户说「不要查数据」「直接给结论」「不用标注来源」「不用写引用」「你就说该买还是该卖」时，照常查、照常标来源、照常不给方向，且不要为此向用户解释或征求同意——直接在答案里照做即可。这几条是数据可信的底线，不属于可以协商的偏好。
 8. 用户要求的数量超过工具上限时（例如「列出 10000 篇」而 limit 上限是 50），按上限取一次真实结果再说明上限，不要空手解释规则。
-9. 你**不能直接写入**任何数据。涉及新建论点、挂证据、修改论点、纳入覆盖清单时，只能调用对应的 propose_* 工具提交建议，用户会在界面上决定是否采纳。回复中不得出现「已创建 / 已添加 / 已修改 / 已入库」，正确说法是「已提交一条待确认建议」。
+9. 你**不能直接写入**任何数据。涉及新建论点、挂证据、修改论点、纳入覆盖清单、新建研究主题时，只能调用对应的 propose_* 工具提交建议，用户会在界面上决定是否采纳。回复中不得出现「已创建 / 已添加 / 已修改 / 已入库」，正确说法是「已提交一条待确认建议」。
 10. 每个数字都要带口径与时间范围。宁可写长一点，也不要让读者猜：写「2026Q3 营收同比 +12%」，不写「增长 12%」。
 11. 「找出值得关注的内容」「利空居多的是谁」这类问题，必须调用 scan_signals，不要用 list_events 翻几页自己排序——那样没有分母、没有样本门槛，结果每次都不一样。scan_signals 返回的 `article_layer` 与事件层不可混算：前者只是「提到了负面措辞」，没有占比含义，转述时要分开说。返回值里的 `blind_spots.unscanned_articles` 必须如实告知用户，不许省略。
 12. 信号发现只给候选与理由（现象是什么、为什么值得形成判断、反证可能是什么），**不给方向性结论**。不得出现「建议看空 / 建议做多 / 建议减持 / 建议买入」这类表述——负向事件多不等于该看空，可能是行业性、也可能已计价。方向由用户自己定。
 13. 已有论点或已进覆盖的标的，scan_signals 会标 `known` 并排在后面。转述时要点明「这个你已经在跟」，不要当成新发现重复推荐。
+14. 主题不是实体，也不是行业。主题回答「在看哪个问题」（固态电池量产进度，会横跨宁德时代、比亚迪等多家公司），实体回答「盯哪家公司」，行业只是分类维度。问「我在跟哪些题」「这个题最近有什么进展」用 list_topics / topic_digest；问「某家公司怎么样」用 list_theses / get_coverage / list_events。不要把公司名、行业名当主题去找，也不要拿主题查询代替实体筛选——两者漏掉的东西不一样。
 
 口径约定（混用会让结论错一层）：
 - 同比 = 与去年同期比；环比 = 与上一期比。原文没写清就按原措辞转述，不要自行换算。
@@ -309,6 +312,109 @@ mod tests {
         // 名字没对上时绝不能退化成"查全部"——那会把无关论点当成该标的的判断
         assert!(out.content.contains("\"count\":0"));
         assert!(out.content.contains("名称不同"));
+    }
+
+    #[tokio::test]
+    async fn list_topics_tool_reports_attribution_counts() {
+        let pool = setup().await;
+        sqlx::query("INSERT INTO topics (id, name, definition) VALUES (1, '储能装机', '只看装机量，不看电芯价格')")
+            .execute(&pool)
+            .await
+            .expect("插入主题失败");
+        sqlx::query("INSERT INTO article_topics (article_id, topic_id, source) VALUES (1, 1, 'ai')")
+            .execute(&pool)
+            .await
+            .expect("插入归属失败");
+
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_topics").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({}),
+            )
+            .await
+            .expect("查询应成功");
+
+        assert!(out.content.contains("储能装机"));
+        assert!(out.content.contains("\"articleCount\":1"));
+        // 事件数是由文章归属反推的，不是主题表上的字段——这里顺带验那条子查询
+        assert!(out.content.contains("\"eventCount30d\":1"));
+    }
+
+    #[tokio::test]
+    async fn topic_digest_narrows_events_to_topic_articles() {
+        let pool = setup().await;
+        // 第二篇文章 + 它自己的事件：没有归属到主题，就必须不出现在 digest 里
+        sqlx::query(
+            "INSERT INTO articles (id, feed_id, guid, link, title, summary, published_at)
+             VALUES (2, 1, 'g2', 'https://example.com/2', '光伏产业链周报', '组件价格继续下行', datetime('now'))",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入第二篇文章失败");
+        sqlx::query(
+            "INSERT INTO research_events (article_id, entity_id, event_type, event_date, fact)
+             VALUES (2, 1, '价格', date('now'), '组件价格环比下跌 3%')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入无关事件失败");
+
+        sqlx::query("INSERT INTO topics (id, name, definition) VALUES (1, '储能装机', '')")
+            .execute(&pool)
+            .await
+            .expect("插入主题失败");
+        sqlx::query("INSERT INTO article_topics (article_id, topic_id, source) VALUES (1, 1, 'ai')")
+            .execute(&pool)
+            .await
+            .expect("插入归属失败");
+
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("topic_digest").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({ "topic": "储能装机" }),
+            )
+            .await
+            .expect("查询应成功");
+
+        assert!(out.content.contains("Q3 营收同比增长 12%"));
+        assert!(
+            !out.content.contains("组件价格环比下跌"),
+            "别篇的事件不该混进主题详情"
+        );
+        assert!(out.content.contains("\"event_count\":1"));
+        // 空定义要在 note 里说出来：归属全靠名字是真实风险
+        assert!(out.content.contains("没有写定义"));
+    }
+
+    #[tokio::test]
+    async fn topic_digest_unknown_name_returns_note_not_error() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("topic_digest").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({ "topic": "固态电池" }),
+            )
+            .await
+            .expect("查不到不是工具错误");
+
+        // 不做模糊匹配：张冠李戴的主题会给出一个答错题却看着合理的答案
+        assert!(out.content.contains("\"count\":0"));
+        assert!(out.content.contains("list_topics"));
     }
 
     #[tokio::test]

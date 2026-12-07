@@ -431,6 +431,35 @@ pub async fn resolve_names(pool: &SqlitePool, names: &[String]) -> Result<Vec<i6
     Ok(out)
 }
 
+/// 按名称查单个主题（含已归档）
+///
+/// 与 [`resolve_names`] 的差别在范围：那个只认 active（抽取归属只该落到活跃主题上），
+/// 这个把归档的也算进来。原因是 `topics.name` 有唯一约束——拿一个已归档的名字去
+/// 创建必然失败，而那句 UNIQUE 报错对模型没有任何指导价值。这里把 status 一并返回，
+/// 调用方才能给出「已有同名主题（已归档），先恢复它」这种可执行的话。
+///
+/// # 返回值
+/// 命中时返回（主题 id，status）；没有同名主题时返回 None
+pub async fn find_by_name(
+    pool: &SqlitePool,
+    name: &str,
+) -> Result<Option<(i64, String)>, String> {
+    let want = name.trim();
+    if want.is_empty() {
+        return Ok(None);
+    }
+    let rows: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, name, status FROM topics")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("读取主题清单失败：{e}"))?;
+    // 与 resolve_names 同一套匹配规则：精确优先，再忽略英文大小写兜底
+    let hit = rows
+        .iter()
+        .find(|(_, n, _)| n == want)
+        .or_else(|| rows.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(want)));
+    Ok(hit.map(|(id, _, status)| (*id, status.clone())))
+}
+
 /// 取注入提示词用的主题清单（只取 active，按最近更新排）
 ///
 /// 按 `updated_at` 而不是 `event_count`：提示词的目的是压住同义扩张，

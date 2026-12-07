@@ -156,6 +156,8 @@ export function proposalKindLabel(kind: string): string {
       return '修正事件'
     case 'entity_alias':
       return '补别名'
+    case 'topic':
+      return '新建主题'
     default:
       return kind
   }

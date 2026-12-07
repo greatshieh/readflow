@@ -279,6 +279,9 @@
                       给「{{ p.entityName || `#${p.payload.entityId}` }}」补
                       {{ (p.payload.aliases || []).join('、') }}
                     </p>
+                    <p v-else-if="p.kind === 'topic'" class="ad-pr-main">
+                      新建主题「{{ p.payload.name }}」
+                    </p>
                     <p v-else class="ad-pr-main">
                       {{ p.payload.patch?.reason || '（未写变更理由）' }}
                     </p>
@@ -324,6 +327,18 @@
                       <template v-else-if="p.kind === 'entity_alias'">
                         <div><dt>实体</dt><dd>#{{ p.payload.entityId }}</dd></div>
                         <div><dt>新增</dt><dd>{{ (p.payload.aliases || []).join('、') }}</dd></div>
+                      </template>
+                      <template v-else-if="p.kind === 'topic'">
+                        <div>
+                          <dt>定义</dt>
+                          <dd :class="{ 'is-warn': !p.payload.definition }">
+                            {{ p.payload.definition || '未写——以后抽取只能靠名字判断归属' }}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>生效</dt>
+                          <dd>从下次抽取起，历史文章不追溯归属</dd>
+                        </div>
                       </template>
                       <template v-else>
                         <div><dt>论点</dt><dd>#{{ p.payload.id }}</dd></div>
@@ -786,6 +801,12 @@ const proposalGroups = computed<ProposalGroup[]>(() => {
       title: '补别名',
       hint: '别名会立刻影响后续抽取与事件归属，确认前先想清楚它是不是同一个东西。',
       items: pick((p) => p.kind === 'entity_alias'),
+    },
+    {
+      key: 'topic',
+      title: '新建主题',
+      hint: '主题是「在看哪个问题」，不是一家公司。定义写不清，以后抽取就会把无关文章归进来。',
+      items: pick((p) => p.kind === 'topic'),
     },
   ]
   return groups.filter((g) => g.items.length > 0)
