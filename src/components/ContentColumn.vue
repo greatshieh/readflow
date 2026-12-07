@@ -40,7 +40,9 @@
       <div class="content-head">
         <h1 class="content-title">{{ selectedArticle.title }}</h1>
         <div class="content-meta">
-          <span class="content-source">{{ getFeedName(selectedArticle.feed_id) }}</span>
+          <!-- 来源名：自填来源优先（手动收录的公告 / 纪要），否则回退到订阅源名。
+               手动条目的归属源统一是「手动收录」，只显示它等于把用户填的来源丢了 -->
+          <span class="content-source">{{ selectedArticle.source_name || getFeedName(selectedArticle.feed_id) }}</span>
           <span class="content-time">{{ formatFullDate(selectedArticle.published_at) }}</span>
           <span class="content-author" v-if="selectedArticle.author">· {{ selectedArticle.author }}</span>
         </div>

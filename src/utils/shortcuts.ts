@@ -49,6 +49,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   // ---- 订阅 ----
   { keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9'], display: '1 – 9', label: '跳到第 N 个订阅源', group: '订阅' },
   { keys: ['o'], display: 'O', label: '新增订阅', group: '订阅' },
+  { keys: ['c'], display: 'C', label: '收录材料（粘贴文本建一条文章）', group: '订阅' },
   { keys: ['r'], display: 'R', label: '刷新全部订阅源', group: '订阅' },
 
   // ---- 文章 ----

@@ -112,6 +112,12 @@ pub struct Article {
     pub content: String,
     /// 作者（可选）
     pub author: Option<String>,
+    /// 来源名（用户自填，空串 = 用订阅源名称）
+    ///
+    /// 手动收录的条目没有"订阅源即媒体"这层身份，用户贴进来的往往是公告、政策文件、
+    /// 访谈记录，其来源（哪个部门 / 哪家机构）与 RSS 源名不是一回事，故单独一列。
+    /// 为空的 RSS 文章一律落空串，展示层回退到 `feeds.name`，不影响既有语义。
+    pub source_name: String,
     /// 发布时间（可选：部分 feed 不提供，此时排序时排在末尾）
     pub published_at: Option<DateTime<Utc>>,
     /// 是否已读
@@ -2997,6 +3003,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             summary TEXT DEFAULT '',
             content TEXT DEFAULT '',
             author TEXT DEFAULT '',
+            /** 来源名（用户自填；空串 = 回退到 feeds.name）。手动收录条目用它承载
+                「工信部公告」「某场访谈」这类订阅源表达不了的来源身份 */
+            source_name TEXT NOT NULL DEFAULT '',
             published_at DATETIME,
             is_read INTEGER DEFAULT 0,
             read_progress REAL NOT NULL DEFAULT 0,
@@ -4498,6 +4507,46 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
 // ─── Feed CRUD ────────────────────────────────────────────────────────────────
 
 impl Feed {
+    /// 手动收录条目的归属源地址（表级 UNIQUE 保证库里最多一行）
+    ///
+    /// 为什么仍然塞进 `feeds` 而不是另起一套表：手动条目要和 RSS 文章走**同一条**
+    /// 评分 / 抽取 / 周期报告管线，而这条管线的入口条件全是「按 feed_id 关联 feeds」。
+    /// 另建表就得在每个查询里 union，代价远高于多一行所谓"假源"。
+    ///
+    /// 这条 url 不可抓取，刷新流程按 scheme 跳过（见 [`Self::is_fetchable`]），
+    /// 侧栏也不展示（前端按同一常量过滤）。
+    pub const MANUAL_URL: &'static str = "manual://inbox";
+
+    /// 手动收录源的显示名
+    pub const MANUAL_NAME: &'static str = "手动收录";
+
+    /// 这个源的地址是否值得抓取
+    ///
+    /// 只放行 http/https：`manual://` 是本地伪地址，抓它必然失败并写 `last_error`，
+    /// 把一条"源坏了"的假故障长期钉在库和界面上。顺带也挡掉 `file://` 之类
+    /// 用户手抖贴进来的东西——它们同样没有抓取意义。
+    pub fn is_fetchable(url: &str) -> bool {
+        let lower = url.trim().to_ascii_lowercase();
+        lower.starts_with("http://") || lower.starts_with("https://")
+    }
+
+    /// 取（必要时创建）手动收录源，返回其 ID
+    ///
+    /// 幂等：用 `INSERT OR IGNORE` + 表级 `UNIQUE(url)`，并发调用也只会有一行。
+    pub async fn ensure_manual(pool: &SqlitePool) -> Result<i64, String> {
+        sqlx::query("INSERT OR IGNORE INTO feeds (name, url, folder_id) VALUES (?, ?, 0)")
+            .bind(Self::MANUAL_NAME)
+            .bind(Self::MANUAL_URL)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("创建手动收录源失败：{e}"))?;
+        sqlx::query_scalar::<_, i64>("SELECT id FROM feeds WHERE url = ? LIMIT 1")
+            .bind(Self::MANUAL_URL)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("读取手动收录源失败：{e}"))
+    }
+
     /// 添加新的订阅源
     ///
     /// # 参数
@@ -5147,6 +5196,120 @@ impl Article {
         // COUNT 结果一定存在一行，故用 fetch_one 而非 fetch_optional
         let row = q.fetch_one(pool).await.map_err(|e| e.to_string())?;
         Ok(row.get("cnt"))
+    }
+
+    /// 手动收录：把一段粘贴进来的文本建成一条文章（模块 5）
+    ///
+    /// 为什么不做全文抓取：v1 只负责"把用户手上的材料搬进库"。抓网页要处理反爬、
+    /// 编码、正文提取，任何一环坏掉都会让"收录"变成不可用的入口；而研究场景下的
+    /// 一手材料（内部纪要、PDF 转出的文字）本来就在本地，不需要抓。
+    ///
+    /// 入库后与 RSS 文章完全同权：同一张 `articles` 表、同一个 `feed_id` 关联、
+    /// 同一条评分 / 抽取 / 周期报告管线。区别只在两处：
+    /// 1. 归属 [`Feed::MANUAL_URL`] 这个不可抓取的伪源；
+    /// 2. 可带用户自填的 `source_name`（订阅源名表达不了的来源身份）。
+    ///
+    /// 去重：`guid` 由「标题 + 正文」的哈希生成，同一份材料贴两次不会产生两条。
+    /// 不掺时间戳——掺了就等于放弃幂等，用户手抖重复贴入是最常见的重复来源。
+    ///
+    /// # 参数
+    /// * `pool` - 数据库连接池
+    /// * `title` - 标题（去空白后必须非空，≤ 200 字）
+    /// * `body` - 正文纯文本（去空白后必须非空，≤ 20 万字）
+    /// * `link` - 原文链接（可空；只存不抓，非 http(s) 一律落空串）
+    /// * `source_name` - 来源名（可空，≤ 60 字；空表示展示为「手动收录」）
+    ///
+    /// # 返回值
+    /// 文章 ID；命中已存在的同内容条目时返回既有 ID
+    ///
+    /// # 错误
+    /// 标题 / 正文为空、超长，或读写失败时返回错误信息
+    pub async fn create_manual(
+        pool: &SqlitePool,
+        title: &str,
+        body: &str,
+        link: &str,
+        source_name: &str,
+    ) -> Result<i64, String> {
+        let title = title.trim();
+        let body = body.trim();
+        if title.is_empty() {
+            return Err("标题不能为空".to_string());
+        }
+        if body.is_empty() {
+            return Err("正文不能为空".to_string());
+        }
+        // 上限卡在"人写的一份材料"量级：越过它基本是误贴了整本书或日志文件，
+        // 静默截断会让用户以为存全了，所以明确报错而不是偷偷裁掉
+        if title.chars().count() > 200 {
+            return Err("标题过长（上限 200 字）".to_string());
+        }
+        if body.chars().count() > 200_000 {
+            return Err("正文过长（上限 20 万字）".to_string());
+        }
+        let source_name = source_name.trim();
+        if source_name.chars().count() > 60 {
+            return Err("来源名过长（上限 60 字）".to_string());
+        }
+        // 只存不抓，但仍要校验 scheme：贴进来的 `javascript:` 会被渲染成可点链接
+        let link = crate::util::sanitize_url(link);
+        let link = if link == "#" { String::new() } else { link };
+
+        // 段落化：粘贴内容是纯文本，先转义再包 `<p>`，空行分段、单换行留 `<br>`。
+        // 不能直接把用户文本当 HTML 入库——那是把 XSS 与排版破坏一起收下
+        let content = plain_text_to_html(body);
+        let summary = summarize_plain(body, 180);
+
+        let guid = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            title.hash(&mut h);
+            body.hash(&mut h);
+            format!("manual-{:016x}", h.finish())
+        };
+
+        let feed_id = Feed::ensure_manual(pool).await?;
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        let res = sqlx::query(
+            "INSERT OR IGNORE INTO articles \
+             (feed_id, guid, link, title, summary, content, author, source_name, published_at) \
+             VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)",
+        )
+        .bind(feed_id)
+        .bind(&guid)
+        .bind(&link)
+        .bind(title)
+        .bind(&summary)
+        .bind(&content)
+        .bind(source_name)
+        .bind(Utc::now())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("收录失败：{e}"))?;
+
+        let id = if res.rows_affected() == 0 {
+            // 同内容已在库（同一份材料贴过两次）：返回既有 ID，不重复计数
+            let existing = sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM articles WHERE feed_id = ? AND guid = ? LIMIT 1",
+            )
+            .bind(feed_id)
+            .bind(&guid)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| format!("读取已收录条目失败：{e}"))?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            return Ok(existing);
+        } else {
+            res.last_insert_rowid()
+        };
+        // 未读数与文章同事务提交：分开写会出现"文章在列表里、未读数没涨"的中间态
+        sqlx::query("UPDATE feeds SET unread_count = unread_count + 1 WHERE id = ?")
+            .bind(feed_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("更新未读数失败：{e}"))?;
+        tx.commit().await.map_err(|e| e.to_string())?;
+        Ok(id)
     }
 
     /// 根据 ID 获取单篇文章
@@ -7236,6 +7399,76 @@ pub async fn retention_policy(pool: &SqlitePool) -> Result<RetentionPolicy, Stri
         unread_days,
         keep_referenced: true,
     })
+}
+
+// ─── 手动收录的文本处理 ───────────────────────────────────────────────────────
+
+/// 把粘贴的纯文本转成可入库的 HTML（分段 + 转义）
+///
+/// 规则刻意做得笨：空行分段、单换行 `<br>`，先转义再拼标签。
+/// 不做 Markdown 解析——粘贴进来的多是公告、纪要原文，用户期待的是"照原样存"，
+/// 猜标记语法反而会把 `*`、`#` 这类原文符号吃掉。
+///
+/// 最后仍走一遍 [`crate::rss::sanitize_html`]：本条路径只产出 `<p>` / `<br>`，
+/// 消毒是同一条"凡入库 HTML 必过白名单"的约定，不因来源可信就破例。
+///
+/// # 参数
+/// * `text` - 用户粘贴的纯文本
+///
+/// # 返回值
+/// 入库用 HTML；`text` 为空时返回空串
+fn plain_text_to_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 32);
+    for para in text.split("\n\n") {
+        let para = para.trim();
+        if para.is_empty() {
+            continue;
+        }
+        let inner = para
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(crate::util::html_escape)
+            .collect::<Vec<_>>()
+            .join("<br>");
+        if !inner.is_empty() {
+            out.push_str("<p>");
+            out.push_str(&inner);
+            out.push_str("</p>");
+        }
+    }
+    crate::rss::sanitize_html(&out)
+}
+
+/// 从纯文本截出一段摘要（折叠空白，按字符数截断）
+///
+/// 摘要参与实体评分与列表展示，必须是单行连续文本：正文里的换行与缩进在列表里
+/// 会被 CSS 折成一团空白，先折叠再截断才和 RSS 文章的 summary 同质。
+///
+/// # 参数
+/// * `text` - 原始纯文本
+/// * `max_chars` - 摘要上限（字符数，不是字节）
+///
+/// # 返回值
+/// 单行摘要；超出部分丢弃，末尾不加省略号（列表自带截断样式）
+fn summarize_plain(text: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(max_chars);
+    let mut last_space = false;
+    for c in text.chars() {
+        if out.chars().count() >= max_chars {
+            break;
+        }
+        if c.is_whitespace() {
+            if !last_space && !out.is_empty() {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(c);
+            last_space = false;
+        }
+    }
+    out.trim_end().to_string()
 }
 
 // ─── 文章智能评分 ─────────────────────────────────────────────────────────────
@@ -9953,5 +10186,162 @@ mod tests {
                 .expect("查询计数失败");
         assert_eq!(u1, 1, "源 1 的未读数应减一");
         assert_eq!(u2, 1, "源 2 的未读数不受影响");
+    }
+
+    // ─── 手动收录（模块 5）──────────────────────────────────────────────────
+
+    /// 建内存库（含全量建表语句），不预置任何订阅源
+    async fn setup_manual() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        create_tables(&pool).await.expect("建表失败");
+        pool
+    }
+
+    /// 收录：归属手动源、来源名落库、未读数 +1、派生字段（摘要 / 正文）齐备
+    #[tokio::test]
+    async fn create_manual_stores_source_identity_and_counts_unread() {
+        let pool = setup_manual().await;
+        let id = Article::create_manual(
+            &pool,
+            "低空经济试点通知",
+            "第一段第一行。\n同一段的第二行。\n\n第二段，含 <script>alert(1)</script> 与 & 符号。",
+            "https://example.com/notice",
+            "工信部",
+        )
+        .await
+        .expect("收录失败");
+
+        let row = sqlx::query(
+            "SELECT a.title, a.source_name, a.link, a.content, a.summary, a.is_read, f.url AS feed_url \
+             FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("查询失败");
+
+        assert_eq!(row.get::<String, _>("source_name"), "工信部");
+        assert_eq!(row.get::<String, _>("feed_url"), Feed::MANUAL_URL);
+        assert_eq!(row.get::<String, _>("link"), "https://example.com/notice");
+        assert_eq!(row.get::<i64, _>("is_read"), 0, "收录的文章应是未读");
+        let content: String = row.get("content");
+        assert!(
+            content.contains("<p>第一段第一行。<br>同一段的第二行。</p>"),
+            "空行分段、段内换行保留为 <br>: {content}"
+        );
+        assert!(
+            content.contains("<p>第二段"),
+            "空行应切出第二段: {content}"
+        );
+        assert!(
+            !content.contains("<script"),
+            "粘贴内容必须转义，不能当 HTML 收下: {content}"
+        );
+        let summary: String = row.get("summary");
+        assert!(summary.contains("第一段"), "摘要应取正文开头: {summary}");
+        assert!(!summary.contains('\n'), "摘要必须是单行: {summary:?}");
+
+        let unread: i64 = sqlx::query_scalar("SELECT unread_count FROM feeds WHERE url = ?")
+            .bind(Feed::MANUAL_URL)
+            .fetch_one(&pool)
+            .await
+            .expect("查询未读数失败");
+        assert_eq!(unread, 1, "收录后手动源未读数应 +1");
+    }
+
+    /// 同一份材料贴两次只留一条，且第二次返回既有 ID
+    ///
+    /// 去重键是「标题 + 正文」的哈希，不掺时间：手抖重复贴入是最常见的重复来源。
+    #[tokio::test]
+    async fn create_manual_is_idempotent_for_identical_content() {
+        let pool = setup_manual().await;
+        let first = Article::create_manual(&pool, "纪要", "同一段正文", "", "")
+            .await
+            .expect("首次收录失败");
+        let second = Article::create_manual(&pool, "纪要", "同一段正文", "", "")
+            .await
+            .expect("二次收录失败");
+        assert_eq!(first, second, "同内容应返回既有 ID");
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(count, 1, "不应产生第二条");
+        let unread: i64 = sqlx::query_scalar("SELECT unread_count FROM feeds WHERE url = ?")
+            .bind(Feed::MANUAL_URL)
+            .fetch_one(&pool)
+            .await
+            .expect("查询未读数失败");
+        assert_eq!(unread, 1, "去重命中时不该再次计数");
+    }
+
+    /// 收录后立刻参与实体评分：命中关注实体的文章应得到正分
+    ///
+    /// 这条是模块 5 的验收要点「能评分」的最小可判定版本：手动条目若被
+    /// 评分管线漏掉（例如 feed 关联不上、或评分只跑 RSS 批次），本断言会红。
+    #[tokio::test]
+    async fn manual_article_gets_entity_score() {
+        let pool = setup_manual().await;
+        sqlx::query("INSERT INTO entities (name, entity_type) VALUES ('核聚变', 'industry')")
+            .execute(&pool)
+            .await
+            .expect("插入实体失败");
+        let id = Article::create_manual(&pool, "核聚变招标", "主机招标量同比翻倍", "", "")
+            .await
+            .expect("收录失败");
+
+        batch_score_entities(&pool, vec![id])
+            .await
+            .expect("评分失败");
+        let score: Option<i64> = sqlx::query_scalar("SELECT entity_score FROM articles WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("查询评分失败");
+        assert_eq!(score, Some(20), "标题命中 1 个实体应得 20 分");
+    }
+
+    /// 空标题 / 空正文不收：它们是"误点提交"，不是材料
+    #[tokio::test]
+    async fn create_manual_rejects_empty_fields() {
+        let pool = setup_manual().await;
+        assert!(Article::create_manual(&pool, "  ", "正文", "", "").await.is_err());
+        assert!(Article::create_manual(&pool, "标题", " \n ", "", "").await.is_err());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM articles")
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(count, 0, "校验失败不该留下半条记录");
+    }
+
+    /// 只有 http(s) 的源才值得抓：手动伪源与其它 scheme 一律跳过
+    ///
+    /// 这条守的是刷新流程：`manual://inbox` 若被当成普通源去抓，每轮刷新都会
+    /// 写一次 `last_error`，界面上从此长期挂着一个修不好的"源坏了"。
+    #[test]
+    fn is_fetchable_only_allows_http_and_https() {
+        assert!(Feed::is_fetchable("https://example.com/feed.xml"));
+        assert!(Feed::is_fetchable("HTTP://example.com/feed"));
+        assert!(!Feed::is_fetchable(Feed::MANUAL_URL));
+        assert!(!Feed::is_fetchable("file:///etc/passwd"));
+        assert!(!Feed::is_fetchable(""));
+    }
+
+    /// 手动源幂等：反复调用只有一行
+    #[tokio::test]
+    async fn ensure_manual_is_idempotent() {
+        let pool = setup_manual().await;
+        let a = Feed::ensure_manual(&pool).await.expect("首次创建失败");
+        let b = Feed::ensure_manual(&pool).await.expect("再次创建失败");
+        assert_eq!(a, b, "同一 URL 应复用同一行");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM feeds WHERE url = ?")
+            .bind(Feed::MANUAL_URL)
+            .fetch_one(&pool)
+            .await
+            .expect("查询失败");
+        assert_eq!(count, 1);
     }
 }

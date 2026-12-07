@@ -351,6 +351,19 @@ function openAddFeed() {
 }
 
 /**
+ * 派发「打开收录材料弹窗」意图
+ *
+ * 与 {@link openAddFeed} 同构：弹窗挂在 `FeedPanel` 里，开关是它的局部状态。
+ * 收录（粘贴一段材料）与添加订阅（接一条源头）是两个动作，键位也分开：
+ * `o` = 订阅，`c` = 收录。
+ *
+ * @returns 无返回值；副作用为派发 `open-collect` 事件
+ */
+function openCollect() {
+  window.dispatchEvent(new CustomEvent('open-collect'))
+}
+
+/**
  * 加载更多文章（按当前列表长度继续向后取）
  *
  * @returns 无返回值
@@ -520,6 +533,7 @@ async function moveSelection(delta: number) {
 const ACTIONS: Record<string, () => void> = {
   // ---- 订阅 ----
   o: openAddFeed,
+  c: openCollect,
   r: () => void feedsStore.refreshFeeds(),
   // ---- 文章 ----
   n: () => void moveSelection(1),

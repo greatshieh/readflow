@@ -176,8 +176,15 @@ const toastStore = useToastStore()
 const ctxMenu = useContextMenuStore()
 const modalStore = useModalStore()
 
-/** 来源名称：订阅源列表里查不到时退回 `Feed {id}`，保证不出现空白来源 */
+/** 来源名称：用户自填的来源优先（手动收录），其次订阅源名
+ *
+ * 手动收录条目的归属源是「手动收录」，但用户常常填了更具体的来源
+ * （「工信部公告」「某场访谈」）。那份自填值才是他要的信息，
+ * 回退顺序写反就会让所有手动条目都显示成同一个「手动收录」。
+ */
 const feedName = computed<string>(() => {
+  const own = (props.article.source_name || '').trim()
+  if (own) return own
   const feed = feedsStore.feeds.find((f) => f.id === props.article.feed_id)
   return feed ? feed.name : `Feed ${props.article.feed_id}`
 })

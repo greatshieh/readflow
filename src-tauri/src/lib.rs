@@ -399,6 +399,7 @@ pub fn run() {
             article_bookmark,
             articles_unread_count,
             articles_search,
+            articles_create_manual,
             article_preference_set,
             highlights_list,
             highlights_create,
@@ -1384,6 +1385,51 @@ async fn article_tags_set(article_id: i64, tag_ids: Vec<i64>) -> Result<(), Stri
 async fn articles_search(query: String, limit: i64) -> Result<Vec<Article>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::search_articles(&pool, &query, limit).await
+}
+
+/// 手动收录一段文本为文章（模块 5）
+///
+/// 入库后与 RSS 文章同权：立刻按当前启用实体算一次 `entity_score`，
+/// 之后的研究提取 / 周期报告不再需要任何特殊分支——它们只看评分与发布时间。
+///
+/// 刻意**不**跑过滤规则（`FilterRule`）：规则的语义是"自动进来的一堆内容里，
+/// 哪些我暂时不想看"（按源、按关键词、按分组自动隐藏）。手动收录是用户主动、
+/// 单条、有意识地把一份材料放进来，再让规则把它藏掉属于净损失。
+///
+/// # 参数
+/// * `title` - 标题（必填）
+/// * `body` - 正文纯文本（必填）
+/// * `link` - 原文链接（可选，不抓取）
+/// * `source_name` - 来源名（可选）
+///
+/// # 返回值
+/// 文章 ID（同内容重复收录时返回既有 ID）
+///
+/// # 错误
+/// 标题 / 正文为空或超长、数据库写入失败时返回错误信息
+/// （评分失败不算错误：文章已经存下，评分是后台可重算的派生数据）
+#[tauri::command]
+async fn articles_create_manual(
+    title: String,
+    body: String,
+    link: Option<String>,
+    source_name: Option<String>,
+) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let id = db::Article::create_manual(
+        &pool,
+        &title,
+        &body,
+        link.as_deref().unwrap_or(""),
+        source_name.as_deref().unwrap_or(""),
+    )
+    .await?;
+    // 只对新增的这一条评分：全量重算在收录路径上没有必要（几条新文不能改变别人的分数，
+    // 而实体增删改后的回退由既有的 `recommend_feed` / `score_articles` 全量路径负责）
+    if let Err(e) = db::batch_score_entities(&pool, vec![id]).await {
+        eprintln!("收录后评分失败（文章已入库，可稍后重算）: {e}");
+    }
+    Ok(id)
 }
 
 /// 为缺失图标的存量订阅源回填兜底图标

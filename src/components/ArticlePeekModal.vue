@@ -241,8 +241,10 @@ const truncated = ref(false)
 /** 弹窗标题（无障碍播报；视觉标题在正文里） */
 const modalTitle = computed(() => article.value?.title || current.value?.title || '文章速览')
 
-/** 来源名：按 feed_id 查订阅源；查不到时退回列表里的快照 */
+/** 来源名：自填来源优先（手动收录），其次按 feed_id 查订阅源，最后退回列表快照 */
 const feedName = computed(() => {
+  const own = (article.value?.source_name || '').trim()
+  if (own) return own
   const id = article.value?.feed_id ?? current.value?.feedId
   const feed = feedsStore.feeds.find((f) => f.id === id)
   return feed?.name || current.value?.feedName || '来源未知'

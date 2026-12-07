@@ -173,6 +173,15 @@
         <button class="tool-btn tool-text" title="完成（Esc）" @click="exitSelectMode">完成</button>
       </template>
       <template v-else>
+      <button class="tool-btn" @click="showCollect = true" title="收录材料（C）">
+        <!-- 托盘向下箭头：与「添加订阅」的加号区分——那是"接一条源头进来"，
+             这是"把手上的一份材料放进来"，方向相反，不该用同一个图标 -->
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+          <polyline points="8 10 12 14 16 10"></polyline>
+          <line x1="12" y1="4" x2="12" y2="14"></line>
+        </svg>
+      </button>
       <button class="tool-btn" @click="showAdd = true" title="添加订阅">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -263,6 +272,11 @@ backdrop-filter 又使 position:fixed 退化为 absolute —— 两者叠加会
     <!-- 添加订阅弹窗：地址 + 可选标题 + 分组（showAdd 为 true 即打开） -->
     <FeedAddModal :open="showAdd" @close="showAdd = false" />
 
+    <!-- 收录材料弹窗：粘贴文本建一条文章（showCollect 为 true 即打开）。
+         收录成功后的副作用（未读数、当前列表、可点「查看」的提示）由本组件
+         编排——只有这里知道"用户此刻在看哪个源"。 -->
+    <ManualCollectModal :open="showCollect" @close="showCollect = false" @saved="onCollected" />
+
     <!-- 过滤规则管理弹窗：由底部「过滤规则」按钮打开 -->
     <RulesModal :open="showRules" @close="showRules = false" />
     <!-- 智能摘要弹窗：由「更多 → 智能摘要」打开，点击其中的文章直接跳去阅读 -->
@@ -312,16 +326,19 @@ import { useFeedsStore } from '@/stores/feeds'
 import { useArticlesStore } from '@/stores/articles'
 import { useTagsStore, tagColorVar } from '@/stores/tags'
 import { useModalStore } from '@/stores/modal'
+import { useToastStore } from '@/stores/toast'
 import { useUiStore } from '@/stores/ui'
 import RulesModal from './RulesModal.vue'
 import DigestModal from './DigestModal.vue'
 import InsightsModal from './InsightsModal.vue'
 import FeedListItem from './FeedListItem.vue'
 import FeedAddModal from './FeedAddModal.vue'
+import ManualCollectModal from './ManualCollectModal.vue'
 import FeedManageModal from './FeedManageModal.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import { useContextMenuStore } from '@/stores/contextMenu'
 import { CTX_ICONS } from '@/utils/ctxIcons'
+import { isManualFeedUrl } from '@/utils/manualFeed'
 import SelectCapsule from './SelectCapsule.vue'
 import SelectionBox from './SelectionBox.vue'
 import AppLogo from './AppLogo.vue'
@@ -408,6 +425,8 @@ const feedsStore = useFeedsStore()
 const modalStore = useModalStore()
 /** UI 状态 store：实体关系图菜单项要切主屏视图 */
 const uiStore = useUiStore()
+/** 轻提示 store：收录成功后给一条带「查看」的提示（不打断、可直达） */
+const toastStore = useToastStore()
 
 /**
  * 文章 store 实例
@@ -757,10 +776,14 @@ const progressText = computed(() => {
  * @returns 过滤后的 Feed 数组；无关键字时为 feedsStore.feeds 本身
  */
 const filteredFeeds = computed(() => {
+  // 「手动收录」是伪源：文章归属它，但它不是一条订阅。出现在订阅树里会有两个后果——
+  // 用户以为自己订了什么东西、右键菜单允许把它删掉（删了就级联删掉所有手动条目）。
+  // 过滤放在最外层：分组、未读汇总、全选、批量移动都以本 computed 为源，一处过滤全链路生效。
+  const visible = feedsStore.feeds.filter((f: Feed) => !isManualFeedUrl(f.url))
   if (searchQuery.value) {
-    return feedsStore.feeds.filter((f: Feed) => f.name.toLowerCase().includes(searchQuery.value.toLowerCase()))
+    return visible.filter((f: Feed) => f.name.toLowerCase().includes(searchQuery.value.toLowerCase()))
   }
-  return feedsStore.feeds
+  return visible
 })
 
 /**
@@ -931,6 +954,13 @@ function onTagClick(tagId: number) {
  * 宿主只负责开关；表单状态也在弹窗内，「取消」直接丢弃副本。
  */
 const showAdd = ref(false)
+
+/**
+ * 收录材料弹窗是否打开
+ *
+ * 与 `showAdd` 同构：宿主只管开关，表单与忙碌态在弹窗内自持。
+ */
+const showCollect = ref(false)
 
 /**
  * 新建文件夹
@@ -1138,6 +1168,42 @@ function handleOpenAddFeed() {
 }
 
 /**
+ * 响应「打开收录弹窗」请求（`c` 快捷键 / 命令面板入口）
+ *
+ * 与 `open-add-feed` 同一套机制：弹窗是本组件的局部状态，派发方够不着。
+ * 防重同样由 `App.vue` 的弹窗守卫负责，不必在这里判。
+ *
+ * @returns 无返回值
+ * @副作用 置位 showCollect
+ */
+function handleOpenCollect() {
+  showCollect.value = true
+}
+
+/**
+ * 收录成功后的编排
+ *
+ * 三件事的顺序有讲究：
+ * 1. 先重载订阅源：未读数与"手动收录"源都由后端重算，本地猜不出来；
+ * 2. 再重载当前列表（按用户此刻选中的源，不是"全部"）：强行切到全部会把
+ *    用户从正在看的源里拽走，而收录本身不该改变他的位置。新条目在单源视图下
+ *    不出现是**正确**的——它不属于那个源；
+ * 3. 最后给一条带「查看」的提示：收录是"先存下、稍后再看"的动作，多数人不想
+ *    立刻被弹进阅读页，但需要一个直达入口。
+ *
+ * @param id - 新文章 ID
+ * @returns 无返回值
+ * @副作用 重载 feeds / articles，并弹出含「查看」动作的提示
+ */
+async function onCollected(id: number) {
+  await feedsStore.loadFeeds()
+  await articlesStore.loadArticles(feedsStore.selectedFeed?.id ?? null)
+  toastStore.show('已收录，可在全部文章里找到', {
+    action: { label: '查看', onClick: () => void articlesStore.selectArticle(id) },
+  })
+}
+
+/**
  * 响应 `reveal-in-list`：把目标订阅源滚进视野、把胶囊滑过去、播一次定位脉冲
  *
  * 派发方是 `utils/navigateToArticle`（研究工作台 / 实体仪表盘 / 命令面板共用）。
@@ -1204,6 +1270,7 @@ onMounted(() => {
   window.addEventListener('toggle-feed-panel', handleToggleFeedPanel)
   window.addEventListener('reveal-in-list', onRevealInList)
   window.addEventListener('open-add-feed', handleOpenAddFeed)
+  window.addEventListener('open-collect', handleOpenCollect)
 
   // 列表内容是异步到达的（feeds/folders 都走 invoke），首帧没有条目可测量。
   // watch 选中态而非一次性调用：无论是挂载时的首绘、还是启动即带选中态的恢复场景，
@@ -1298,6 +1365,7 @@ onUnmounted(() => {
   window.removeEventListener('toggle-feed-panel', handleToggleFeedPanel)
   window.removeEventListener('reveal-in-list', onRevealInList)
   window.removeEventListener('open-add-feed', handleOpenAddFeed)
+  window.removeEventListener('open-collect', handleOpenCollect)
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onDocKeydown)
 })

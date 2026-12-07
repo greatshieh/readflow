@@ -858,7 +858,8 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
 
 /// 读取一篇文章的来源身份（媒体名 + 发布日期）
 ///
-/// `source_name` 取值优先级：`feeds.name`（订阅源即媒体）→ `articles.author` → 空串。
+/// `source_name` 取值优先级：`articles.source_name`（用户自填，手动收录才有）
+/// → `feeds.name`（订阅源即媒体）→ `articles.author` → 空串。
 /// 用 `NULLIF(...,'')` 而不是裸 `COALESCE`：空串也该跳到下一档（`feeds.name` 为空的
 /// 脏数据是存在的）。`LEFT JOIN feeds` 是为了"文章还在但 feed 行缺失"时不报错。
 ///
@@ -876,7 +877,7 @@ async fn load_source_identity(
     article_id: i64,
 ) -> Result<Option<(String, String)>, String> {
     let row = sqlx::query(
-        "SELECT COALESCE(NULLIF(f.name, ''), NULLIF(a.author, ''), '') AS source_name, \
+        "SELECT COALESCE(NULLIF(a.source_name, ''), NULLIF(f.name, ''), NULLIF(a.author, ''), '') AS source_name, \
                 COALESCE(a.published_at, '') AS published_at \
          FROM articles a LEFT JOIN feeds f ON f.id = a.feed_id \
          WHERE a.id = ?",
@@ -1113,7 +1114,8 @@ mod tests {
              feed_id INTEGER NOT NULL DEFAULT 0, guid TEXT NOT NULL DEFAULT '', \
              link TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, \
              summary TEXT DEFAULT '', content TEXT DEFAULT '', \
-             author TEXT DEFAULT '', published_at DATETIME)",
+             author TEXT DEFAULT '', source_name TEXT NOT NULL DEFAULT '', \
+             published_at DATETIME)",
         )
         .execute(&pool)
         .await

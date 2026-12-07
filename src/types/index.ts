@@ -47,6 +47,13 @@ export interface Article {
   content: string
   /** 作者 */
   author?: string
+  /**
+   * 来源名（用户自填，仅手动收录条目会有值）
+   *
+   * 空串表示"用订阅源名称"。手动收录的材料往往是公告、政策文件、访谈记录，
+   * 其来源（哪个部门 / 哪家机构）与 RSS 源名不是一回事，故单独存一份。
+   */
+  source_name?: string
   /** 发布时间 */
   published_at: string
   /** 是否已读 */

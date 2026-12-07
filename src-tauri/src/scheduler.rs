@@ -361,6 +361,12 @@ pub(crate) async fn refresh_all_feeds(
 
     for feed in feeds {
         done += 1;
+        // 非 http(s) 地址不抓：`manual://inbox` 是手动收录的伪源，抓它必然失败，
+        // 失败又会被写成 `last_error` ——库里从此长期挂着一个"源坏了"的假故障，
+        // 用户点开也修不好。跳过它，但计入 done，进度条才走得到 n/n。
+        if !Feed::is_fetchable(&feed.url) {
+            continue;
+        }
         // 抓取（失败且地址属于 RSSHub 实例时，自动换一个可用实例重试一次）。
         // 用 `migrated` 区分"这次用的是原地址"还是"地址被换过"，后者要写库并广播。
         let (result, used_url, migrated) =
