@@ -1,14 +1,15 @@
 //! 三席审查：立论 → 质疑 → 裁决
 //!
 //! # 为什么要角色，但不要「四个 Agent」
-//! 参考实现（TradingAgents-astock / ai-berkshire）里最抓人的是分角色。但段永平自述
-//! "我就是学巴菲特"、李录是芒格把家族资产交给他管的人、芒格与巴菲特同源——这是
-//! **一条师承链，不是四个独立学派**。四个人问的问题大量重合（能力圈、生意模式、
-//! 管理层、安全边际、长期），做成四份独立分析只会得到四份相似答案换四种语气，
-//! 与"四路并行读同一批文章"是同一个毛病。
+//! 参考实现（TradingAgents-astock / ai-berkshire）里最抓人的是分角色。但这几套方法
+//! 其实是**一条师承链，不是四个独立学派**：彼此有师生关系，也有资产受托关系。
+//! 它们问的问题大量重合（能力圈、生意模式、管理层、安全边际、长期），做成四份
+//! 独立分析只会得到四份相似答案换四种语气，与"四路并行读同一批文章"是同一个毛病。
 //!
-//! 所以这里按**维度**分工，人名只作为"这一维谁最较真"的署名，融进质疑者的检查清单；
-//! 四位各说两句放在裁决者那一次调用的输出里，零额外成本。
+//! 所以这里按**维度**分工，四套检查清单去掉人名、只留维度名（管理层 / 反过来想 /
+//! 生意还是故事 / 终局）。写成人名会让读者以为那是具名者的意见，而库里没有价格
+//! 序列，任何看起来像"名人的估值判断"的东西都只能是编的；
+//! 四个视角各说两句放在裁决者那一次调用的输出里，零额外成本。
 //!
 //! # 三席的价值来自信息不对称，不是角色数量
 //! - 立论者：只看素材，写最强论证 + 编号关键假设
@@ -51,8 +52,12 @@ const MAX_ASSUMPTIONS: usize = 6;
 /// 攻击条数上限
 const MAX_ATTACKS: usize = 12;
 
-/// 四位署名（顺序固定，前端按此顺序渲染）
-const MASTERS: &[&str] = &["段永平", "芒格", "巴菲特", "李录"];
+/// 四个检查视角（顺序固定，前端按此顺序渲染）
+///
+/// 用维度名而不是人名：这四套清单的价值在四个互相正交的检查面，
+/// 人名只说明「这一维谁最较真」。写进产出会让读者以为这是具名者的意见，
+/// 而库里没有股价、股本、现金流 —— 任何看起来像「名人的估值判断」都是编的。
+const LENSES: &[&str] = &["管理层", "反过来想", "生意还是故事", "终局"];
 
 /// 一条关键假设
 #[derive(Debug, Clone, Serialize)]
@@ -128,11 +133,11 @@ pub struct AssumptionVerdict {
     pub why: String,
 }
 
-/// 一位署名的短评
+/// 一个视角的短评
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MasterView {
-    /// 姓名
+    /// 视角名（键名沿用 who：改键会让新旧 payload 结构不一致）
     pub who: String,
     /// 2–3 句
     pub view: String,
@@ -150,7 +155,7 @@ pub struct Judgement {
     pub legs_total: i64,
     /// 最该补的一条判据
     pub missing_falsifier: String,
-    /// 四位署名短评
+    /// 四个视角的短评（键名沿用 masters，已存 payload 里就是这个结构）
     pub masters: Vec<MasterView>,
 }
 
@@ -247,26 +252,26 @@ fn build_cross_prompt(m: &ChallengeMaterial, arg: &Argument) -> String {
         r#"
 ## 检查清单
 
-按四个人的方法各查一遍。**每一条都要落到下面三态之一**，不许停在「需要更多数据」——
+按四个视角各查一遍。**每一条都要落到下面三态之一**，不许停在「需要更多数据」——
 若确实缺材料，必须写清缺的是哪一种材料（哪个指标、哪个期间、哪类公告）。
 
-**段永平（管理层）**
+**① 管理层**
 - 这家的管理层有没有做过没兑现的承诺？素材里的事件能对上吗？
 - 有没有在当时的热门题材上表态或蹭热点？
 - 赚到的钱有多少回到股东手里（分红 / 回购），还是一直在要钱？
 
-**芒格（反过来想 / 能力圈）**
+**② 反过来想**
 - 这条判断反过来是什么？现在有没有证据已经在支持那个反面？
 - 它成立需要几个条件同时为真？其中哪几个是这个素材根本判断不了的？
 - 素材里有没有「两个来源对同一件事说法不一致」的地方？
 
-**巴菲特（生意还是故事 / 来源）**
+**③ 生意还是故事**
 - 这条判断描述的是「一门生意在变好」，还是「一个故事在传播」？
 - 如果三年不能交易，它还站得住吗（依赖短期催化还是长期结构）？
 - 支撑它的关键证据是公告还是转述？来源档顺序：announcement > kol > report > repost；
   空值表示没人判过，**不等于**最低档，也不等于公告。
 
-**李录（终局 / 可预测性）**
+**④ 终局**
 - 十年后这个行业还剩几家？这条判断在那时候还成立吗？
 - 它依赖的那个前提（政策 / 技术路线 / 竞争格局），过去三年有没有被推翻过？
 
@@ -343,7 +348,7 @@ fn build_judge_prompt(arg: &Argument, cross: &CrossExam) -> String {
 
 严格输出一个 JSON 对象，不要写任何 JSON 之外的文字或代码围栏：
 
-{"assumptions":[{"id":"A1","state":"stands|broken|insufficient","why":"一句话"}],"legsLeft":2,"legsTotal":3,"missingFalsifier":"最该补的一条判据","masters":[{"who":"段永平","view":"2-3 句"}]}
+{"assumptions":[{"id":"A1","state":"stands|broken|insufficient","why":"一句话"}],"legsLeft":2,"legsTotal":3,"missingFalsifier":"最该补的一条判据","masters":[{"who":"管理层","view":"2-3 句"}]}
 
 规则：
 1. state 只判三条依据：立论自身是否自相矛盾、质疑是否命中假设的核心、质疑是否只是换了个说法。
@@ -354,8 +359,9 @@ fn build_judge_prompt(arg: &Argument, cross: &CrossExam) -> String {
 4. legsLeft 是判为 stands 的条数，legsTotal 是假设总数。
 5. missingFalsifier 必须是**可观测的条件**（如「Q4 储能出货同比转负」），
    不许写「注意行业风险」这类无法检验的话，也不许给买卖建议、目标价、涨跌预测。
-6. masters 固定四位：段永平、芒格、巴菲特、李录。各 2–3 句，**只基于上面两段文字**，
-   说这条判断在他们眼里最大的问题。若某个维度缺少材料无法评价（尤其价格 / 估值），
+6. masters 固定四个视角，顺序为：管理层、反过来想、生意还是故事、终局。
+   who 只能填这四个词之一，**不要填人名**。各 2–3 句，**只基于上面两段文字**，
+   说这条判断在这个视角下最大的问题。若该视角缺少材料无法评价（尤其价格 / 估值），
    就直说「缺 X，看不了」，不要编数字。
 "#,
     );
@@ -563,7 +569,7 @@ fn parse_cross_exam(
 /// 三条修正都在这里做，因为它们都属于"模型可能自相矛盾"的地方：
 /// 1. 漏判的假设补成 `insufficient`（当 stands 会把没审的部分算成通过）
 /// 2. `legsLeft` 不采信模型自报的数，按实际 state 重算
-/// 3. 四位署名只保留固定名单，顺序固定，缺的补"未评价"
+/// 3. 四个视角只保留固定名单，顺序固定，缺的补"未评价"
 fn parse_judgement(raw: &str, assumptions: &[KeyAssumption]) -> Result<Judgement, String> {
     let value = crate::research::parse_json_loose(raw).ok_or("裁决输出不是 JSON")?;
 
@@ -616,7 +622,7 @@ fn parse_judgement(raw: &str, assumptions: &[KeyAssumption]) -> Result<Judgement
         .trim()
         .to_string();
 
-    // 四位署名：只认固定名单，防模型自己加人；缺失的补一条诚实的空位
+    // 四个视角：只认固定名单，防模型自己加位；缺失的补一条诚实的空位
     let mut by_who: HashMap<String, String> = HashMap::new();
     if let Some(list) = value.get("masters").and_then(|v| v.as_array()) {
         for item in list.iter() {
@@ -632,12 +638,12 @@ fn parse_judgement(raw: &str, assumptions: &[KeyAssumption]) -> Result<Judgement
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            if MASTERS.contains(&who.as_str()) && !view.is_empty() {
+            if LENSES.contains(&who.as_str()) && !view.is_empty() {
                 by_who.insert(who, sanitize(&view, 260));
             }
         }
     }
-    let masters = MASTERS
+    let masters = LENSES
         .iter()
         .map(|who| MasterView {
             who: (*who).to_string(),
@@ -899,17 +905,19 @@ mod tests {
     }
 
     #[test]
-    fn judgement_keeps_masters_in_fixed_order_and_rejects_outsiders() {
+    fn judgement_keeps_lenses_in_fixed_order_and_rejects_outsiders() {
         let raw = r#"{"assumptions":[{"id":"A1","state":"broken","why":"x"},{"id":"A2","state":"stands","why":"y"}],
                       "legsLeft":1,"legsTotal":2,"missingFalsifier":"z",
-                      "masters":[{"who":"巴菲特","view":"这是故事不是生意"},
-                                 {"who":"某网红","view":"必涨"}]}"#;
+                      "masters":[{"who":"生意还是故事","view":"这是故事不是生意"},
+                                 {"who":"巴菲特","view":"必涨"}]}"#;
         let j = parse_judgement(raw, &sample_assumptions()).expect("应能解析");
-        assert_eq!(j.masters.len(), 4, "固定四位，缺的补空位");
-        assert_eq!(j.masters[0].who, "段永平");
-        assert_eq!(j.masters[2].who, "巴菲特");
+        assert_eq!(j.masters.len(), 4, "固定四个视角，缺的补空位");
+        assert_eq!(j.masters[0].who, "管理层");
+        assert_eq!(j.masters[2].who, "生意还是故事");
         assert_eq!(j.masters[2].view, "这是故事不是生意");
-        assert!(j.masters.iter().all(|m| m.who != "某网红"), "名单外的必须剔除");
+        // 人名不再是被承认的署名：模型若还按旧提示词输出，必须被剔除
+        assert!(j.masters.iter().all(|m| m.who != "巴菲特"), "人名必须剔除");
+        assert_eq!(j.masters[1].view, "（这次没有给出评价）", "缺的补空位");
     }
 
     #[test]
