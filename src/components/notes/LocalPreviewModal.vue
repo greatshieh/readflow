@@ -205,11 +205,41 @@ watch(
 
 <style scoped>
 .lp-head {
-  display: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-35) var(--sp-4);
+  border-bottom: 1px solid var(--border);
 }
 
+.lp-title {
+  font-size: var(--fs-modal-title);
+  font-weight: 600;
+  line-height: var(--lh-modal-title);
+  color: var(--text-primary);
+}
+
+.lp-close {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: var(--fs-xl);
+  line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+  margin: -8px -8px -8px 0;
+  color: var(--text-tertiary);
+}
+
+.lp-close:hover {
+  color: var(--text-primary);
+}
+
+/* 外壳只提供遮罩与面板，内边距与分段由业务弹窗自己给 */
 .lp-loading {
-  padding: 32px 4px;
+  padding: 32px var(--sp-4);
   text-align: center;
 }
 
@@ -229,7 +259,7 @@ watch(
 }
 
 .lp-error {
-  margin: 16px 0;
+  margin: 16px var(--sp-4);
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 12px;
@@ -242,7 +272,7 @@ watch(
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  padding: 0 2px 10px;
+  padding: 12px var(--sp-4) 10px;
   font-size: 11px;
   color: var(--text-tertiary);
 }
@@ -253,7 +283,7 @@ watch(
 }
 
 .lp-warn {
-  margin: 0 0 10px;
+  margin: 0 var(--sp-4) 10px;
   padding: 8px 10px;
   border-radius: 8px;
   font-size: 12px;
@@ -263,14 +293,14 @@ watch(
 }
 
 .lp-note {
-  margin: 0 0 10px;
+  margin: 0 var(--sp-4) 10px;
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-tertiary);
 }
 
 .lp-empty {
-  margin: 24px 2px;
+  margin: 24px var(--sp-4);
   font-size: 12px;
   line-height: 1.7;
   color: var(--text-secondary);
@@ -280,7 +310,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 2px 8px;
+  padding: 6px var(--sp-4) 8px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -292,7 +322,7 @@ watch(
 .lp-list {
   max-height: 46vh;
   overflow-y: auto;
-  padding: 4px 2px 8px;
+  padding: 4px var(--sp-4) 8px;
 }
 
 .lp-group + .lp-group {
@@ -367,7 +397,7 @@ watch(
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 12px;
+  padding: var(--sp-35) var(--sp-4);
   border-top: 1px solid var(--border);
 }
 </style>

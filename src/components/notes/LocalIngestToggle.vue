@@ -11,7 +11,7 @@
       :title="toggleHint"
       @click="toggle"
     >
-      {{ status ? `已纳入${status.eventCount > 0 ? ` · ${status.eventCount} 条` : ''}` : '纳入研究' }}
+      {{ status ? '已纳入' : '纳入研究' }}
     </button>
 
     <button
@@ -19,10 +19,10 @@
       class="lit-btn"
       type="button"
       :disabled="busy"
-      title="从这篇资料里提取事件（分段跑，先预览再写入）"
+      :title="`从这篇资料里提取事件（分段跑，先预览再写入）。当前 ${status.eventCount} 条事件`"
       @click="openPreview"
     >
-      提取事件
+      抽事件
     </button>
 
     <!-- 源文件改过：影子文章还是旧内容。只提示，不自动重抽——静默烧配额比旧数据更糟 -->
@@ -84,7 +84,7 @@ const previewOpen = ref(false)
 
 const toggleHint = computed(() =>
   status.value
-    ? '撤下：删除影子文章与它名下的事件，源文件不受影响'
+    ? `已在这篇资料下入库 ${status.value.eventCount} 条事件。点一下撤下（删除影子文章与事件，源文件不动）`
     : '把这篇文章当成研究材料：抽取事件、进时间线、可被报告与助手检索'
 )
 
@@ -171,6 +171,7 @@ watch(() => [props.kind, props.refKey], reload)
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: none;
 }
 
 .lit-btn {
