@@ -729,7 +729,7 @@ onMounted(async () => {
 
 /** 读 PDF 原始字节（裸二进制 IPC，直接得到 ArrayBuffer） */
 async function invokeBytes(): Promise<Uint8Array> {
-  const buf = await invoke<ArrayBuffer>('documents_read_pdf', { id: props.doc.id })
+  const buf = await invoke<ArrayBuffer>('documents_read_bytes', { id: props.doc.id })
   return new Uint8Array(buf)
 }
 

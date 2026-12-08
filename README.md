@@ -32,14 +32,18 @@
 - **工具全只读**：要新建论点、挂证据、改论点、纳入覆盖、修事件、补别名、建主题，只能提交**待确认建议**，逐条采纳才落库；14 天未处理自动失效，不代你执行
 - 每轮有硬边界（8 步 / 6 万 token / 90 秒），撞到就收尾并说明原因；运行轨迹可逐轮回看，诊断「为什么答成这样」
 
-**资料库（笔记与研报）**
-- 导入 PDF 与 Markdown：Markdown 复制到笔记根目录的 `导入/` 并按笔记索引（文件即真源），
-  PDF 存进应用自己的文档目录，库内只存索引与批注
+**资料库（笔记与资料）**
+- 导入 PDF / Word / Excel / PowerPoint / 图片 / Markdown：Markdown 复制到笔记根目录的 `导入/`
+  并按笔记索引（可编辑、可双链），其余格式存进应用自己的文档目录——应用保管的是副本，
+  你电脑上的原文件删掉也不影响
+- 列表按「我的笔记 / 资料 / 文章」分组，组头可折叠；资料行标出格式角标（PDF、DOCX、XLSX…）
 - PDF 阅读器：适应页面 / 适应宽度 / 定值缩放（`Ctrl` + 滚轮以光标为中心）、页码跳转，
   `←` `→` / `PageUp` `PageDown` 翻页，`Home` `End` 到首尾页
+- 图片查看器：适应窗口 / 原始尺寸两档；Word / Excel / PowerPoint 交给系统里的软件打开，
+  应用不解析它们的排版（抽成纯文本会把表格与分栏压平，读起来像原文其实不是）
 - 高亮批注：PDF 框选保存、侧栏统一收口并可写笔记；Markdown 笔记用**引文锚点**定位，
   编辑改动前后的字仍能标回去，定位不到时显式标「未定位」而不是画错位置
-- 导入时抽正文建全文索引；中断的导入会在下次启动自动补建（纯扫描件不反复重试）
+- PDF 导入时抽正文建全文索引；中断的导入会在下次启动自动补建（纯扫描件不反复重试）
 - 笔记与 PDF 可逐篇「纳入研究时间线」：物化成一篇文章后走同一条抽取链路；长文档按关键词页切段
   （≤ 40 段，跨页合并重复），抽完先出清单勾选再写入，源文件改动会提示「源已变更」而不自动重抽
 
@@ -140,16 +144,16 @@ cd src-tauri && cargo test --lib && cargo check --lib
 src/                      前端
   components/             UI 组件（BaseModal / AppSwitch 等基础设施见 styles.css 与各自文件头）
   stores/                 Pinia：feeds / articles / tags / settings / research / ui …
-  utils/                  appearance（外观应用）、dialogStack（弹窗计数）…
+  utils/                  appearance（外观应用）、docKind（资料类型）、dialogStack（弹窗计数）…
   styles.css              设计令牌单一来源：色彩 / 阴影 / 间距 / 字号
 src-tauri/src/
-  lib.rs                  IPC 边界：全部 Tauri 命令（当前 222 个）的唯一注册与入口
+  lib.rs                  IPC 边界：全部 Tauri 命令（当前 223 个）的唯一注册与入口
   db.rs                   数据访问层与 Schema
   agent/                  研究助手内核：只读工具集 / 提案（只写待确认表）/ 循环与轨迹 / 固定评测集
   topics.rs               主题层：题目、文章归属、详情聚合、抽取提示词里的主题段
   local.rs                本机资料：笔记 / PDF 物化为文章、关键词切段、预览与入库
   notes.rs                笔记库：目录扫描 / 索引 / 导入（Markdown 落成笔记）/ 批注级联
-  documents.rs            PDF 库：导入、字节流、抽文本、高亮批注
+  documents.rs            资料库：导入与副本、字节流、PDF 抽文本、交系统打开、高亮批注
   rss.rs                  RSS 抓取与正文清洗
   ai.rs                   AI 调用（摘要 / 翻译 / 日报简报 / 文章追问）
   scheduler.rs            定时刷新与自动化任务
@@ -179,7 +183,8 @@ src-tauri/src/
   - macOS：`~/Library/Application Support/cn.readflow.app/readflow.db`
   - Windows：`%APPDATA%\cn.readflow.app\readflow.db`
 - 笔记的**真源是磁盘上的 Markdown 文件**（设置里指定的笔记目录），SQLite 只存索引；
-  导入的 PDF 存在同目录下的 `documents/`，库内只存元信息、抽取的正文与批注。
+  导入的其它资料在应用数据目录的 `documents/` 下各留一份副本，库内只存元信息、抽取的正文与批注。
+  删除原文件不影响应用内的资料，反过来在应用里删资料也不会碰原文件。
 - AI API Key 只写入本地 SQLite，设置页出于安全考虑**不回填明文**，仅以「已配置 / 未配置」提示状态。
 - 正文一律使用 RSS 自带的 `content` / `summary`，**不做网页全文抓取**；入库 HTML 经 `ammonia` 清洗。
 

@@ -1,15 +1,20 @@
 //! 本地 PDF 文档：研究资料（研报、公告）的导入、存储与高亮批注
 //!
 //! # 设计意图
-//! 投研工作台的资料不止 RSS 文章，还有研报 PDF。PDF 无法变成笔记文件，所以它
-//! 在应用数据目录里保留一份副本，作为资料库里的独立一类：
-//! - **原文件是唯一真源**：导入即把文件复制进应用数据目录（`documents/` 子目录），
-//!   不移动不改动用户的原始文件；应用内的一切（列表、批注、全文检索）都挂在
-//!   这份副本上。删除文档 = 删副本 + 删库行，用户的原文件永远不受影响。
-//! - **只支持 PDF**：Markdown 资料不走这里——导入即变成笔记，落进笔记目录的
-//!   `导入/` 子文件夹（见 [`crate::notes::import_file`]），复用笔记的编辑器、
-//!   双链与反链。应用不解析 Word / Excel 等格式：入库却打不开只会制造
-//!   "查得到、点不开"的坏体验。
+//! 投研工作台的资料不止 RSS 文章，还有研报、公告、内部文档与截图。资料库按
+//! **能不能在应用内改**分成两类：能改的（`.md`）是笔记，走 [`crate::notes`]；
+//! 不能改的原件——PDF、Word、Excel、PowerPoint、图片——由本模块保管：
+//! - **副本是应用内的唯一真源**：导入即把文件复制进应用数据目录（`documents/`
+//!   子目录），不移动不改动用户的原始文件；应用内的一切（列表、批注、全文检索）
+//!   都挂在这份副本上。删除文档 = 删副本 + 删库行，用户的原文件永远不受影响；
+//!   反过来，用户在自己的文件夹里删掉原文件，应用内的资料照样在、照样能读。
+//! - **哪些能读、哪些只能开**：PDF 由 pdf.js 在应用内渲染；图片直接贴出来看；
+//!   Word / Excel / PowerPoint 交给系统里装了的那款软件（[`open_with_system`]）。
+//!   应用不解析后三者的正文——它们本质是压缩包里的 XML，解析要引依赖，而抽出来
+//!   的纯文本丢掉了表格结构、图表与排版，检索能命中、读起来却不是那份文件。
+//!   宁可把"打开"这件事交还给专业软件，也不做半截渲染。
+//! - **Markdown 不走这里**：导入即变成笔记，落进笔记目录的 `导入/` 子文件夹
+//!   （见 [`crate::notes::import_file`]），复用笔记的编辑器、双链与反链。
 //! - **批注不回写文件**：高亮与批注全部存在 `doc_annotations` 表，原 PDF 保持
 //!   只读。理由与笔记"文件是真源"一致——用户可能还要把这份 PDF 发给别人，
 //!   回写批注会产生意外的"污染版"。
@@ -42,6 +47,20 @@ use crate::db;
 
 /// 文档存储目录名（相对应用数据目录）
 const STORAGE_DIR: &str = "documents";
+
+/// 能进资料库的文件格式
+///
+/// 不包含 `md`——Markdown 在 [`crate::notes::import_file`] 就分流成笔记了，
+/// 根本到不了这里；列进来只会让人误以为它也能当资料存一份。
+const DOC_EXTS: [&str; 14] = [
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "png", "jpg", "jpeg", "webp",
+    "gif", "bmp",
+];
+
+/// 扩展名是否可入资料库（大小写不敏感，调用方传入已转小写的扩展名）
+fn is_doc_ext(ext: &str) -> bool {
+    DOC_EXTS.contains(&ext)
+}
 
 /// 单篇文档全文抽取的字符上限
 ///
@@ -227,7 +246,7 @@ pub struct ImportResult {
     pub error: String,
 }
 
-/// 导入一批文件：复制进存储目录、写入元数据。只认 PDF，其余在复制前拒绝
+/// 导入一批文件：复制进存储目录、写入元数据。格式不在白名单内的在复制前拒绝
 ///
 /// 单文件失败不中断整批——用户一次拖十个文件，一个坏的不该让九个白选。
 /// 返回值顺序与入参一致。
@@ -260,7 +279,7 @@ pub async fn import(
     Ok(out)
 }
 
-/// 导入单个 PDF（复制 + 落库）。全文不在这里抽，等前端 pdf.js 打开后回传
+/// 导入单个文件（复制 + 落库）。PDF 的全文不在这里抽，等前端 pdf.js 打开后回传
 async fn import_one(pool: &SqlitePool, dir: &Path, src: &Path) -> Result<DocumentMeta, String> {
     let file_name = src
         .file_name()
@@ -271,10 +290,10 @@ async fn import_one(pool: &SqlitePool, dir: &Path, src: &Path) -> Result<Documen
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     // 先验格式再复制：不支持的文件连副本都不该落盘
-    if ext != "pdf" {
+    if !is_doc_ext(&ext) {
         let shown = if ext.is_empty() { "没有扩展名".to_string() } else { format!(".{}", ext) };
         return Err(format!(
-            "{}：不支持的格式（{}），只能导入 PDF 或 Markdown",
+            "{}：不支持的格式（{}），可导入 PDF / Word / Excel / PowerPoint / 图片",
             file_name, shown
         ));
     }
@@ -418,12 +437,12 @@ pub async fn delete(
     Ok(())
 }
 
-/// 读取 PDF 副本的原始字节（给前端 pdf.js 渲染）
+/// 读取资料副本的原始字节（PDF 交给 pdf.js 渲染，图片转 blob URL 直接显示）
 ///
 /// 走 Tauri 2 的裸二进制 IPC（`ipc::Response`）而不是 base64 字符串：
 /// 几 MB 的 PDF 序列化成 JSON 数字数组会膨胀十几倍，base64 也有 1.33 倍开销
 /// 加上一次前端解码；裸字节前端直接拿到的就是 ArrayBuffer，零转换。
-pub async fn read_pdf_bytes(
+pub async fn read_bytes(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
     id: i64,
@@ -435,7 +454,35 @@ pub async fn read_pdf_bytes(
         .map_err(|e| e.to_string())?
         .ok_or("文档不存在（可能已被删除）")?;
     let abs = resolve_copy(app, &rel)?;
-    std::fs::read(&abs).map_err(|e| format!("读取 PDF 失败：{}", e))
+    std::fs::read(&abs).map_err(|e| format!("读取资料失败：{}", e))
+}
+
+/// 把副本交给系统里默认的程序打开（Word / Excel / PowerPoint 这类应用内不渲染的格式）
+///
+/// 只打开存储目录内的副本，不碰用户的原文件：这样"在应用里打开一份 docx"
+/// 不会因为用户后来挪动或改名了源文件而失效。
+///
+/// # 参数
+/// * `id` - 文档库行 id
+///
+/// # 错误
+/// 文档不存在、副本已被手动清理、系统没有可用的打开方式
+pub async fn open_with_system(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<(), String> {
+    let rel: String = sqlx::query_scalar("SELECT rel_path FROM documents WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("文档不存在（可能已被删除）")?;
+    let abs = resolve_copy(app, &rel)?;
+    if !abs.exists() {
+        return Err("这份资料的副本已不在存储目录里，可能被手动清理过".to_string());
+    }
+    crate::spawn_system_open(&abs.to_string_lossy())
 }
 
 /// 页与页之间的分隔符（form feed，PDF 原生的换页字符）

@@ -448,11 +448,12 @@ pub fn run() {
             notes_backlinks_note,
             notes_links,
             notes_compile_article,
-            // 资料库（9）：PDF 文档的导入/读取 + PDF 与笔记共用的高亮批注
+            // 资料库（10）：资料的导入/读取 + 资料与笔记共用的高亮批注
             documents_import,
             documents_list,
             documents_delete,
-            documents_read_pdf,
+            documents_read_bytes,
+            documents_open_external,
             documents_save_pdf_text,
             doc_annotations_list,
             doc_annotation_add,
@@ -2150,9 +2151,12 @@ async fn notes_compile_article(article_id: i64) -> Result<notes::CompileDraft, S
 
 /// 导入对话框接受的扩展名
 ///
-/// Markdown 走笔记（[`notes::import_file`]），PDF 走文档（[`documents::import`]）。
+/// Markdown 走笔记（[`notes::import_file`]），其余走资料库（[`documents::import`]）。
 /// 这个顺序也是对话框里类型过滤的显示顺序。
-const IMPORT_EXTS: &[&str] = &["pdf", "md"];
+const IMPORT_EXTS: &[&str] = &[
+    "pdf", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "png", "jpg", "jpeg", "webp",
+    "gif", "bmp",
+];
 
 /// 这个路径是不是 Markdown（大小写不敏感的 `.md`）
 fn is_markdown(path: &std::path::Path) -> bool {
@@ -2161,8 +2165,10 @@ fn is_markdown(path: &std::path::Path) -> bool {
 
 /// 导入资料：弹系统多选对话框 → 按类型分流 → 逐条返回结果
 ///
-/// - **Markdown → 笔记**：复制进笔记目录的 `导入/` 子文件夹，成为一篇普通笔记；
-/// - **PDF → 文档**：复制进应用数据目录，在应用内用 pdf.js 阅读、批注。
+/// - **Markdown → 笔记**：复制进笔记目录的 `导入/` 子文件夹，成为一篇普通笔记。
+///   它可编辑、可双链、可批注，所以不放进"只读原件"那一类；
+/// - **其余 → 资料库**：复制进应用数据目录，应用只管归档与打开——PDF、图片能
+///   直接在应用内看，Word / Excel / PowerPoint 交给系统里的软件。
 ///
 /// 对话框在 Rust 侧弹出（与 [`pick_open_paths`] 同一条通道）：WebView 弹文件框
 /// 需要 capabilities 授权，而本项目约定对话框类能力只在 Rust 侧调用、不给
@@ -2174,15 +2180,16 @@ fn is_markdown(path: &std::path::Path) -> bool {
 /// PDF 照常入库。
 #[tauri::command]
 async fn documents_import(app: tauri::AppHandle) -> Result<Vec<documents::ImportResult>, String> {
-    let Some(paths) = pick_open_paths(&app, "资料（PDF 或 Markdown）", IMPORT_EXTS).await? else {
+    let Some(paths) = pick_open_paths(&app, "资料（文档、图片或 Markdown）", IMPORT_EXTS).await?
+    else {
         return Ok(Vec::new());
     };
     let pool = db_pool().await.map_err(|e| e.to_string())?;
 
-    let (md_paths, pdf_paths): (Vec<String>, Vec<String>) =
+    let (md_paths, doc_paths): (Vec<String>, Vec<String>) =
         paths.iter().cloned().partition(|p| is_markdown(std::path::Path::new(p)));
 
-    let mut pdf_results = documents::import(&app, &pool, &pdf_paths).await?.into_iter();
+    let mut doc_results = documents::import(&app, &pool, &doc_paths).await?.into_iter();
     // Markdown 逐个串行导入：一次导入也就几个文件，并发读盘换不来可感知的速度，
     // 却让"同名的两个文件谁拿到 (2)"变成竞态
     let mut md_results = Vec::with_capacity(md_paths.len());
@@ -2212,7 +2219,7 @@ async fn documents_import(app: tauri::AppHandle) -> Result<Vec<documents::Import
             if is_markdown(std::path::Path::new(p)) {
                 md_results.next().expect("结果数与 Markdown 文件数一致")
             } else {
-                pdf_results.next().expect("结果数与 PDF 文件数一致")
+                doc_results.next().expect("结果数与资料文件数一致")
             }
         })
         .collect())
@@ -2225,22 +2232,29 @@ async fn documents_list() -> Result<Vec<documents::DocumentMeta>, String> {
     documents::list(&pool).await
 }
 
-/// 删除 PDF 文档（删应用内副本 + 库行 + 批注；用户原文件不受影响）
+/// 删除一份资料（删应用内副本 + 库行 + 批注；用户原文件不受影响）
 #[tauri::command]
 async fn documents_delete(app: tauri::AppHandle, id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     documents::delete(&app, &pool, id).await
 }
 
-/// 读取 PDF 副本字节（裸二进制 IPC，前端 pdf.js 直接拿 ArrayBuffer 渲染）
+/// 读取资料副本字节（裸二进制 IPC，PDF 交给 pdf.js、图片转 blob URL）
 #[tauri::command]
-async fn documents_read_pdf(
+async fn documents_read_bytes(
     app: tauri::AppHandle,
     id: i64,
 ) -> Result<tauri::ipc::Response, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
-    let bytes = documents::read_pdf_bytes(&app, &pool, id).await?;
+    let bytes = documents::read_bytes(&app, &pool, id).await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// 用系统里默认的程序打开一份资料（Word / Excel / PowerPoint 用）
+#[tauri::command]
+async fn documents_open_external(app: tauri::AppHandle, id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    documents::open_with_system(&app, &pool, id).await
 }
 
 /// 回传 PDF 全文（前端 pdf.js 逐页抽取后调用），入库并进全文索引，返回最新元数据
@@ -2726,6 +2740,51 @@ async fn audit_export_head(app: tauri::AppHandle) -> Result<String, String> {
 
 // ─── 外部链接 ─────────────────────────────────────────────────────────────────
 
+/// 把目标（URL 或本地文件路径）交给系统默认程序
+///
+/// 两个入口共用：网页链接走 [`open_external`]，资料副本走
+/// [`documents::open_with_system`]。差别只在"能不能打开"的判据上——前者卡协议
+/// 白名单，后者卡路径必须落在文档存储目录内。
+///
+/// 用 `std::process::Command` 而不是 Tauri shell 插件的废弃 API。子进程的标准输出
+/// 与错误全部接到 null：`open` / `xdg-open` 会把自身错误回显到终端，而应用没有
+/// 终端可接，留在那里只会变成一句无主日志。
+pub(crate) fn spawn_system_open(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开失败: {}", e))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // 空字符串是 `start` 的窗口标题占位：省掉它，`start "路径"` 会把路径当标题
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开失败: {}", e))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开失败: {}", e))?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        return Err("不支持的操作系统".to_string());
+    }
+    Ok(())
+}
+
 /// 在系统默认浏览器中打开外部链接
 ///
 /// 出于安全考虑，应用内的 WebView 不应直接导航到外部站点（会污染应用上下文、
@@ -2747,44 +2806,7 @@ async fn open_external(url: String) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("只支持 http/https 链接".to_string());
     }
-
-    // 使用系统命令打开浏览器，避免 Tauri shell 插件的废弃 API
-    let spawn_result = (|| -> Result<(), String> {
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open")
-                .arg(&url)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("打开链接失败: {}", e))?;
-        }
-        #[cfg(target_os = "windows")]
-        {
-            std::process::Command::new("cmd")
-                .args(&["/C", "start", "", &url])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("打开链接失败: {}", e))?;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(&url)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("打开链接失败: {}", e))?;
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-        {
-            return Err("不支持的操作系统".to_string());
-        }
-        Ok(())
-    })();
-
-    spawn_result
+    spawn_system_open(&url)
 }
 
 // ─── AI Commands ───────────────────────────────────────────────────────────────

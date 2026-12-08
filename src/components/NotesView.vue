@@ -1,7 +1,7 @@
 <template>
   <!-- 资料库空间：列表 + 内容区两栏，结构上与阅读空间同构（窄栏 + 主区），
        切换空间时左边界与栏宽都不跳，用户的肌肉记忆可以复用。
-       内容区二选一：选中 PDF 时是查看器，其余时候是笔记编辑器。 -->
+       内容区按选中项切换：批注面板 / PDF 阅读器 / 图片查看器 / 附件卡 / 笔记编辑器。 -->
   <div class="notes-view">
     <NoteList />
     <!-- 批注档：右栏是"这篇文章的全部批注"，与笔记编辑器互斥 -->
@@ -9,7 +9,24 @@
       v-if="ui.libraryTab === 'annotations'"
       @changed="onAnnotationsChanged"
     />
-    <PdfViewer v-else-if="currentPdf" :key="currentPdf.id" :doc="currentPdf" @close="ds.currentId = null" />
+    <PdfViewer
+      v-else-if="currentDoc && currentKind === 'pdf'"
+      :key="currentDoc.id"
+      :doc="currentDoc"
+      @close="ds.currentId = null"
+    />
+    <DocImageViewer
+      v-else-if="currentDoc && currentKind === 'image'"
+      :key="currentDoc.id"
+      :doc="currentDoc"
+      @close="ds.currentId = null"
+    />
+    <DocAttachmentView
+      v-else-if="currentDoc"
+      :key="currentDoc.id"
+      :doc="currentDoc"
+      @close="ds.currentId = null"
+    />
     <NoteEditor v-else />
   </div>
 </template>
@@ -23,10 +40,16 @@
  * 双层导航。资料库是"列表 + 内容区"，与阅读空间同构、与工作台（整幅仪表盘）不同构，
  * 它本来就是一个独立的空间形态。
  *
- * # 右栏为什么在两个组件之间切换、而不是叠在一起用 v-show
- * PDF 查看器持有 pdf.js 的 worker 与 canvas，笔记编辑器持有 textarea 的光标与选区；
- * 两者同时挂载既要处理焦点归属，又白占一份内存。切换时各自的卸载钩子会做清理
- * （编辑器卸载前落盘草稿），所以 v-if 是更干净的做法。
+ * # 右栏为什么在几个组件之间切换、而不是叠在一起用 v-show
+ * PDF 查看器持有 pdf.js 的 worker 与 canvas，笔记编辑器持有 textarea 的光标与选区，
+ * 图片查看器持有 blob URL；同时挂载既要处理焦点归属，又白占一份内存（一份大图
+ * 或一份 PDF 能占几十 MB）。切换时各自的卸载钩子会做清理（编辑器卸载前落盘草稿、
+ * 图片卸载时释放 blob URL），所以 v-if 是更干净的做法。
+ *
+ * # 资料为什么按扩展名分流
+ * 应用内能渲染的只有 PDF 与图片；Word / Excel / PowerPoint 交给系统里的软件，
+ * 右栏只给一张卡（文件名、大小、打开按钮）。判定逻辑集中在 `utils/docKind.ts`，
+ * 组件这里只认三种结论，不认十几个扩展名。
  *
  * # 加载时机
  * 列表组件挂载时自己调 `refresh(false)`（增量扫描）与 `documents.load()`。
@@ -37,15 +60,23 @@ import { computed } from 'vue'
 import { useDocumentsStore } from '@/stores/documents'
 import { useArticlesStore } from '@/stores/articles'
 import { useUiStore } from '@/stores/ui'
+import { docKind, type DocKind } from '@/utils/docKind'
 import NoteList from './notes/NoteList.vue'
 import NoteEditor from './notes/NoteEditor.vue'
 import PdfViewer from './notes/PdfViewer.vue'
+import DocImageViewer from './notes/DocImageViewer.vue'
+import DocAttachmentView from './notes/DocAttachmentView.vue'
 import AnnotationPane from './notes/AnnotationPane.vue'
 
 const ds = useDocumentsStore()
 const articlesStore = useArticlesStore()
 const ui = useUiStore()
-const currentPdf = computed(() => ds.documents.find((d) => d.id === ds.currentId) ?? null)
+const currentDoc = computed(() => ds.documents.find((d) => d.id === ds.currentId) ?? null)
+
+/** 当前资料的处理方式（无选中时为 null） */
+const currentKind = computed<DocKind | null>(() =>
+  currentDoc.value ? docKind(currentDoc.value.file_name) : null
+)
 
 /**
  * 批注被改/删之后重算左栏
