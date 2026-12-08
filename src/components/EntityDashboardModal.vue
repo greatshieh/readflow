@@ -156,12 +156,15 @@
                           </span>
                         </div>
                         <p v-if="ev.evidence" class="tech-summary">{{ ev.evidence }}</p>
-                        <!-- source 跳转：点则收缩弹窗并在主区域打开文章；无链接时禁用 -->
+                        <!-- source 跳转：点则收缩弹窗并在主区域打开文章。
+                             可点性看 article_title 是否为 null——那是 LEFT JOIN 没命中
+                             的唯一信号（即文章已被保留策略清理）。不要用 article_link：
+                             文章还在但来源没给外链时，它同样是空。 -->
                         <button
                           class="tech-link"
-                          :disabled="!ev.article_link"
+                          :disabled="!ev.article_title"
                           @click="openArticle(ev)"
-                          :title="ev.article_link ? '在主区域打开来源文章' : '来源文章已被清理，无法跳转'"
+                          :title="ev.article_title ? '在主区域打开来源文章' : '来源文章已被清理，无法跳转'"
                         >
                           查看原文
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
@@ -210,9 +213,13 @@
               <div v-for="a in articles" :key="a.id" class="tech-item">
                 <div class="tech-meta">
                   <span v-if="a.match_type === 'name'" class="badge">名称匹配</span>
+                  <!-- 可点性只看文章是否在库里：能出现在这个列表，说明它就是库里的行，
+                       一定能打开。不要用 link 判定——本地资料与手动收录没有外链，
+                       但同样需要能点开。 -->
                   <button
                     class="tech-link"
-                    :disabled="!a.link"
+                    :disabled="a.id <= 0"
+                    :title="a.id > 0 ? '在主区域打开这篇' : '文章标识异常，无法跳转'"
                     @click="openArticleById(a)"
                   >
                     {{ a.title }}
@@ -475,7 +482,9 @@ async function expand() {
  * 若传链接则订阅源无从得知，"高亮对应订阅"这条需求就无法满足。
  */
 function openArticle(ev: ResearchEventWithContext) {
-  if (!ev.article_link) return
+  // article_title 为 null ⟺ 文章行已被清理（LEFT JOIN 没命中）。
+  // 不用 article_link 判定：它为空可能只是来源没给外链，文章本身还在。
+  if (!ev.article_title) return
   collapsed.value = true
   void navigateToArticle(ev.article_id)
 }
@@ -489,7 +498,9 @@ function openArticle(ev: ResearchEventWithContext) {
  * 避免为一次跳转在预览结构上新增字段（预览结构是后端 SQL 定死的）。
  */
 function openArticleById(a: ArticlePreview) {
-  if (!a.link) return
+  // 用 id 判定，不用 link：跳转本来就只依赖 id（见上面的注释），
+  // 用 link 会把「库里没有外链的文章」误判成「打不开」
+  if (a.id <= 0) return
   collapsed.value = true
   void navigateToArticle(a.id)
 }
