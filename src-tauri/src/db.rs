@@ -16,10 +16,12 @@
 //! - **存储约定**：SQLite 无原生布尔类型，布尔字段一律以 `INTEGER 0/1` 存储，
 //!   由 `FromRow` 在读取时映射回 Rust 的 `bool`；时间统一以 UTC 存储。
 
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{SqlitePool, FromRow, Row};
 use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
 use tauri::Manager;
 
 /// 订阅源的 AI 配置（feed-specific 提示词模板）
@@ -248,7 +250,7 @@ pub struct Entity {
 /// # 为什么必须只有一个实现
 /// 这个键同时用于两处判断"是不是同一个实体"：
 /// 1. 归一化建索引（`research::normalize::register`）——决定"命中即复用，未命中新建"；
-/// 2. 屏蔽表匹配（[`Entity::block_name`] 写入 / 归一化读取）。
+/// 2. 屏蔽表匹配（删除时写入、抽取时归一化读取）。
 ///
 /// 两处口径只要差一点（比如一边 `trim` 一边不 `trim`，或大小写处理不同），
 /// 就会出现"删了照样被重建"，而且**不报错、不告警**，只表现为删除没用。
@@ -1032,6 +1034,12 @@ impl Entity {
     /// `ON DELETE CASCADE` 完成；`PRAGMA foreign_keys` 由 sqlx 连接默认开启，
     /// 已由 `tests::tag_delete_cascades_and_clears_rule_arg` 钉住。
     ///
+    /// # 为什么单事务
+    /// 删行、记屏蔽、清下级归属必须一起成立。三条语句各占一次隐式事务时，
+    /// 既多抢两次写锁（撞上别的写入就有一次要等满 `busy_timeout`），
+    /// 又会在撞锁时留下"名字已屏蔽、实体还在"的半状态——用户看到删除失败，
+    /// 这个实体却再也不会被自动抽取认出来。与 [`Self::batch_delete`] 同构。
+    ///
     /// # 参数
     /// * `pool` - 数据库连接池
     /// * `id` - 实体 ID
@@ -1039,31 +1047,45 @@ impl Entity {
     /// # 错误
     /// 读取实体名、写屏蔽表或删除失败时返回错误信息
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
         let row = sqlx::query_as::<_, (String, String)>(
             "SELECT name, entity_type FROM entities WHERE id = ? LIMIT 1",
         )
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
         // 先取名字再删：行没了就查不到了，而屏蔽表正需要这个名字
         let Some((name, entity_type)) = row else {
             return Ok(());
         };
-        Self::block_name(pool, &name, &entity_type).await?;
+        // 键走 normalize_entity_key，与建索引、与批量删除同口径；这里内联 INSERT
+        // 而不调 block_name——后者吃的是连接池，会在事务外单独提交，等于又把事拆成两半
+        let key = normalize_entity_key(&name);
+        if !key.is_empty() {
+            sqlx::query(
+                "INSERT OR IGNORE INTO entity_blocklist (name, entity_type) VALUES (?, ?)",
+            )
+            .bind(&key)
+            .bind(&entity_type)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
         // 下级实体的归属置空：删掉一家公司不该连带删掉它的产品，
         // 但也不能留下指向空行的 parent_id。外键虽有 ON DELETE SET NULL，
         // 这里仍显式做一次——外键开关是连接级配置，显式执行不依赖它。
         sqlx::query("UPDATE entities SET parent_id = NULL WHERE parent_id = ?")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
         sqlx::query("DELETE FROM entities WHERE id = ?")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
+        tx.commit().await.map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1127,37 +1149,6 @@ impl Entity {
         }
         tx.commit().await.map_err(|e| e.to_string())?;
         Ok(removed)
-    }
-
-    /// 把一个实体名写入屏蔽表（幂等）
-    ///
-    /// 键用 [`normalize_entity_key`]，与归一化建索引的口径是同一个函数——
-    /// 各写一份 `to_lowercase()` 的话，将来只改一处就会出现"删了照样重建"，
-    /// 而且不报错、只表现为"删除没用"。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 实体名（原文，函数内部归一化）
-    /// * `entity_type` - 实体类型，仅用于"已屏蔽"列表展示
-    ///
-    /// # 错误
-    /// 写库失败时返回错误信息
-    pub async fn block_name(
-        pool: &SqlitePool,
-        name: &str,
-        entity_type: &str,
-    ) -> Result<(), String> {
-        let key = normalize_entity_key(name);
-        if key.is_empty() {
-            return Ok(());
-        }
-        sqlx::query("INSERT OR IGNORE INTO entity_blocklist (name, entity_type) VALUES (?, ?)")
-            .bind(&key)
-            .bind(entity_type)
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     /// 统计删除该实体会连带清掉多少数据
@@ -2708,7 +2699,21 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
     let database_url = format!("sqlite://{}", db_path);
 
     // 建立连接池
-    let pool = SqlitePool::connect(&database_url).await?;
+    //
+    // 两项偏离默认值的设置：
+    // - `busy_timeout` 30s：sqlx 默认只有 5 秒。批量清理、大批入库这类长写事务
+    //   会把写锁占用数秒，后台刷新或界面上的删除撞上来就会等不到，直接报
+    //   `database is locked (code 5)`。放到 30 秒，让 SQLite 自己排队等过去，
+    //   而不是把一个等待超时抛给用户。
+    // - `create_if_missing`：上面已预先建空文件以暴露目录权限问题，这里再声明一次，
+    //   避免文件被外部删除后连接直接失败。
+    //
+    // **不设置 `journal_mode`**：它是持久化属性，写在库文件头里，由库自身状态决定。
+    // 每次连接再声明一遍，只会让"代码里的值"与"库里的实际状态"各说一套。
+    let options = SqliteConnectOptions::from_str(&database_url)?
+        .create_if_missing(true)
+        .busy_timeout(std::time::Duration::from_secs(30));
+    let pool = SqlitePoolOptions::new().connect_with(options).await?;
     
     // 创建表结构（IF NOT EXISTS 保证幂等）
     create_tables(&pool).await?;
@@ -7627,6 +7632,19 @@ pub(crate) fn summarize_plain(text: &str, max_chars: usize) -> String {
 
 // ─── 文章智能评分 ─────────────────────────────────────────────────────────────
 
+/// 单批评分的文章条数
+///
+/// 全量重算最多会写到上万行。一次性事务要持写锁数秒，期间任何别的写入（删实体、
+/// 刷新入库、改批注）都得排在后面，等满 `busy_timeout` 就报 `database is locked`。
+/// 按批提交把锁持有时间压到几十毫秒，排队的写者最多等一拍。
+const SCORE_BATCH: usize = 500;
+
+/// 评分批间让步（毫秒）
+///
+/// 每批提交后短暂让出，给排队的写者一个插进来的窗口。没有这个间隔，
+/// 连续几十批在外部看来仍是一段长达数秒的独占写。
+const SCORE_PAUSE_MS: u64 = 20;
+
 /// 批量计算文章的实体匹配评分（异步后台任务）
 ///
 /// 遍历所有启用的实体，统计每篇文章标题和摘要中出现的实体命中次数，
@@ -7649,6 +7667,8 @@ pub(crate) fn summarize_plain(text: &str, max_chars: usize) -> String {
 ///
 /// # 注意
 /// 此为后台任务，不应阻塞主线程。调用方应在 `spawn` 或调度器中异步执行。
+/// 计算在事务外完成，写回按 [`SCORE_BATCH`] 一批一个事务、批间让步
+/// [`SCORE_PAUSE_MS`]：全量重算期间别的写入只等一拍，而不是等一整趟计算。
 pub async fn batch_score_entities(
     pool: &SqlitePool,
     article_ids: Vec<i64>,
@@ -7685,33 +7705,53 @@ pub async fn batch_score_entities(
             .map_err(|e| e.to_string())?
     };
 
-    // 全部写回包进一个事务：全量重算会触及大量行，逐条自动提交既慢又可能在中断后留下半截结果
+    // 实体名先转小写：内层要对每篇文章遍历全部实体，在循环里 `to_lowercase()`
+    // 等于把"文章数 × 实体数"次分配重做一遍（实测十万量级）
+    let names_lower: Vec<String> = entities.iter().map(|e| e.name.to_lowercase()).collect();
+
+    // 写回**分批**：全量重算最多触及上万行，一次性事务持写锁数秒，期间任何别的写入
+    // 都会等满 `busy_timeout` 后报 `database is locked`。按 [`SCORE_BATCH`]
+    // 一批一个事务，锁持有时间降到几十毫秒；批间让出 [`SCORE_PAUSE_MS`]，
+    // 给排队的写者插进来的机会。
     let mut changed = 0u64;
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    for article in &articles {
-        let text = format!("{} {}", article.title, article.summary).to_lowercase();
-        let mut hit_count = 0i64;
-        for entity in &entities {
-            if text.contains(&entity.name.to_lowercase()) {
-                hit_count += 1;
-            }
-        }
-        // 映射：每命中 1 个实体加 20 分，最高 100 分
-        let score = (hit_count * 20).min(100);
-        // 分数没变就不写库：全量重算若不比对，每次都写会退化成 N 次 fsync；
-        // 同时"未变化"也不计入返回值，让调用方拿到的是真正的「有变化的条数」。
-        if article.entity_score == Some(score) {
+    let total = articles.len();
+    for (i, chunk) in articles.chunks(SCORE_BATCH).enumerate() {
+        // 先在**事务外**算完这一批：计算是纯 CPU、不需要锁，放进事务只会让写锁
+        // 跨越整段计算时间（原实现正是如此——一次全量重算持锁期间在算上万篇）
+        let updates: Vec<(i64, i64)> = chunk
+            .iter()
+            .filter_map(|article| {
+                let text = format!("{} {}", article.title, article.summary).to_lowercase();
+                let hit_count = names_lower
+                    .iter()
+                    .filter(|n| text.contains(n.as_str()))
+                    .count() as i64;
+                // 映射：每命中 1 个实体加 20 分，最高 100 分
+                let score = (hit_count * 20).min(100);
+                // 分数没变就不写库：全量重算若不比对，每次都写会退化成 N 次 fsync；
+                // 同时"未变化"也不计入返回值，让调用方拿到的是真正的「有变化的条数」。
+                (article.entity_score != Some(score)).then_some((article.id, score))
+            })
+            .collect();
+        if updates.is_empty() {
             continue;
         }
-        sqlx::query("UPDATE articles SET entity_score = ? WHERE id = ?")
-            .bind(score)
-            .bind(article.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        changed += 1;
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+        for (id, score) in &updates {
+            sqlx::query("UPDATE articles SET entity_score = ? WHERE id = ?")
+                .bind(*score)
+                .bind(*id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        changed += updates.len() as u64;
+        // 末批之后不再让步：没有下一个写者要等
+        if (i + 1) * SCORE_BATCH < total {
+            tokio::time::sleep(std::time::Duration::from_millis(SCORE_PAUSE_MS)).await;
+        }
     }
-    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(changed)
 }
 
