@@ -434,6 +434,25 @@ pub async fn dossier(pool: &SqlitePool, entity_id: i64) -> Result<Dossier, Strin
         push_evidence(&mut md, &mixed);
     }
 
+    // 数据冲突：同一指标在不同来源里数值不一致时，这一页必须显式说出来。
+    // 放在证据之后、变更记录之前——它是"这些材料本身可信吗"的注脚，
+    // 该出现的位置是论证结束、准备下结论的那一处。
+    // 检测失败不阻断导出：一页研究可以没有冲突提示，但不能因为比对失败就出不来。
+    if let Ok(conflicts) = crate::research::conflicts::detect(
+        pool,
+        365,
+        crate::research::conflicts::DEFAULT_GAP_PCT,
+        200,
+    )
+    .await
+    {
+        let section = crate::research::conflicts::render_section(entity_id, &conflicts);
+        if !section.is_empty() {
+            md.push_str(section.trim_start_matches('\n'));
+            md.push('\n');
+        }
+    }
+
     md.push_str("## 变更记录\n\n");
     if revisions.is_empty() {
         md.push_str("_还没有改过判断。_\n\n");

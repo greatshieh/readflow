@@ -111,6 +111,77 @@
       </template>
     </template>
 
+    <!-- 判断校准：与上面四区并列但对"安静态"免疫——四区回答"这次要处理什么"，
+         校准回答"我这个人判断得怎么样"。没有待办不代表没有可看的结论。
+         样本不足时不是收起这块，而是显式说"这是噪音"：藏起来等于假装算过。 -->
+    <section v-if="cal && !store.loading" class="rv-zone rv-cal">
+      <h3 class="rv-zone-title">判断校准</h3>
+      <p class="rv-zone-desc">
+        不看某一条对不对，看你的判断力本身：把握程度有没有信息量、哪类来源在误导你。
+      </p>
+
+      <!-- 一条都没判定时不摆三张全「—」的表：那看起来像坏了。
+           说清"怎么才会有内容"，比展示一张空统计更有用。 -->
+      <p v-if="cal.decided === 0" class="rv-cal-total">
+        还没有已判定的判断。把一条判断标成「已证实 / 已推翻」，或给它的判据下一个结论，
+        这里才会开始有内容。
+      </p>
+      <template v-else>
+        <p class="rv-cal-total">
+          已判定 <strong>{{ cal.decided }}</strong> 条：成立
+          <strong class="rv-ok">{{ cal.correct }}</strong> / 推翻
+          <strong class="rv-bad">{{ cal.wrong }}</strong>
+          <template v-if="cal.accuracy !== null">
+            ，准确率 <strong>{{ pct(cal.accuracy) }}</strong>
+          </template>
+          <template v-if="cal.undecided > 0">
+            ；另有 {{ cal.undecided }} 条还没有结论
+          </template>
+        </p>
+        <p v-if="cal.sampleWarning" class="rv-cal-warn">
+          已判定不足 {{ cal.minSample }} 条——下面的比率基本是噪音，先看趋势，别当结论。
+        </p>
+
+        <div v-if="slices.length" class="rv-cal-grid">
+          <div v-for="g in slices" :key="g.title" class="rv-cal-card">
+            <h4 class="rv-cal-card-title">{{ g.title }}</h4>
+            <ul class="rv-cal-rows">
+              <li v-for="r in g.rows" :key="r.key" class="rv-cal-row">
+                <span class="rv-cal-label" :title="r.label">{{ r.label }}</span>
+                <span class="rv-cal-bar">
+                  <span class="rv-cal-fill" :style="{ width: barWidth(r) }" />
+                </span>
+                <span class="rv-cal-val">{{ r.accuracy === null ? '—' : pct(r.accuracy) }}</span>
+                <span class="rv-cal-n">{{ r.correct + r.wrong }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="cal.drift.length" class="rv-cal-drift">
+        <h4 class="rv-cal-card-title">
+          判断在漂移<span class="rv-count">{{ cal.drift.length }}</span>
+        </h4>
+        <p class="rv-cal-drift-desc">
+          改得多、证据没增、信心悄悄降——判断可能在没有新事实的情况下被改软了。
+        </p>
+        <button
+          v-for="d in cal.drift"
+          :key="d.thesisId"
+          type="button"
+          class="rv-drift"
+          @click="gotoThesis(d.thesisId)"
+        >
+          <span class="rv-drift-head">
+            <strong>{{ d.entityName }}</strong>
+            <span class="rv-drift-stmt">{{ d.statement }}</span>
+          </span>
+          <span class="rv-drift-texts">{{ d.texts.join('；') }}</span>
+        </button>
+      </div>
+    </section>
+
     <!-- 判据编辑器：从卡片上的「补判据 / 改判据」进来，就地覆盖在页面底部。
          不做弹窗是因为复盘里可能连续补好几条，每补一次弹一个框会打断节奏。 -->
     <div v-if="editing" class="rv-editor">
@@ -175,12 +246,58 @@
  * 复盘里最常见的处置是"看过了，判断没变"。要求填理由，用户会直接关页面。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useReviewStore, type MarkAction, type ReviewCard as ReviewCardData } from '@/stores/review'
+import {
+  useReviewStore,
+  type CalibrationSlice,
+  type MarkAction,
+  type ReviewCard as ReviewCardData,
+} from '@/stores/review'
 import { useUiStore } from '@/stores/ui'
+import { requestThesisOpen } from '@/utils/thesisJump'
 import ReviewCard from './ReviewCard.vue'
 
 const store = useReviewStore()
 const uiStore = useUiStore()
+
+/** 校准总表（store 里取，取不到就是 null，整块不渲染） */
+const cal = computed(() => store.calibration)
+
+/**
+ * 三张分档表
+ *
+ * 空档位也要显示（置信五档由后端恒补齐），但**空数组**整张表不出现——
+ * 一个只有标题没有行的表，看起来像加载失败。
+ */
+const slices = computed<{ title: string; rows: CalibrationSlice[] }[]>(() => {
+  const c = cal.value
+  if (!c) return []
+  const out: { title: string; rows: CalibrationSlice[] }[] = []
+  if (c.byConfidence.length) out.push({ title: '按把握程度', rows: c.byConfidence })
+  if (c.byGrade.length) out.push({ title: '按来源档', rows: c.byGrade })
+  if (c.byEntity.length) out.push({ title: '按标的（最差在前）', rows: c.byEntity })
+  return out
+})
+
+/** 比率 → 百分数（后端给的是 0–1） */
+function pct(v: number): string {
+  return `${Math.round(v * 100)}%`
+}
+
+/** 条形宽度：准确率直接当宽度，无样本时不画 */
+function barWidth(s: CalibrationSlice): string {
+  return s.accuracy === null ? '0%' : `${Math.round(s.accuracy * 100)}%`
+}
+
+/**
+ * 跳到某条判断
+ *
+ * 走与命令面板同一条通道：先记落点，再让工作台在自己确定可见时取走。
+ * 直接 `setMainView('research')` 不够——工作台挂载时不知道要打开哪一条。
+ */
+function gotoThesis(id: number) {
+  requestThesisOpen(id)
+  window.dispatchEvent(new CustomEvent('open-research'))
+}
 
 /** 判据编辑器的草稿（null = 未打开） */
 const editing = ref<{
@@ -207,6 +324,8 @@ const subtitle = computed(() => {
 onMounted(() => {
   // 先 start 再 overview 的顺序在 store 里写死了，这里只管调用
   void store.load()
+  // 校准与四区并行取：它不依赖会话，也不该等会话建好才出现
+  void store.loadCalibration()
 })
 
 /**
@@ -550,5 +669,144 @@ function backToArticles(): void {
 .rv-editor-actions {
   display: flex;
   gap: var(--sp-2);
+}
+
+/* ─── 判断校准 ─────────────────────────────────────────────────────────────
+   底色用 surface 而不是 fill：它是"看数据的区域"，与上面可操作的卡片区分开。
+   条形一律用主色（紫罗兰），不用红绿——红绿在本产品里是涨跌语义，
+   借来表达"判断对错"会让用户条件反射地读成行情。 */
+.rv-cal {
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.rv-cal-total {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.rv-cal-total strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.rv-cal-total .rv-bad {
+  color: var(--danger-text);
+}
+.rv-cal-warn {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  background: var(--fill);
+  border-left: 2px solid var(--tone-amber, var(--primary));
+  border-radius: var(--r-sm);
+  padding: 5px 9px;
+}
+.rv-cal-grid {
+  margin-top: var(--sp-3);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-4);
+}
+.rv-cal-card-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: var(--ls-wide);
+}
+.rv-cal-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rv-cal-row {
+  display: grid;
+  grid-template-columns: 64px 1fr 38px 20px;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.rv-cal-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rv-cal-bar {
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  overflow: hidden;
+}
+.rv-cal-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--primary);
+  opacity: 0.75;
+}
+.rv-cal-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.rv-cal-n {
+  text-align: right;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rv-cal-drift {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.rv-cal-drift-desc {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.rv-drift {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.rv-drift:hover {
+  background: var(--fill);
+}
+.rv-drift-head {
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  display: flex;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.rv-drift-stmt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.rv-drift-texts {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.55;
 }
 </style>

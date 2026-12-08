@@ -1,8 +1,8 @@
 //! 只读工具集
 //!
-//! 本文件只定义这九个**只读、幂等、本地**的工具；`default_registry` 另外注册
+//! 本文件只定义这十一个**只读、幂等、本地**的工具；`default_registry` 另外注册
 //! `proposal.rs`（七个 `propose_*`，只写待确认表）与 `signals.rs`（两个聚合只读）
-//! 的工具，全量共 18 个。别按本文件的数量去判断工具总数——那已经错过一次。
+//! 的工具，全量共 20 个。别按本文件的数量去判断工具总数——那已经错过一次。
 //!
 //! - `list_recent_articles`：最近进来了什么
 //! - `list_events`：某个标的最近发生了什么
@@ -13,6 +13,8 @@
 //! - `search_notes`：在我自己写的高亮 / 论点 / 证据里检索
 //! - `list_topics`：我在跟哪些研究主题（题目，不是公司）
 //! - `topic_digest`：某个主题下最近的事件、论点与文章
+//! - `challenge_thesis`：一条判断的反证素材（正反证据 / 相关事件 / 未挂载文章 / 口径疑点）
+//! - `check_data_conflicts`：同一指标在不同来源里数值不一致
 //!
 //! 主题与实体是两条正交的轴：实体回答"盯哪家公司"，主题回答"在看哪个问题"。
 //! 一个主题可以横跨多家公司（固态电池横跨宁德时代与比亚迪），所以它不是实体的
@@ -55,6 +57,9 @@ pub fn default_registry() -> Result<ToolRegistry, String> {
     registry.register(std::sync::Arc::new(SearchNotes))?;
     registry.register(std::sync::Arc::new(ListTopics))?;
     registry.register(std::sync::Arc::new(TopicDigestTool))?;
+    // 审查与数据一致性：同样只读，查的是"这条判断可能错在哪"与"这些数字打不打架"
+    registry.register(std::sync::Arc::new(ChallengeThesis))?;
+    registry.register(std::sync::Arc::new(CheckDataConflicts))?;
     // 提案工具：写侧的唯一通道，执行时只写 agent_proposals
     for tool in super::proposal::registry_entries() {
         registry.register(tool)?;
@@ -122,6 +127,38 @@ pub(crate) fn take_i64(args: &Value, key: &str) -> Option<i64> {
     })
 }
 
+/// 取可选日期参数（`YYYY-MM-DD`）
+///
+/// 只接受能被 SQLite `date()` 解析的形状。模型偶尔会传「2026年9月」这种格式，
+/// 与其让它带着一个查不出东西的字符串去撞一次空结果（然后误判"没有数据"），
+/// 不如在这里直接判为无效、退回"从现在算"的默认行为。
+///
+/// # 返回值
+/// 合法的 `YYYY-MM-DD` 返回 `Some`，其余（含空串、格式不符）返回 `None`
+pub(crate) fn take_date(args: &Value, key: &str) -> Option<String> {
+    let raw = args.get(key)?.as_str()?.trim();
+    if raw.len() != 10 {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    let shaped = bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && raw
+            .chars()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+    if !shaped {
+        return None;
+    }
+    let year: i32 = raw[0..4].parse().ok()?;
+    let month: u32 = raw[5..7].parse().ok()?;
+    let day: u32 = raw[8..10].parse().ok()?;
+    if !(1970..=2200).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(raw.to_string())
+}
+
 /// 按长度截断字符串，返回（截断后文本，是否发生了截断）
 ///
 /// 按 `chars` 而不是 `bytes` 计数：中文正文按字节截会把最后一个字劈成半个
@@ -177,6 +214,11 @@ impl Tool for ListRecentArticles {
                         "maximum": 365,
                         "description": "只看最近 N 天，默认 7"
                     },
+                    "as_of": {
+                        "type": "string",
+                        "description": "时点（YYYY-MM-DD）：只看这一天及之前发布的文章，窗口也以这一天为终点往回算。\
+                            用户问「当时」「三个月前」「复盘到某个时点」时必须传；不传表示从现在算"
+                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -194,6 +236,7 @@ impl Tool for ListRecentArticles {
             let keyword = take_str(&args, "keyword");
             let since_days = take_u32(&args, "since_days", 7, 1, 365);
             let limit = take_u32(&args, "limit", 15, 1, 50);
+            let as_of = take_date(&args, "as_of");
 
             // 动态拼 WHERE 而不是 `? = '' OR ...`：后者让 SQLite 无法用索引，
             // 在几万篇文章的库上会退化成全表扫描
@@ -205,15 +248,35 @@ impl Tool for ListRecentArticles {
                           substr(COALESCE(NULLIF(a.ai_summary, ''), a.summary, ''), 1, 200) AS excerpt
                    FROM articles a
                    JOIN feeds f ON f.id = a.feed_id
-                   WHERE COALESCE(a.published_at, a.created_at) >= datetime('now', ?)"#,
+                   WHERE 1 = 1"#,
             );
+            // 时点语义：给了 as_of 就把"现在"换到那一天，窗口从那天往回算。
+            // 不这样写（仍以今天为锚）的话，"三个月前的最近 30 天"会变成
+            // "最近 30 天 + 三个月前之前"这个空集，模型会误判成"当时没有信息"。
+            match &as_of {
+                Some(_) => {
+                    sql.push_str(
+                        " AND COALESCE(a.published_at, a.created_at) >= datetime(?, ?)\
+                           AND COALESCE(a.published_at, a.created_at) < datetime(?, '+1 day')",
+                    );
+                }
+                None => {
+                    sql.push_str(" AND COALESCE(a.published_at, a.created_at) >= datetime('now', ?)");
+                }
+            }
             let has_keyword = !keyword.is_empty();
             if has_keyword {
                 sql.push_str(" AND (a.title LIKE ? OR a.content LIKE ?)");
             }
             sql.push_str(" ORDER BY COALESCE(a.published_at, a.created_at) DESC LIMIT ?");
 
-            let mut q = sqlx::query(&sql).bind(format!("-{} days", since_days));
+            let mut q = match &as_of {
+                Some(d) => sqlx::query(&sql)
+                    .bind(d.clone())
+                    .bind(format!("-{} days", since_days))
+                    .bind(d.clone()),
+                None => sqlx::query(&sql).bind(format!("-{} days", since_days)),
+            };
             if has_keyword {
                 let like = format!("%{}%", keyword);
                 q = q.bind(like.clone()).bind(like);
@@ -237,12 +300,17 @@ impl Tool for ListRecentArticles {
                 .collect();
 
             if items.is_empty() {
-                // 空结果不算错误，但必须告诉模型"是查了但没有"，而不是让它以为工具坏了
+                // 空结果不算错误，但必须告诉模型"是查了但没有"，而不是让它以为工具坏了。
+                // 带上时点：不然模型会把"截至那天的 30 天没有"讲成"最近没有"。
+                let scope = match &as_of {
+                    Some(d) => format!("截至 {} 的最近 {} 天", d, since_days),
+                    None => format!("最近 {} 天", since_days),
+                };
                 return Ok(ToolOutput::json(
                     json!({
                         "count": 0,
                         "items": [],
-                        "note": format!("最近 {} 天内没有匹配的文章", since_days)
+                        "note": format!("{}内没有匹配的文章", scope)
                     })
                     .to_string(),
                 ));
@@ -313,6 +381,11 @@ impl Tool for ListEvents {
                         "maximum": 365,
                         "description": "只看最近 N 天，默认 30"
                     },
+                    "as_of": {
+                        "type": "string",
+                        "description": "时点（YYYY-MM-DD）：只看这一天及之前发生的事件，窗口也以这一天为终点往回算。\
+                            用户问「当时」「三个月前」「复盘到某个时点」时必须传；不传表示从现在算"
+                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -332,6 +405,7 @@ impl Tool for ListEvents {
             let sentiment = take_str(&args, "sentiment");
             let since_days = take_u32(&args, "since_days", 30, 1, 365);
             let limit = take_u32(&args, "limit", 20, 1, 50);
+            let as_of = take_date(&args, "as_of");
 
             let mut sql = String::from(
                 r#"SELECT e.id,
@@ -345,8 +419,24 @@ impl Tool for ListEvents {
                    JOIN entities en ON en.id = e.entity_id
                    LEFT JOIN event_sentiments es ON es.event_id = e.id
                    LEFT JOIN article_grades ag ON ag.article_id = e.article_id
-                   WHERE COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) >= date('now', ?)"#,
+                   WHERE 1 = 1"#,
             );
+            match &as_of {
+                Some(_) => {
+                    // 日期列是 'YYYY-MM-DD' 文本，直接与 date(?) 比较即可；
+                    // 上界取 as_of 当天（含），避免把当天的事件漏掉
+                    sql.push_str(
+                        " AND COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) \
+                           BETWEEN date(?, ?) AND date(?)",
+                    );
+                }
+                None => {
+                    sql.push_str(
+                        " AND COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) \
+                           >= date('now', ?)",
+                    );
+                }
+            }
             let has_entity = !entity.is_empty();
             if has_entity {
                 // aliases 存的是 JSON 数组文本，用 `%"名字"%` 做包含匹配：
@@ -366,7 +456,13 @@ impl Tool for ListEvents {
                 " ORDER BY COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) DESC LIMIT ?",
             );
 
-            let mut q = sqlx::query(&sql).bind(format!("-{} days", since_days));
+            let mut q = match &as_of {
+                Some(d) => sqlx::query(&sql)
+                    .bind(d.clone())
+                    .bind(format!("-{} days", since_days))
+                    .bind(d.clone()),
+                None => sqlx::query(&sql).bind(format!("-{} days", since_days)),
+            };
             if has_entity {
                 q = q.bind(entity.clone()).bind(format!("%\"{}\"%", entity));
             }
@@ -398,12 +494,16 @@ impl Tool for ListEvents {
             if items.is_empty() {
                 // 实体筛选下空结果最常见的原因是"名字没对上"，把这一点写进 note，
                 // 模型多半会换成更短的名字再查一次，而不是直接宣布"没有事件"
+                let scope = match &as_of {
+                    Some(d) => format!("截至 {} 的最近 {} 天", d, since_days),
+                    None => format!("最近 {} 天", since_days),
+                };
                 let note = if entity.is_empty() {
-                    format!("最近 {} 天内没有事件", since_days)
+                    format!("{}内没有事件", scope)
                 } else {
                     format!(
-                        "没有匹配「{}」的事件。可能是该实体尚未收录或名称不同，可尝试更短的名字或不带实体筛选",
-                        entity
+                        "{}内没有匹配「{}」的事件。可能是该实体尚未收录或名称不同，可尝试更短的名字或不带实体筛选",
+                        scope, entity
                     )
                 };
                 return Ok(ToolOutput::json(
@@ -540,6 +640,11 @@ impl Tool for ListTheses {
                         "enum": ["active", "confirmed", "refuted", "archived", "all"],
                         "description": "按状态筛选；留空表示除归档外的全部"
                     },
+                    "as_of": {
+                        "type": "string",
+                        "description": "时点（YYYY-MM-DD）：只看这一天及之前写下的论点。\
+                            用于复盘「当时我怎么判断的」；不传表示包含全部历史"
+                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -557,6 +662,7 @@ impl Tool for ListTheses {
             let entity = take_str(&args, "entity");
             let status = take_str(&args, "status");
             let limit = take_u32(&args, "limit", 20, 1, 50) as usize;
+            let as_of = take_date(&args, "as_of");
 
             let entity_id = resolve_entity_id(ctx.pool, &entity).await?;
             // 给了名字却没匹配上：不能当成"全部"来查，否则模型会拿到无关论点还以为是这个标的的
@@ -581,6 +687,17 @@ impl Tool for ListTheses {
             let all = crate::research::thesis::list(ctx.pool, status_arg, entity_id)
                 .await
                 .map_err(ToolError::upstream)?;
+
+            // 时点过滤放在 Rust 侧：thesis::list 的签名被多处复用，为它加一个
+            // 只被单一调用方使用的参数，会把"论点列表"和"某个时点的论点列表"
+            // 两件事绑死。这里按日期前缀比较，'YYYY-MM-DD' 定长可直接字典序比。
+            let all: Vec<_> = match &as_of {
+                Some(d) => all
+                    .into_iter()
+                    .filter(|t| t.created_at.get(..10).map(|x| x <= d.as_str()).unwrap_or(true))
+                    .collect(),
+                None => all,
+            };
 
             let total = all.len();
             let items: Vec<_> = all.into_iter().take(limit).collect();
@@ -1085,15 +1202,154 @@ impl Tool for TopicDigestTool {
     }
 }
 
+// ─── challenge_thesis ────────────────────────────────────────────────────────
+
+/// 一条判断的对抗审查素材
+///
+/// 只聚合素材，**不下结论**：结论由模型在当前循环里组织。这样做的理由是
+/// 工具里再调一次模型会形成嵌套调用（成本翻倍、超时叠加、trace 说不清谁在跑）。
+struct ChallengeThesis;
+
+impl Tool for ChallengeThesis {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "challenge_thesis".to_string(),
+            description: "为一条已有论点收集「它可能错在哪里」所需的素材：正反证据、\
+                该标的窗口内事件、已入库但没挂到这条判断上的文章、以及原文里的口径疑点。\
+                用于回答「这条判断最可能错在哪」「帮我找反驳证据」「这个论点有没有盲点」。\
+                返回的是素材不是结论——你要据此自己提出反证假设，并尽量引用返回里的 id。\
+                需要 thesis_id，先用 list_theses 取。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "thesis_id": {
+                        "type": "integer",
+                        "description": "论点 ID（来自 list_theses 的返回）"
+                    }
+                },
+                "required": ["thesis_id"]
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let Some(thesis_id) = take_i64(&args, "thesis_id") else {
+                return Err(ToolError::bad_args("缺少 thesis_id"));
+            };
+            let m = crate::research::challenge::material(ctx.pool, thesis_id)
+                .await
+                .map_err(ToolError::upstream)?;
+
+            // 素材可能为空（新论点什么都没挂）——空也要回，因为"一条证据都没有"
+            // 本身就是最重要的审查发现，模型需要知道这一点才能说出来
+            let mut out = serde_json::to_value(&m)
+                .map_err(|e| ToolError::internal(format!("序列化审查素材失败：{e}")))?;
+            let mut hints: Vec<String> = Vec::new();
+            if m.support.is_empty() && m.oppose.is_empty() {
+                hints.push("这条判断目前一条证据都没有挂。".to_string());
+            }
+            if m.oppose.is_empty() {
+                hints.push("没有任何反对证据，这是需要你主动补的空白。".to_string());
+            }
+            if m.falsifier.is_none() {
+                hints.push("用户没有给这条判断设判据，说明它目前无法被证伪。".to_string());
+            }
+            if !hints.is_empty() {
+                out["note"] = json!(hints.join(" "));
+            }
+            Ok(ToolOutput::json(out.to_string()))
+        })
+    }
+}
+
+// ─── check_data_conflicts ────────────────────────────────────────────────────
+
+/// 同一指标在不同来源里数值不一致
+struct CheckDataConflicts;
+
+impl Tool for CheckDataConflicts {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "check_data_conflicts".to_string(),
+            description: "检查财务数据里「同一实体、同一指标、同一期间」在不同来源中数值不一致的情况。\
+                用于回答「这些数据可信吗」「有没有前后对不上的数字」。\
+                不判断谁对谁错，只把差异与各方档位列出来；口径差异（币种不同）会单独标出。"
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3650,
+                        "description": "只看最近 N 天入库的财务数据，默认 180"
+                    },
+                    "min_gap_pct": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "相对差阈值（百分比），低于它不报；默认 1"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30,
+                        "description": "最多返回几处冲突，默认 10"
+                    }
+                },
+                "required": []
+            }),
+        }
+    }
+
+    fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let days = take_u32(&args, "days", 180, 1, 3650) as i64;
+            let limit = take_u32(&args, "limit", 10, 1, 30) as i64;
+            // 阈值允许模型传小数；字符串也接受，与其它数值参数保持同样的宽松口径
+            let gap = args
+                .get("min_gap_pct")
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+                })
+                .map(|v| v.clamp(0.0, 100.0))
+                .unwrap_or(crate::research::conflicts::DEFAULT_GAP_PCT);
+
+            let items = crate::research::conflicts::detect(ctx.pool, days, gap, limit)
+                .await
+                .map_err(ToolError::upstream)?;
+
+            if items.is_empty() {
+                return Ok(ToolOutput::json(
+                    json!({
+                        "count": 0,
+                        "items": [],
+                        "note": format!(
+                            "最近 {} 天入库的财务数据里，没有超过 {}% 差的同指标多来源记录。\
+                             这不等于数据一定正确——只说明没有可比对的第二来源，或差异在阈值内",
+                            days, gap
+                        )
+                    })
+                    .to_string(),
+                ));
+            }
+            ToolOutput::list(items)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_eighteen_tools_and_unique_names() {
+    fn registry_has_twenty_tools_and_unique_names() {
         let registry = default_registry().expect("默认工具集应能构造");
         let names = registry.names();
-        assert_eq!(names.len(), 18, "工具数量变化必须同步这条断言");
+        assert_eq!(names.len(), 20, "工具数量变化必须同步这条断言");
         for expected in [
             "list_recent_articles",
             "list_events",
@@ -1113,6 +1369,8 @@ mod tests {
             "coverage_audit",
             "propose_event_fix",
             "propose_entity_alias",
+            "challenge_thesis",
+            "check_data_conflicts",
         ] {
             assert!(names.contains(&expected.to_string()), "缺少工具 {expected}");
         }

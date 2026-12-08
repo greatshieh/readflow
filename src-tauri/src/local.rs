@@ -1529,6 +1529,7 @@ mod tests {
             sentiment: None,
             sentiment_confidence: None,
             financial_metrics: None,
+            financial_period: None,
             article_title: None,
             article_link: None,
         };

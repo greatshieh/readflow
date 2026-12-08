@@ -570,6 +570,12 @@ pub fn run() {
             thesis_review_start,
             thesis_review_mark,
             thesis_review_finish,
+            // 判断校准、对抗审查与数据冲突（模块 17–19）
+            thesis_calibration,
+            thesis_challenge,
+            thesis_debate,
+            thesis_debate_history,
+            research_data_conflicts,
             // 覆盖范围与组装（阶段三）
             coverage_list,
             coverage_upsert,
@@ -4789,6 +4795,86 @@ async fn thesis_review_overview() -> Result<research::review::ReviewOverview, St
 async fn thesis_review_start() -> Result<research::review::ReviewSession, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     research::review::start_session(&pool).await
+}
+
+/// 判断校准：我的判断准不准、把握程度有没有信息量、哪些判断在漂移
+///
+/// 零模型调用，纯聚合。样本不足时返回的 `sample_warning` 为 true，
+/// 前端必须据此显示提示，不允许只把比率摆出来。
+#[tauri::command]
+async fn thesis_calibration() -> Result<research::calibration::Calibration, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::calibration::compute(&pool).await
+}
+
+/// 对抗审查：为一条判断找反证（一次模型调用）
+///
+/// 与 Agent 里的 `challenge_thesis` 工具的区别：工具只聚合素材、由对话里的模型
+/// 组织结论；本命令自己调一次模型并产出结构化的三类假设，供论点详情页
+/// 「找反证」按钮使用。两条路径都不写业务表。
+///
+/// # 参数
+/// * `thesis_id` - 论点 ID
+/// * `provider_id` - 使用哪个 AI 提供商（与设置页里的 id 一致）
+#[tauri::command]
+async fn thesis_challenge(
+    thesis_id: i64,
+    provider_id: String,
+) -> Result<research::challenge::ChallengeReport, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let provider = ai::load_provider(&pool, &provider_id)
+        .await
+        .map_err(|_| format!("AI 提供商「{}」未配置完整，请在「设置 → AI」中补齐 URL / Key / 模型", provider_id))?;
+    research::challenge::run(&pool, &provider, thesis_id).await
+}
+
+/// 三席审查：立论 → 质疑 → 裁决
+///
+/// 三次模型调用，**不写业务表**（记录进 `thesis_debates` 旁路表）。
+/// 任一席失败即整体失败，不返回半成品——只有裁决没有立论的结果
+/// 会被用户误读成"已经审过了"。
+#[tauri::command]
+async fn thesis_debate(
+    thesis_id: i64,
+    provider_id: String,
+) -> Result<research::debate::DebateReport, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let provider = ai::load_provider(&pool, &provider_id)
+        .await
+        .map_err(|_| format!("AI 提供商「{}」未配置完整，请在「设置 → AI」中补齐 URL / Key / 模型", provider_id))?;
+    research::debate::run(&pool, &provider, thesis_id).await
+}
+
+/// 历史审查记录：用于对比"上次剩几条腿、这次剩几条"
+#[tauri::command]
+async fn thesis_debate_history(
+    thesis_id: i64,
+    limit: Option<u32>,
+) -> Result<Vec<research::debate::DebateHistoryItem>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::debate::history(&pool, thesis_id, limit.unwrap_or(20)).await
+}
+
+/// 数字冲突：同一指标在不同来源里数值不一致
+///
+/// # 参数
+/// * `days` - 只看最近 N 天入库的财务数据
+/// * `min_gap_pct` - 相对差阈值（百分比）
+/// * `limit` - 最多返回几处
+#[tauri::command]
+async fn research_data_conflicts(
+    days: Option<i64>,
+    min_gap_pct: Option<f64>,
+    limit: Option<i64>,
+) -> Result<Vec<research::conflicts::MetricConflict>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::conflicts::detect(
+        &pool,
+        days.unwrap_or(365).clamp(1, 3650),
+        min_gap_pct.unwrap_or(research::conflicts::DEFAULT_GAP_PCT).clamp(0.0, 100.0),
+        limit.unwrap_or(20).clamp(1, 200),
+    )
+    .await
 }
 
 /// 记录一次复盘处置

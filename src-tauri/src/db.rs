@@ -3684,6 +3684,39 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
+    // ─── 三席审查记录（模块 20） ────────────────────────────────────────────
+    //
+    // 这是**旁路记录**，不是台账：三席审查不写论点、不建证据、不建提案。
+    // 落库的唯一理由是"上次剩几条腿、这次剩几条"可对比——判断是在变好还是在
+    // 无声崩塌，这是库内唯一的量化痕迹。
+    //
+    // 存整份 payload 而不拆列：三轮原文是给人看、也给下一次模型看的，拆列后既要
+    // 维护 schema 又要写反序列化，收益为零。可查询的只有 legs_left / legs_total /
+    // verdict 三个对比字段。
+    //
+    // ⚠️ 本表与 thesis_revisions 一样**不能依赖 CASCADE**：本项目 PRAGMA
+    //    foreign_keys 未开启，删除论点时必须显式删（见 thesis::delete）。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS thesis_debates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thesis_id INTEGER NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            legs_left INTEGER NOT NULL DEFAULT 0,
+            legs_total INTEGER NOT NULL DEFAULT 0,
+            verdict TEXT NOT NULL DEFAULT '',
+            payload TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (thesis_id) REFERENCES theses(id) ON DELETE CASCADE
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_debates_thesis ON thesis_debates(thesis_id, created_at DESC)",
+    )
+    .execute(pool)
+    .await?;
+
     // ─── 证据的来源身份（TASK-00） ──────────────────────────────────────────
     //
     // 为什么必须单独一张表、且必须现在建：

@@ -762,6 +762,12 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .execute(pool)
         .await
         .map_err(|e| format!("删除变更记录失败：{e}"))?;
+    // 三席审查记录同属旁路数据：不依赖 CASCADE，漏删只会留下查不到的孤儿行
+    sqlx::query("DELETE FROM thesis_debates WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除审查记录失败：{e}"))?;
     sqlx::query("DELETE FROM theses WHERE id = ?")
         .bind(id)
         .execute(pool)
@@ -1171,6 +1177,13 @@ mod tests {
                 verdict TEXT NOT NULL DEFAULT 'pending', verdict_evidence_id INTEGER,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"#,
+            // 三席审查记录（模块 20）。`delete` 会显式清理本表，缺它时报
+            // `no such table`——错误出现在测试库而不是生产代码里，很容易被误判。
+            r#"CREATE TABLE thesis_debates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, thesis_id INTEGER NOT NULL,
+                model TEXT NOT NULL DEFAULT '', legs_left INTEGER NOT NULL DEFAULT 0,
+                legs_total INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '',
+                payload TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)"#,
         ] {
             sqlx::query(ddl).execute(&pool).await.expect("建论点表失败");
         }
@@ -1434,6 +1447,15 @@ mod tests {
         )
         .await
         .expect("挂证据失败");
+        // 三席审查也是旁路数据：不依赖 CASCADE，必须跟着论点一起消失
+        sqlx::query(
+            "INSERT INTO thesis_debates (thesis_id, model, legs_left, legs_total, verdict, payload)
+             VALUES (?, 'm', 1, 2, '2 条假设剩 1 条站着', '{}')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("插入审查记录失败");
 
         delete(&pool, id).await.expect("删除失败");
         let ev: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM thesis_evidence")
@@ -1444,7 +1466,15 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("统计失败");
-        assert_eq!((ev, rev), (0, 0), "子表要显式清掉（外键 CASCADE 不可依赖）");
+        let deb: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM thesis_debates")
+            .fetch_one(&pool)
+            .await
+            .expect("统计失败");
+        assert_eq!(
+            (ev, rev, deb),
+            (0, 0, 0),
+            "子表要显式清掉（外键 CASCADE 不可依赖）"
+        );
     }
 
     #[tokio::test]

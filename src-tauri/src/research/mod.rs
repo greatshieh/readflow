@@ -20,12 +20,20 @@
 //! - [`coverage`]：覆盖范围与组装——我盯哪些标的、为什么盯、把判断拼成一页
 //! - [`search`]：统一检索自己写的东西，以及一条判断的来水构成（分歧度）
 //! - [`palette`]：命令面板的补充检索——流水线产出的事件与周期报告
+//! - [`calibration`]：判断校准与漂移——我的判断准不准，有没有在无声退化
+//! - [`challenge`]：对抗审查——强制为一条判断找反证（素材聚合 + 一次模型调用）
+//! - [`debate`]：三席审查——立论 / 质疑 / 裁决，三次串行且信息不对称
+//! - [`conflicts`]：数字冲突——同一指标两个来源说得不一样
 //!
 //! 本模块同时承载自动化任务的**统一执行器**（[`run_task_once`]）：
 //! cron 调度与手动触发共用同一条执行路径，运行结果统一回写任务行。
 
 pub mod aliases;
+pub mod calibration;
+pub mod challenge;
+pub mod conflicts;
 pub mod coverage;
+pub mod debate;
 pub mod extract;
 pub mod normalize;
 pub mod palette;
@@ -127,6 +135,16 @@ pub struct ExtractedEvent {
     /// 财务指标列表（可选，如 {"revenue": "100亿", "growth": "+15%"}）
     #[serde(default)]
     pub financial_metrics: Option<Vec<(String, String)>>,
+    /// 财务指标所属期间（可选，如 "2026-Q3" / "2026" / "2026H1"）
+    ///
+    /// 期间挂在**事件**上而不是每个指标上：一篇文章报的财务数据通常同属一个期间，
+    /// 拆到指标级只会让模型重复填同一个值，还容易一填一漏。
+    /// 留空表示原文没说清——空值不等于"没有期间"，只是"没抽到"。
+    ///
+    /// 这一列是 `conflicts`（同指标多来源比对）真正开始工作的前提：
+    /// 没有期间就只能比"某个时候的营收"，有了期间才能比"Q3 的营收"。
+    #[serde(default)]
+    pub financial_period: Option<String>,
     /// 来源文章标题（由抽取链路注入，不来自模型输出；用于通知溯源「来源」）
     #[serde(skip, default)]
     pub article_title: Option<String>,

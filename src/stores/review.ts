@@ -102,8 +102,54 @@ export interface ReviewOverview {
   lastReviewAt: string | null
 }
 
-/** 判据保存入参（内层字段 **snake_case**：入参结构体没有 rename_all） */
-export interface FalsifierInput {
+/** 一个校准分档 */
+export interface CalibrationSlice {
+  key: string
+  label: string
+  correct: number
+  wrong: number
+  /** null = 该档还没有已判定的判断，界面显示「—」而不是 0% */
+  accuracy: number | null
+}
+
+/** 一条漂移信号（判断在无声退化） */
+export interface DriftItem {
+  thesisId: number
+  statement: string
+  entityName: string
+  revisionCount: number
+  ageDays: number
+  evidenceCount: number
+  lastChangeDays: number | null
+  /** 命中信号编号 D1–D4 */
+  signals: string[]
+  /** 每个信号一句话 */
+  texts: string[]
+}
+
+/**
+ * 判断校准总表
+ *
+ * 口径（后端 `research::calibration` 写死，前端不要自己重算）：
+ * 判据 `verified` = 原判断错，`refuted` = 原判断对；已有最终结论（confirmed /
+ * refuted）时以结论为准；`active` 一律记为未判定。
+ */
+export interface Calibration {
+  decided: number
+  correct: number
+  wrong: number
+  undecided: number
+  accuracy: number | null
+  /** 已判定不足 minSample 条时必为 true，界面必须显示提示 */
+  sampleWarning: boolean
+  minSample: number
+  byConfidence: CalibrationSlice[]
+  byGrade: CalibrationSlice[]
+  byEntity: CalibrationSlice[]
+  drift: DriftItem[]
+}
+
+/** 判据保存入参（内层字段 **snake_case**：入参结构体没有 rename_all） */export interface FalsifierInput {
   thesis_id: number
   statement: string
   window_kind: 'date' | 'cycle'
@@ -133,6 +179,10 @@ export interface ReviewMarkInput {
 export const useReviewStore = defineStore('review', () => {
   /** 四区总览（null = 还没加载过） */
   const overview = ref<ReviewOverview | null>(null)
+  /** 判断校准（null = 还没取过，或取失败） */
+  const calibration = ref<Calibration | null>(null)
+  /** 校准取数失败的原因（不阻塞复盘主体） */
+  const calibrationError = ref('')
   /** 本次结束的摘要（null = 尚未结束） */
   const summary = ref<ReviewSummary | null>(null)
   /** 加载中 */
@@ -141,6 +191,22 @@ export const useReviewStore = defineStore('review', () => {
   const marking = ref(false)
   /** 最近一次错误 */
   const error = ref('')
+
+  /**
+   * 取判断校准
+   *
+   * 与四区互不阻塞：校准是"我这个人判断得怎么样"，四区是"这次要处理什么"。
+   * 校准取不到（老库、空库）不该让整个复盘页打不开，所以这里吞掉错误只记原因。
+   */
+  async function loadCalibration(): Promise<void> {
+    calibrationError.value = ''
+    try {
+      calibration.value = await invoke<Calibration>('thesis_calibration')
+    } catch (e) {
+      calibration.value = null
+      calibrationError.value = e instanceof Error ? e.message : String(e)
+    }
+  }
 
   /**
    * 只取四区，不碰会话
@@ -262,11 +328,14 @@ export const useReviewStore = defineStore('review', () => {
 
   return {
     overview,
+    calibration,
+    calibrationError,
     summary,
     loading,
     marking,
     error,
     load,
+    loadCalibration,
     refresh,
     ensureSessionId,
     mark,

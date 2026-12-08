@@ -55,6 +55,24 @@
           {{ s.label }}
         </button>
         <span class="spacer"></span>
+        <button
+          class="btn btn-default btn-sm"
+          type="button"
+          :disabled="challenging"
+          :title="'按「口径错 / 已计价 / 反例存在」三类假设这条判断已经错了，倒推最可能错在哪'"
+          @click="runChallenge"
+        >
+          {{ challenging ? '找反证…' : '找反证' }}
+        </button>
+        <button
+          class="btn btn-default btn-sm"
+          type="button"
+          :disabled="debating"
+          :title="'三席交叉质证：一位立论、一位逐条打断、一位裁决。比「找反证」贵（三次调用），但会告诉你这条判断还剩几条腿站着'"
+          @click="runDebate"
+        >
+          {{ debating ? '审查中…' : '审判断' }}
+        </button>
         <button class="btn btn-default btn-sm" type="button" @click="startEdit">改判断</button>
       </div>
 
@@ -108,6 +126,148 @@
            否则读到 5 条支持证据时会先形成一个"证据很足"的印象，
            再看那句"只有 1 家来源"就已经晚了。 -->
       <DivergenceBadge :thesis-id="t.id" />
+
+      <!-- 对抗审查结果：与证据分区并列，但它说的是"这些证据可能哪里不够"。
+           放在证据之前——先给一副"如果错了会怎么错"的眼镜，再看证据。 -->
+      <section v-if="challenging || challenge || challengeError" class="td-challenge">
+        <div class="td-sec-head">
+          <h2 class="td-challenge-title">对抗审查</h2>
+          <span v-if="challenge" class="td-sec-n">{{ challenge.hypotheses.length }}</span>
+          <span class="spacer"></span>
+          <button v-if="challenge" class="link-btn" type="button" @click="challenge = null">
+            收起
+          </button>
+        </div>
+        <p v-if="challenging" class="td-challenge-hint">
+          正在按「口径错 / 已计价 / 反例存在」三类找反证…
+        </p>
+        <p v-else-if="challengeError" class="td-challenge-err">{{ challengeError }}</p>
+        <template v-else-if="challenge">
+          <p class="td-challenge-hint">
+            这是"假设这条判断已经错了"的倒推，不是结论。素材不足的那一类会明说缺什么。
+            <template v-if="challenge.untraced > 0">
+              其中 {{ challenge.untraced }} 条出处没能在素材里核对上，已标「待查」。
+            </template>
+          </p>
+          <ul class="td-challenge-list">
+            <li v-for="(h, i) in challenge.hypotheses" :key="i" class="td-challenge-item">
+              <div class="td-challenge-item-head">
+                <span class="td-challenge-kind">{{ h.kindLabel }}</span>
+                <strong>{{ h.title }}</strong>
+              </div>
+              <p class="td-challenge-detail">{{ h.detail }}</p>
+              <p v-if="h.refs.length" class="td-challenge-refs">{{ h.refs.join(' · ') }}</p>
+            </li>
+          </ul>
+        </template>
+      </section>
+
+      <!-- 三席审查：与「找反证」同一入口族的二级动作。
+           找反证是"三视角并列、发散出假设"，这里是"有对手、收敛成裁决"。
+           裁决放前面（用户要的是还剩几条腿），过程默认折叠（质证原文很长，
+           但它必须可查——用户会想知道某条腿是被什么打断的）。 -->
+      <section v-if="debating || debate || debateError" class="td-challenge td-debate-sec">
+        <div class="td-sec-head">
+          <h2 class="td-challenge-title">三席审查</h2>
+          <span v-if="debate" class="td-sec-n">
+            {{ debate.judge.legsLeft }}/{{ debate.judge.legsTotal }}
+          </span>
+          <span class="spacer"></span>
+          <button v-if="debate" class="link-btn" type="button" @click="debate = null">
+            收起
+          </button>
+        </div>
+        <p v-if="debating" class="td-challenge-hint">
+          正在立论 → 质疑 → 裁决，三次调用，比「找反证」慢一些…
+        </p>
+        <p v-else-if="debateError" class="td-challenge-err">{{ debateError }}</p>
+        <template v-else-if="debate">
+          <p class="td-challenge-hint">
+            {{ debate.judge.legsTotal }} 条关键假设，还剩
+            {{ debate.judge.legsLeft }} 条站着。裁决者没有看过素材，只看了两段论证——
+            它判的是"这条腿有没有被打断"，不是"这条判断对不对"。
+            <template v-if="debate.challenger.untraced > 0">
+              其中 {{ debate.challenger.untraced }} 条质疑的出处没能在素材里核对上。
+            </template>
+          </p>
+          <p v-if="debatePrev" class="td-debate-prev">
+            上次（{{ (debatePrev.createdAt || '').slice(0, 10) }}）：
+            {{ debatePrev.legsLeft }}/{{ debatePrev.legsTotal }} 条站着
+            <template v-if="debatePrev.legsLeft !== debate.judge.legsLeft">
+              → 这次 {{ debate.judge.legsLeft }}/{{ debate.judge.legsTotal }}
+            </template>
+            <template v-else>→ 这次没有变化</template>
+          </p>
+
+          <ul class="td-debate-legs">
+            <li
+              v-for="a in debate.judge.assumptions"
+              :key="a.id"
+              class="td-debate-leg"
+              :class="'is-' + a.state"
+            >
+              <span class="td-debate-state">{{ stateLabel(a.state) }}</span>
+              <span class="td-debate-id">{{ a.id }}</span>
+              <span class="td-debate-why">{{ a.why }}</span>
+            </li>
+          </ul>
+
+          <p v-if="debate.judge.missingFalsifier" class="td-debate-miss">
+            <strong>最该补的判据</strong>：{{ debate.judge.missingFalsifier }}
+          </p>
+
+          <div class="td-debate-masters">
+            <div v-for="m in debate.judge.masters" :key="m.who" class="td-debate-master">
+              <span class="td-debate-who">{{ m.who }}</span>
+              <p class="td-debate-view">{{ m.view }}</p>
+            </div>
+          </div>
+
+          <details class="td-debate-detail">
+            <summary>
+              看质证过程（立论 {{ debate.proponent.assumptions.length }} 条假设 · 质疑
+              {{ debate.challenger.attacks.length }} 条）
+            </summary>
+            <h3 class="td-debate-sub">立论</h3>
+            <p class="td-debate-argument">{{ debate.proponent.text }}</p>
+            <h3 class="td-debate-sub">关键假设</h3>
+            <ul class="td-debate-args">
+              <li v-for="a in debate.proponent.assumptions" :key="a.id">
+                <span class="td-debate-id">{{ a.id }}</span>
+                {{ a.text }}
+                <span v-if="a.ifWrong" class="td-debate-ifwrong">— 若这条错：{{ a.ifWrong }}</span>
+              </li>
+            </ul>
+            <h3 class="td-debate-sub">质疑</h3>
+            <ul class="td-challenge-list">
+              <li v-for="(at, i) in debate.challenger.attacks" :key="i" class="td-challenge-item">
+                <div class="td-challenge-item-head">
+                  <span class="td-challenge-kind">
+                    对 {{ at.assumption }}｜{{ stateLabel(at.verdict) }}
+                  </span>
+                </div>
+                <p class="td-challenge-detail">{{ at.detail }}</p>
+                <p v-if="at.check" class="td-challenge-refs">验证：{{ at.check }}</p>
+                <p v-if="at.refs.length" class="td-challenge-refs">{{ at.refs.join(' · ') }}</p>
+              </li>
+            </ul>
+            <template v-if="debate.challenger.uncovered.length">
+              <h3 class="td-debate-sub">立论没用到的材料</h3>
+              <ul class="td-challenge-list">
+                <li
+                  v-for="(u, i) in debate.challenger.uncovered"
+                  :key="i"
+                  class="td-challenge-item"
+                >
+                  <p class="td-challenge-detail">{{ u.why }}</p>
+                  <p v-if="u.refs.length" class="td-challenge-refs">{{ u.refs.join(' · ') }}</p>
+                </li>
+              </ul>
+            </template>
+          </details>
+        </template>
+      </section>
+
       <!-- ═══ 证据分区：反驳 → 存疑 → 支持 ═══
            `shouldShow` 的取舍：完全还没有证据时，只保留「反驳」这一节的空态
            （它本身就是那句"这不是好消息，而是还没找"，是引导不是占位）；
@@ -280,6 +440,160 @@ const confirmDelete = ref(false)
 /** 引导条是否已关（本次会话内关掉就不再出现，不做持久化：
  *  它只需要说一次"这是故意的"，不需要长期占位） */
 const guideDismissed = ref(false)
+
+/** 一次对抗审查的一条假设 */
+interface ChallengeHypothesis {
+  kind: string
+  kindLabel: string
+  title: string
+  detail: string
+  refs: string[]
+  traced: boolean
+}
+
+/** 对抗审查结果 */
+interface ChallengeReport {
+  thesisId: number
+  model: string
+  hypotheses: ChallengeHypothesis[]
+  untraced: number
+  raw: string
+}
+
+/** 一条关键假设（立论者自己声明的"这条错了结论就塌"） */
+interface KeyAssumption {
+  id: string
+  text: string
+  ifWrong: string
+}
+
+/** 质疑者对一条假设的攻击 */
+interface DebateAttack {
+  assumption: string
+  /** broken / stands / insufficient（质疑者的初步判断，不是终审） */
+  verdict: string
+  detail: string
+  refs: string[]
+  check: string
+  traced: boolean
+}
+
+/** 三席审查结果 */
+interface DebateReport {
+  thesisId: number
+  model: string
+  proponent: { text: string; assumptions: KeyAssumption[] }
+  challenger: {
+    attacks: DebateAttack[]
+    uncovered: { refs: string[]; why: string }[]
+    untraced: number
+  }
+  judge: {
+    assumptions: { id: string; state: string; why: string }[]
+    legsLeft: number
+    legsTotal: number
+    missingFalsifier: string
+    masters: { who: string; view: string }[]
+  }
+  rawProponent: string
+  rawChallenger: string
+  rawJudge: string
+}
+
+/** 历史审查（只用于"上次几条腿"的对比） */
+interface DebateHistoryItem {
+  id: number
+  model: string
+  legsLeft: number
+  legsTotal: number
+  verdict: string
+  createdAt: string
+}
+
+/** 审查中 */
+const challenging = ref(false)
+/** 审查结果（null = 没跑过或已收起） */
+const challenge = ref<ChallengeReport | null>(null)
+/** 审查失败原因 */
+const challengeError = ref('')
+
+/** 三席审查中 */
+const debating = ref(false)
+/** 三席审查结果（null = 没跑过或已收起） */
+const debate = ref<DebateReport | null>(null)
+/** 三席审查失败原因 */
+const debateError = ref('')
+/** 上一次审查：用于"上次剩几条腿、这次剩几条"的对比（只在已有历史时有值） */
+const debatePrev = ref<DebateHistoryItem | null>(null)
+
+/**
+ * 跑一次对抗审查
+ *
+ * 与 Agent 里的 `challenge_thesis` 工具是两条路：那个只取素材、由会话里的模型
+ * 组织结论；这里自己调一次模型，产出结构化的三类假设。都不写业务表——
+ * 反证假设是推理中间物，不是用户资产，写进台账会污染它。
+ */
+async function runChallenge(): Promise<void> {
+  challenging.value = true
+  challengeError.value = ''
+  challenge.value = null
+  try {
+    challenge.value = await invoke<ChallengeReport>('thesis_challenge', {
+      thesisId: t.value.id,
+      // 与摘要 / 翻译同一条链路：设置页只有一个提供商，标识固定为 agnes
+      providerId: 'agnes',
+    })
+  } catch (e) {
+    challengeError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    challenging.value = false
+  }
+}
+
+/** 假设状态的显示词（三态：站住 / 被打断 / 判不了） */
+function stateLabel(state: string): string {
+  if (state === 'stands') return '站住'
+  if (state === 'broken') return '被打断'
+  return '材料不足'
+}
+
+/**
+ * 跑一次三席审查
+ *
+ * 与「找反证」不是"更高级/更基础"的关系，而是回答两个不同问题：那边是
+ * "可能错在哪"（发散，一次调用），这里是"这条论证还剩几条腿站着"
+ * （收敛，三次串行：立论 → 质疑 → 裁决）。
+ *
+ * 跑完顺手取一次历史：只有两次都有记录时才显示对比——单次结果本身说明不了
+ * 判断是在变好还是在无声退化，有对比才有意义。取历史失败不算整次失败。
+ */
+async function runDebate(): Promise<void> {
+  debating.value = true
+  debateError.value = ''
+  debate.value = null
+  debatePrev.value = null
+  try {
+    debate.value = await invoke<DebateReport>('thesis_debate', {
+      thesisId: t.value.id,
+      // 与摘要 / 翻译同一条链路：设置页只有一个提供商，标识固定为 agnes
+      providerId: 'agnes',
+    })
+    try {
+      const items = await invoke<DebateHistoryItem[]>('thesis_debate_history', {
+        thesisId: t.value.id,
+        limit: 2,
+      })
+      // items[0] 是刚存进去的这次，items[1] 才是上一次
+      debatePrev.value = items.length >= 2 ? (items[1] ?? null) : null
+    } catch {
+      debatePrev.value = null
+    }
+  } catch (e) {
+    debateError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    debating.value = false
+  }
+}
 
 /**
  * 跳原文：把"跳转现场"一起交出去
@@ -940,5 +1254,201 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-2);
+}
+
+/* ─── 对抗审查 ─────────────────────────────────────────────────────────────
+   与证据分区同样的骨架（.td-sec-head），但底色区分开：它是一段"推理产物"，
+   不是台账里的记录，下次打开就没了。用虚线边提醒这一点。 */
+.td-challenge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-muted);
+}
+.td-challenge-title {
+  margin: 0;
+  font-size: var(--fs-modal-label);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.td-challenge-hint {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+}
+.td-challenge-err {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--danger-text);
+}
+.td-challenge-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.td-challenge-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: var(--sp-2);
+  border-left: 2px solid var(--border);
+}
+.td-challenge-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  font-size: var(--fs-modal-label);
+  color: var(--text-primary);
+}
+.td-challenge-kind {
+  flex-shrink: 0;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-secondary);
+  background: var(--fill);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+}
+.td-challenge-detail {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+}
+.td-challenge-refs {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── 三席审查：裁决在前，过程折叠 ───
+   外壳沿用 .td-challenge（虚线框 + 浅底），这里只补三席特有的几块：
+   腿的状态行、判据提示、四位署名、可折叠的质证原文。 */
+.td-debate-prev {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.td-debate-legs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.td-debate-leg {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+}
+
+.td-debate-state {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+/* 站住用绿、被打断用红：与「校准面板」的涨跌配色区分开——
+   这里表达的是论证状态，不是盈亏方向 */
+.td-debate-leg.is-stands .td-debate-state {
+  color: var(--success-text);
+  border-color: currentColor;
+}
+
+.td-debate-leg.is-broken .td-debate-state {
+  color: var(--danger-text);
+  border-color: currentColor;
+}
+
+.td-debate-id {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.td-debate-why {
+  color: var(--text-secondary);
+}
+
+.td-debate-miss {
+  margin: 0;
+  padding-left: var(--sp-2);
+  border-left: 2px solid var(--warning);
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+}
+
+.td-debate-masters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-2);
+}
+
+.td-debate-master {
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.td-debate-who {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.td-debate-view {
+  margin: 4px 0 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+}
+
+.td-debate-detail summary {
+  cursor: pointer;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.td-debate-sub {
+  margin: var(--sp-3) 0 var(--sp-1);
+  font-size: var(--fs-modal-label);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.td-debate-argument {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.td-debate-args {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+}
+
+.td-debate-ifwrong {
+  color: var(--text-tertiary);
 }
 </style>

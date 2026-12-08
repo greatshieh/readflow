@@ -234,7 +234,10 @@ price_change 股价涨跌幅、guidance 业绩指引、acquisition_price 收购�
 枚举内必须**原样使用上面的英文键**，不要自造新键——不要写 capex_2026、q3_revenue、\
 revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值或忽略，同一篇文章里同一指标只抽一条）；\
 确不属于以上枚举的指标（如用户数、出货量、数据中心营收），**直接用中文写指标名**，\
-不要译成英文。数值保留原文写法（含单位），不要换算、不要补单位
+不要译成英文。数值保留原文写法（含单位），不要换算、不要补单位。\
+另在**事件级**输出 `financial_period`：这批财务数据所属期间，只写三种形式之一——\
+2026-Q3（单季）、2026H1（半年）、2026（全年 / 只说到年）。原文没说清就留空字符串，\
+**不要猜**：留空表示没抽到，猜一个错的期间会让「同一指标的跨来源比对」比错对象
 8. 文章中没有可抽取的事件时输出 {{{topics_empty_field}\"events\": []}}；某个维度没有事实就不要编造
 9. 另在**顶层**输出 `source_grade`，标明这篇文章的来源一手性，只能取以下四值之一：\
 announcement（公司自己发布的公告 / 招股书 / 定期报告）、kol（个人观点、专栏、访谈中的主观判断）、\
@@ -248,7 +251,7 @@ report（媒体或机构撰写的新闻报道）、repost（明确标注转载�
 \"entity_type\": \"company\", \"event_type\": \"product\", \
 \"event_date\": \"2026-09-20\", \"fact\": \"...\", \"evidence\": \"...\", \
 \"sentiment\": \"positive\", \"sentiment_confidence\": 0.85, \
-\"financial_metrics\": [[\"metric_key\", \"metric_value\"]}}]}}
+\"financial_metrics\": [[\"metric_key\", \"metric_value\"]], \"financial_period\": \"2026-Q3\"}}]}}
 
 {topics_note}
 示例：
@@ -258,7 +261,7 @@ report（媒体或机构撰写的新闻报道）、repost（明确标注转载�
 \"fact\": \"OpenAI 以30亿美元收购io Devices\", \
 \"evidence\": \"OpenAI 宣布以 30 亿美元收购 io Devices\", \
 \"sentiment\": \"positive\", \"sentiment_confidence\": 0.9, \
-\"financial_metrics\": [[\"acquisition_price\", \"30亿美元\"]}}, \
+\"financial_metrics\": [[\"acquisition_price\", \"30亿美元\"]], \"financial_period\": \"2025\"}}, \
 {{\"canonical_name\": \"OpenAI\", \"aliases\": [], \"entity_type\": \"company\", \
 \"event_type\": \"{ex_b}\", \"event_date\": \"2025-04-10\", \
 \"fact\": \"OpenAI 将进军硬件领域\", \"evidence\": \"奥特曼称将进军硬件领域\", \
@@ -978,6 +981,7 @@ mod tests {
             sentiment: sentiment.map(|s| s.to_string()),
             sentiment_confidence: conf,
             financial_metrics: None,
+            financial_period: None,
             article_title: None,
             article_link: None,
         }

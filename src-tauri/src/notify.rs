@@ -621,6 +621,7 @@ mod tests {
             sentiment: sentiment.map(|s| s.to_string()),
             sentiment_confidence: Some(0.9),
             financial_metrics: None,
+            financial_period: None,
             article_title: None,
             article_link: None,
         }

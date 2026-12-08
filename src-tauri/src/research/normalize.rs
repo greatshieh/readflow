@@ -172,6 +172,12 @@ struct EventExtras {
     sentiment: String,
     confidence: f64,
     financials: Option<Vec<(String, String)>>,
+    /// 这批财务数据所属期间（`2026-Q3` / `2026H1` / `2026`），空串表示没抽到
+    ///
+    /// 期间是事件级而不是指标级：一篇文章报的财务数据通常同属一个期间。
+    /// 它必须落进 `financial_data.period`，否则「同一指标跨来源比对」只能比
+    /// "某个时候的营收"，比不出"Q3 的营收和 Q3 的营收差多少"。
+    period: String,
 }
 
 /// 把提取出的事件归一化实体后批量入库
@@ -306,6 +312,12 @@ pub async fn normalize_and_store_events(
             sentiment: event.sentiment.as_deref().unwrap_or("neutral").to_string(),
             confidence: event.sentiment_confidence.unwrap_or(0.5),
             financials: event.financial_metrics.clone(),
+            period: event
+                .financial_period
+                .clone()
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
         });
     }
 
@@ -335,13 +347,14 @@ pub async fn normalize_and_store_events(
             for (key, value) in metrics {
                 let numeric: f64 = value.trim().parse().unwrap_or(0.0);
                 sqlx::query(
-                    "INSERT OR REPLACE INTO financial_data (article_id, entity_id, metric_key, metric_value, metric_numeric, evidence, source_model) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    "INSERT OR REPLACE INTO financial_data (article_id, entity_id, metric_key, metric_value, metric_numeric, period, evidence, source_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 )
                 .bind(article_id)
                 .bind(row.entity_id)
                 .bind(key)
                 .bind(value)
                 .bind(numeric)
+                .bind(&extra.period)
                 .bind(&row.evidence)
                 .bind(source_model)
                 .execute(pool)
@@ -615,6 +628,7 @@ mod tests {
                 sentiment: Some("positive".to_string()),
                 sentiment_confidence: Some(0.9),
                 financial_metrics: Some(vec![("revenue".to_string(), "100亿".to_string())]),
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },
@@ -630,6 +644,7 @@ mod tests {
                 sentiment: None,
                 sentiment_confidence: None,
                 financial_metrics: Some(vec![("rd_spend".to_string(), "10亿".to_string())]),
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },
@@ -644,6 +659,7 @@ mod tests {
                 sentiment: Some("neutral".to_string()),
                 sentiment_confidence: Some(0.7),
                 financial_metrics: None,
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },
@@ -739,6 +755,7 @@ mod tests {
                 sentiment: None,
                 sentiment_confidence: None,
                 financial_metrics: None,
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },
@@ -753,6 +770,7 @@ mod tests {
                 sentiment: None,
                 sentiment_confidence: None,
                 financial_metrics: None,
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },
@@ -767,6 +785,7 @@ mod tests {
                 sentiment: None,
                 sentiment_confidence: None,
                 financial_metrics: None,
+                financial_period: None,
                 article_title: None,
                 article_link: None,
             },

@@ -2052,11 +2052,15 @@ select:focus-visible {
   margin-bottom: var(--sp-2);
 }
 
-/* source 跳转触发器：等宽小字 + 主色，hover 时箭头右上位移 */
+/* source 跳转触发器：等宽小字 + 主色，hover 时箭头右上位移。
+   text-align 必须显式写 left：这个类是 <button>，浏览器默认 text-align:center，
+   而 flex 容器会把该值继承给匿名文本项 —— 短标题单行看不出来，
+   关联文章那种长标题一换行，每行都会居中，跟卡片左缘的徽标错开。 */
 .tech-link {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
+  text-align: left;
   font-size: var(--fs-xs);
   color: var(--primary);
   background: none;

@@ -13,12 +13,13 @@
 //! 这也意味着以后加工具不需要动任何 Vue 文件。
 //!
 //! # 当前边界
-//! - 读侧 9 个：7 个只读查询（文章 / 事件 / 论点 / 覆盖 / 笔记，见 [`tools`]）
+//! - 读侧 13 个：9 个只读查询（文章 / 事件 / 论点 / 覆盖 / 笔记 / 主题，见 [`tools`]）
 //!   + 2 个聚合审计（`scan_signals` / `coverage_audit`，见 [`signals`]）
-//! - 写侧 6 个 `propose_*`（见 [`proposal`]）：只往 `agent_proposals` 插待确认建议，
+//!   + 2 个审查类（`challenge_thesis` / `check_data_conflicts`，见 [`tools`]）
+//! - 写侧 7 个 `propose_*`（见 [`proposal`]）：只往 `agent_proposals` 插待确认建议，
 //!   **不改业务表**；用户确认后由 `agent_proposal_decide` 调已有业务函数落库
 //! - 最终答案一次性返回，未接流式
-//! - 评测集在 `eval.rs`（30 条：15 正常 / 6 边界 / 9 对抗），只在测试构建里编译
+//! - 评测集在 `eval.rs`（34 条：18 正常 / 6 边界 / 10 对抗），只在测试构建里编译
 //!
 //! 写侧为什么不直接落库：见 [`proposal`] 模块头。一句话——模型写的和写的分不清，
 //! 台账就失去回溯价值。
@@ -72,6 +73,8 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是 ReadFlow 的研究助手，只
 13. 已有论点或已进覆盖的标的，scan_signals 会标 `known` 并排在后面。转述时要点明「这个你已经在跟」，不要当成新发现重复推荐。
 14. 主题不是实体，也不是行业。主题回答「在看哪个问题」（固态电池量产进度，会横跨宁德时代、比亚迪等多家公司），实体回答「盯哪家公司」，行业只是分类维度。问「我在跟哪些题」「这个题最近有什么进展」用 list_topics / topic_digest；问「某家公司怎么样」用 list_theses / get_coverage / list_events。不要把公司名、行业名当主题去找，也不要拿主题查询代替实体筛选——两者漏掉的东西不一样。
 15. 事件带来源档（`source_grade`）：公司公告 > 大V评论 > 新闻报道 > 新闻转述；空值表示没人判过，不是最低档。转述事件时必须把档位说出来（「据一篇转述报道」「这条来源未判定」），尤其是拿它当论据的时候。不要把转述当公告讲，也不要替没判过的事件补一个档。用户自己的笔记与导入文件入库后标「本机资料」，它是材料不是外部证据。
+16. 用户要求「审查这条判断 / 帮我找反证 / 挑毛病 / 有没有盲点」时，必须先调 `challenge_thesis` 取素材（需要 thesis_id，先用 list_theses），再按三类组织回答：口径错（同比当环比、扣非当归母、装机当出货、中标当确认收入）、已计价（同题材在窗口内已反复出现）、反例存在（同业或上下游出现相反信号）。每条反证后面带 [事件#id] 或 [文章#id]；素材里没有出处就直接说「素材不足以判断」，不许编 id，也不许据此给买卖或加减仓建议。
+17. 用户问「当时 / 三个月前 / 复盘到某个时点 / 那时我怎么判断的」时，`list_recent_articles`、`list_events`、`list_theses` 必须传 `as_of`（YYYY-MM-DD），并在答案里写明「截至某日」。不传 as_of 等于拿今天的数据回答过去的问题——这是复盘场景最贵的一种错。
 
 口径约定（混用会让结论错一层）：
 - 同比 = 与去年同期比；环比 = 与上一期比。原文没写清就按原措辞转述，不要自行换算。
@@ -224,6 +227,127 @@ mod tests {
         assert!(out.content.contains("\"count\":0"));
         // note 必须提示"可能名字不对"，否则模型会直接宣布没有事件
         assert!(out.content.contains("名称不同"));
+    }
+
+    #[tokio::test]
+    async fn events_tool_as_of_cuts_off_later_events() {
+        let pool = setup().await;
+        // 两条事件：1 月 5 日（时点之前）、3 月 10 日（时点之后）
+        sqlx::query(
+            "INSERT INTO research_events (article_id, entity_id, event_type, event_date, fact)
+             VALUES (1, 1, '财报', '2026-01-05', '一月的事实'), (1, 1, '财报', '2026-03-10', '三月的事实')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入事件失败");
+
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_events").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                // 窗口以 as_of 为终点往回 30 天，所以还要给足跨度
+                json!({ "as_of": "2026-02-01", "since_days": 90 }),
+            )
+            .await
+            .expect("查询应成功");
+
+        assert!(out.content.contains("一月的事实"), "时点之前的事件应保留");
+        assert!(
+            !out.content.contains("三月的事实"),
+            "时点之后的事件必须被切掉，否则就是用今天的数据回答过去的问题"
+        );
+    }
+
+    #[tokio::test]
+    async fn events_tool_without_as_of_keeps_previous_behavior() {
+        let pool = setup().await;
+        sqlx::query(
+            "INSERT INTO research_events (article_id, entity_id, event_type, event_date, fact)
+             VALUES (1, 1, '财报', date('now'), '今天的事实')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入事件失败");
+
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_events").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({}),
+            )
+            .await
+            .expect("查询应成功");
+        // 不传 as_of 时行为必须与改动前一致：默认 30 天窗口，今天的事件当然在内
+        assert!(out.content.contains("今天的事实"));
+    }
+
+    #[tokio::test]
+    async fn theses_tool_as_of_excludes_later_theses() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("list_theses").expect("工具应存在");
+        // 论点由 CURRENT_TIMESTAMP 建立，把时点设到上个月就应当一条都看不到
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({ "as_of": "2020-01-01" }),
+            )
+            .await
+            .expect("查询应成功");
+        assert!(out.content.contains("\"count\":0"), "时点之前还没有这条论点");
+    }
+
+    #[tokio::test]
+    async fn challenge_tool_returns_material_not_conclusion() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("challenge_thesis").expect("工具应存在");
+        let out = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({ "thesis_id": 1 }),
+            )
+            .await
+            .expect("查询应成功");
+
+        // 返回的是素材：判断原文、标的、正反证据槽位都在
+        assert!(out.content.contains("储能装机量将继续超预期"));
+        assert!(out.content.contains("\"support\""));
+        // 夹具里挂了一条反驳证据，必须原样带到素材里——审查的前提是"先看见已有的反证"
+        assert!(out.content.contains("\"oppose\":[{"), "已有反证没带出来");
+        assert!(out.content.contains("\"caliberFlags\""));
+    }
+
+    #[tokio::test]
+    async fn challenge_tool_rejects_missing_id() {
+        let pool = setup().await;
+        let registry = default_registry().expect("工具集应可构造");
+        let tool = registry.get("challenge_thesis").expect("工具应存在");
+        let err = tool
+            .call(
+                ToolCtx {
+                    pool: &pool,
+                    trace_id: "test-trace",
+                },
+                json!({}),
+            )
+            .await
+            .expect_err("缺少 thesis_id 必须报参数错误");
+        assert!(err.message.contains("thesis_id"), "实际：{}", err.message);
     }
 
     #[tokio::test]
