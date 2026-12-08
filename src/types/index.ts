@@ -539,6 +539,17 @@ export interface ResearchEventWithContext extends ResearchEvent {
   sentiment?: string
   /** 情感置信度（0.0-1.0，可选） */
   sentiment_confidence?: number
+  /**
+   * 来源档（`announcement` / `kol` / `report` / `repost` / `local`）
+   *
+   * **空串表示未判定**，不是最低档。界面必须显示「未判」并允许手工补判——
+   * 把"没人判过"显示成"新闻转述"会让用户以为系统给过结论。
+   */
+  source_grade: string
+  /** 谁判的：`manual` / `rule` / `ai` / `system`（空串 = 没有判定行） */
+  grade_by: string
+  /** 判定理由（规则给具体信号，模型给的可能是空） */
+  grade_reason: string
 }
 
 /**

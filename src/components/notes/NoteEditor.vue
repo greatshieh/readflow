@@ -24,6 +24,14 @@
         <span v-if="ns.readOnly" class="ne-badge">文章导出件 · 只读</span>
         <span v-else class="ne-status" :class="{ dirty: ns.dirty }">{{ statusText }}</span>
 
+        <!-- 研究链路入口：这篇笔记要不要进时间线、要不要抽事件 -->
+        <LocalIngestToggle
+          v-if="!ns.readOnly"
+          kind="note"
+          :ref-key="ns.current.rel_path"
+          :label="ns.current.title"
+        />
+
         <!-- 三档循环：源码 → 实时预览 → 预览。一个按钮比三个并排更省位置，
              而且"下一个是什么"比"现在在哪一档"更贴近实际用法 -->
         <button
@@ -318,6 +326,7 @@ import {
 import HighlightPalette from '@/components/HighlightPalette.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
+import LocalIngestToggle from './LocalIngestToggle.vue'
 // 预览与报告共用同一套 `.rc` 版式（表格/代码块/任务项/双链的样式都在里面）。
 // 这份 CSS 是按需引入的，别的组件引入过也不会对本组件生效——各引各的。
 import '@/styles/report-content.css'

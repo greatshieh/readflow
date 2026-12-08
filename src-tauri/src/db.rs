@@ -1917,7 +1917,10 @@ impl ResearchEvent {
             r.fact, r.evidence, r.source_model, r.created_at, \
             a.title AS article_title, a.link AS article_link, \
             COALESCE(es.sentiment, 'neutral') AS sentiment, \
-            COALESCE(es.confidence, 0.0) AS sentiment_confidence";
+            COALESCE(es.confidence, 0.0) AS sentiment_confidence, \
+            COALESCE(g.grade, '') AS source_grade, \
+            COALESCE(g.decided_by, '') AS grade_by, \
+            COALESCE(g.reason, '') AS grade_reason";
 
         let mut sql = String::from("SELECT ");
         sql.push_str(COLS);
@@ -1926,6 +1929,7 @@ impl ResearchEvent {
              JOIN entities e ON e.id = r.entity_id \
              LEFT JOIN articles a ON a.id = r.article_id \
              LEFT JOIN event_sentiments es ON es.event_id = r.id \
+             LEFT JOIN article_grades g ON g.article_id = r.article_id \
              WHERE 1=1",
         );
 
@@ -2028,6 +2032,15 @@ pub struct EventWithContext {
     pub sentiment: String,
     /// 情感置信度（LEFT JOIN event_sentiments，无记录时 COALESCE 为 0.0）
     pub sentiment_confidence: f64,
+    /// 来源档（LEFT JOIN article_grades，无记录时空串 = **未判定**）
+    ///
+    /// 空串与"最低档"是两件事：未判定表示没人（规则、模型、人）给出过结论，
+    /// 界面必须显示成「未判」而不是「新闻转述」。
+    pub source_grade: String,
+    /// 谁判的：`manual` / `rule` / `ai` / `system`
+    pub grade_by: String,
+    /// 判定理由（规则给出具体信号，模型为空）
+    pub grade_reason: String,
 }
 
 /// 事件情感分析结果
@@ -4158,6 +4171,67 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
+    // ─── 本机资料影子文章 ────────────────────────────────────────────────────
+    //
+    // 笔记与导入的 PDF 不在 `articles` 里，但它们要进研究时间线：抽取、报告、
+    // 主题归属、Agent 检索全都只认 `articles.id`。与其把 `research_events`
+    // 改成多态来源（`article_id` 是 NOT NULL + 外键 + 唯一去重索引，改它要动
+    // 十余处查询），不如把源文件**物化**成一条普通文章行，整条管线零改动。
+    //
+    // 这张表就是"影子文章 ↔ 源文件"的对应关系。没有它会出现两个真问题：
+    // 重复纳入会产出第二份事件；源文件改名后认不出是同一份东西。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS local_articles (
+            article_id INTEGER PRIMARY KEY,
+            -- 'note'（笔记 / 导入的 md）| 'document'（导入的 PDF）
+            kind TEXT NOT NULL,
+            -- 笔记用 rel_path（重命名会变，但重命名本身就是一次重新纳入），
+            -- 文档用自增 id。前缀区分两类，免得 rel_path 叫 "12" 时撞上 doc:12
+            ref_key TEXT NOT NULL,
+            -- 物化那一刻的正文哈希：源文件后来被改过，靠它发现"事件可能已过期"
+            synced_hash TEXT NOT NULL DEFAULT '',
+            synced_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE,
+            UNIQUE(kind, ref_key)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_local_articles_kind ON local_articles(kind)")
+        .execute(pool)
+        .await?;
+
+    // ─── 文章级来源等级（置信度）─────────────────────────────────────────────
+    //
+    // 置信度是**文章级**属性：一篇文章是公告原文还是转述，跟它里面抽出几条事件无关。
+    // 判一次存在这里，事件继承——逐条判会让同一篇的几条事件给出互相矛盾的档位。
+    //
+    // 为什么是旁表而不是 articles 的列：主表已有一万多行，加列要手工 ALTER；
+    // 而旁表的"缺行"天然表示"未判定"，不必拿空串冒充一个档位。
+    // 与 event_sentiments 同构，语义都是"对已有行打一次分"。
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS article_grades (
+            article_id INTEGER PRIMARY KEY,
+            -- announcement 公司公告 | kol 大V评论 | report 新闻报道 | repost 新闻转述
+            -- 另加 local 本机资料（用户自己的笔记 / 导入文件），不在四档之内
+            grade TEXT NOT NULL,
+            -- 谁判的：'rule' 规则命中 | 'ai' 抽取时判定 | 'manual' 人工改档
+            -- 优先级 manual > rule > ai，重抽不得覆盖人工判断
+            decided_by TEXT NOT NULL DEFAULT 'ai',
+            -- 判定理由一句话（规则给出命中项，模型给出依据），供展开区显示
+            reason TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            judged_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     // 实体 → 地区：一实体一地区，取值为固定枚举（中国 / 美国 / 欧洲 / 日韩 / 东南亚 / 其他）。
     // 单列主键即「一实体最多一行」，改地区用 UPSERT，不会留下历史脏行。
     sqlx::query(
@@ -4594,6 +4668,33 @@ impl Feed {
             .fetch_one(pool)
             .await
             .map_err(|e| format!("读取手动收录源失败：{e}"))
+    }
+
+    /// 本机资料源的地址
+    ///
+    /// 笔记与导入的 PDF 物化成文章后挂在它下面。与 [`Self::MANUAL_URL`] 分开：
+    /// 两者混在「手动收录」里，用户分不清哪条是自己贴的、哪条来自资料库。
+    /// 同样不可抓取（`is_fetchable` 只放行 http/https）。
+    pub const LOCAL_URL: &'static str = "local://library";
+
+    /// 本机资料源的显示名
+    pub const LOCAL_NAME: &'static str = "本机资料";
+
+    /// 取（必要时创建）本机资料源，返回其 ID
+    ///
+    /// 幂等逻辑与 [`Self::ensure_manual`] 完全一致：`INSERT OR IGNORE` + 表级 UNIQUE(url)。
+    pub async fn ensure_local(pool: &SqlitePool) -> Result<i64, String> {
+        sqlx::query("INSERT OR IGNORE INTO feeds (name, url, folder_id) VALUES (?, ?, 0)")
+            .bind(Self::LOCAL_NAME)
+            .bind(Self::LOCAL_URL)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("创建本机资料源失败：{e}"))?;
+        sqlx::query_scalar::<_, i64>("SELECT id FROM feeds WHERE url = ? LIMIT 1")
+            .bind(Self::LOCAL_URL)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("读取本机资料源失败：{e}"))
     }
 
     /// 添加新的订阅源
@@ -7466,7 +7567,11 @@ pub async fn retention_policy(pool: &SqlitePool) -> Result<RetentionPolicy, Stri
 ///
 /// # 返回值
 /// 入库用 HTML；`text` 为空时返回空串
-fn plain_text_to_html(text: &str) -> String {
+pub(crate) fn plain_text_to_html(text: &str) -> String {
+    // `\u{0C}`（form feed）是 PDF 的换页符：本机资料按页入库时用它保留页边界
+    // （见 `documents::save_pdf_text`）。这里先把它折算成空行，否则整本 PDF
+    // 会渲染成一段夹着几百个 `<br>` 的巨型段落，翻不动也定位不了。
+    let text = text.replace('\u{0C}', "\n\n");
     let mut out = String::with_capacity(text.len() + 32);
     for para in text.split("\n\n") {
         let para = para.trim();
@@ -7500,7 +7605,7 @@ fn plain_text_to_html(text: &str) -> String {
 ///
 /// # 返回值
 /// 单行摘要；超出部分丢弃，末尾不加省略号（列表自带截断样式）
-fn summarize_plain(text: &str, max_chars: usize) -> String {
+pub(crate) fn summarize_plain(text: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(max_chars);
     let mut last_space = false;
     for c in text.chars() {

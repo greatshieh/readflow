@@ -257,7 +257,7 @@ fn mtime_secs(meta: &fs::Metadata) -> i64 {
 ///
 /// 返回 `(frontmatter, body)`；没有 frontmatter 时前者为 `None`、后者是全文。
 /// 用户手写的笔记很可能没有 frontmatter，调用方必须能接受这种情况。
-fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
+pub(crate) fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
     let mut lines = content.lines();
     // 首行必须是 `---`（允许前置空行，有些编辑器会自动补）
     let mut offset = 0usize;
@@ -362,7 +362,7 @@ fn extract_title(frontmatter: Option<&str>, body: &str, fallback: &str) -> Strin
 }
 
 /// 去掉代码块与行内标记，只留可读正文（用于字数与摘要）
-fn plain_body(body: &str) -> String {
+pub(crate) fn plain_body(body: &str) -> String {
     let mut out = String::new();
     let mut in_fence = false;
     for line in body.lines() {
@@ -1311,7 +1311,12 @@ pub async fn save_attachment(
 }
 
 /// 删除一篇笔记：移进回收目录，不真删
+///
+/// 若这篇笔记已纳入研究时间线，影子文章与它的事件一并删除：笔记都进回收站了，
+/// 时间线上还留着"来自某篇笔记"的事件，点开来源是死链。删除前先把映射清掉，
+/// 删除后可就在 notes 表里查不到 uid 了。
 pub async fn delete(pool: &SqlitePool, rel: &str) -> Result<(), String> {
+    crate::local::detach_note(pool, rel).await?;
     let root = require_root(pool).await?;
     let abs = safe_join(&root, rel)?;
     if !abs.exists() {

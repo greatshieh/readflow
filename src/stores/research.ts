@@ -91,12 +91,18 @@ export const useResearchStore = defineStore('research', () => {
    *
    * @param days - 时间窗口天数（0 = 全部）
    * @param entityId - 实体筛选（不传 = 全部实体）
-   * @param filters - 可选筛选：eventType / sentiment / keyword / topicId（空 = 不过滤）
+   * @param filters - 可选筛选：eventType / sentiment / keyword / topicId / grade（空 = 不过滤）
    */
   async function loadEvents(
     days: number,
     entityId?: number,
-    filters?: { eventType?: string; sentiment?: string; keyword?: string; topicId?: number }
+    filters?: {
+      eventType?: string
+      sentiment?: string
+      keyword?: string
+      topicId?: number
+      grade?: string
+    }
   ) {
     eventsLoading.value = true
     eventsError.value = ''
@@ -107,7 +113,9 @@ export const useResearchStore = defineStore('research', () => {
         eventType: filters?.eventType || null,
         sentiment: filters?.sentiment || null,
         keyword: filters?.keyword || null,
-        topicId: filters?.topicId ?? null
+        topicId: filters?.topicId ?? null,
+        // `none` 是「未判定」的哨兵值：后端按空串筛，前端不需要知道这个细节
+        grade: filters?.grade || null
       })
     } catch (e) {
       // 失败时清空列表：留着上一轮结果会让"有内容"和"出错"同时出现，
@@ -537,6 +545,26 @@ export const useResearchStore = defineStore('research', () => {
   }
 
   /**
+   * 手动改一篇来源文章的档位
+   *
+   * 改的是**文章**：同一篇文章下的事件共用一次判断，所以调用方只需传文章 id。
+   * 改完之后规则与模型都不会再覆盖它（后端 `grade::set_ai` 的 WHERE 守着这条）。
+   *
+   * @param articleId - 文章 ID（来自事件行的 `article_id`）
+   * @param grade - 档位：announcement / kol / report / repost / local
+   * @param reason - 可选理由，缺省记「手动改档」
+   * @returns 改后的判定
+   * @throws 后端失败时原样抛出
+   */
+  async function setArticleGrade(
+    articleId: number,
+    grade: string,
+    reason?: string
+  ): Promise<{ articleId: number; grade: string; decidedBy: string; reason: string }> {
+    return invoke('article_grade_set', { articleId, grade, reason })
+  }
+
+  /**
    * 获取指定实体的近期事件（仪表盘「近期事件」区用）
    *
    * 复用 `research_events_timeline` 命令的实体筛选能力，但只取数、不写入全局
@@ -600,6 +628,7 @@ export const useResearchStore = defineStore('research', () => {
     getCrossReference,
     getEntityArticles,
     reextractEntity,
+    setArticleGrade,
     getEntityEvents
   }
 })

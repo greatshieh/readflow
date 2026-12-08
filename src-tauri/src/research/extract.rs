@@ -236,9 +236,15 @@ revenue_yoy 这类带时间或修饰前缀的形式（时间口径写进数值�
 确不属于以上枚举的指标（如用户数、出货量、数据中心营收），**直接用中文写指标名**，\
 不要译成英文。数值保留原文写法（含单位），不要换算、不要补单位
 8. 文章中没有可抽取的事件时输出 {{{topics_empty_field}\"events\": []}}；某个维度没有事实就不要编造
+9. 另在**顶层**输出 `source_grade`，标明这篇文章的来源一手性，只能取以下四值之一：\
+announcement（公司自己发布的公告 / 招股书 / 定期报告）、kol（个人观点、专栏、访谈中的主观判断）、\
+report（媒体或机构撰写的新闻报道）、repost（明确标注转载、援引、转述他家的稿件）。\
+按**这篇文章本身是怎么来的**判，不要按事件内容的性质判：一篇转述别人公告的新闻稿是 repost，\
+不是 announcement。判不出来就把该字段留空字符串，不要猜——留空表示「未判定」，\
+比标错一档的代价小。可选再给一个 `grade_reason`（20 字内，说明依据）
 {known_section}{topic_section}
 输出格式（只输出 JSON，不要任何其他文字或代码围栏）：
-{{{topics_field}\"events\": [{{\"canonical_name\": \"...\", \"aliases\": [\"...\"], \
+{{{topics_field}\"source_grade\": \"report\", \"grade_reason\": \"\", \"events\": [{{\"canonical_name\": \"...\", \"aliases\": [\"...\"], \
 \"entity_type\": \"company\", \"event_type\": \"product\", \
 \"event_date\": \"2026-09-20\", \"fact\": \"...\", \"evidence\": \"...\", \
 \"sentiment\": \"positive\", \"sentiment_confidence\": 0.85, \
@@ -278,6 +284,10 @@ pub struct ExtractOutcome {
     pub events: Vec<ExtractedEvent>,
     /// 命中的主题名（已去空、去重、截断到 [`MAX_TOPICS_PER_ARTICLE`]；**尚未**映射为 id）
     pub topics: Vec<String>,
+    /// 模型判定的来源档（`None` 表示未判定或模型给了非法值——两者都按未判定处理）
+    pub grade: Option<String>,
+    /// 模型的判定理由（可空）
+    pub grade_reason: String,
 }
 
 /// 从模型输出中容错地解析出事件与主题
@@ -333,7 +343,26 @@ fn parse_extract_output(raw: &str) -> ExtractOutcome {
     }
     topics.truncate(MAX_TOPICS_PER_ARTICLE);
 
-    ExtractOutcome { events, topics }
+    // 来源档：只认四值 + 本机档，别的一律当未判定。模型偶尔会写
+    // "official"/"news"/"转载" 这类同义词，猜它想说的是哪一档，正是
+    // "把不知道标成报道"的另一条路径。
+    let grade = value
+        .get("source_grade")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| crate::grade::is_valid(s));
+    let grade_reason = value
+        .get("grade_reason")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().chars().take(40).collect::<String>())
+        .unwrap_or_default();
+
+    ExtractOutcome {
+        events,
+        topics,
+        grade,
+        grade_reason,
+    }
 }
 
 /// 过滤非法事件：枚举校验 + 空事实剔除
@@ -455,11 +484,6 @@ pub async fn extract_article(
     // 避免 token 浪费与标签干扰；按字符截断控制成本
     let raw = format!("{}\n\n{}", article.summary, article.content);
     let text = ai::html_to_text(&raw);
-    let truncated: String = if text.chars().count() > MAX_CONTENT_CHARS {
-        text.chars().take(MAX_CONTENT_CHARS).collect()
-    } else {
-        text
-    };
 
     // 相对时间折算的基准：用本地日期（与界面显示一致）。按 UTC 取会在晚上发布的
     // 文章上整体差一天，而「昨日」正是最容易差在这一天上。
@@ -472,13 +496,95 @@ pub async fn extract_article(
         })
         .unwrap_or_default();
 
+    let mut outcome = extract_from_text(
+        provider,
+        &article.title,
+        &published,
+        &text,
+        custom_extract_prompt,
+        effective,
+        known,
+        topic_block,
+    )
+    .await?;
+
+    if outcome.events.is_empty() {
+        eprintln!("[research] 文章 {} 未抽出事件（或解析失败）", article_id);
+    } else {
+        // 注入来源：事件本身不含文章信息，但通知需要「来源」标注；
+        // article_title/link 为 serde skip 字段，由抽取链路在此统一填充
+        for e in &mut outcome.events {
+            e.article_title = Some(article.title.clone());
+            e.article_link = Some(article.link.clone());
+        }
+    }
+
+    // 来源档：文章级判一次，失败只记日志。它是事件的**索引属性**，
+    // 写不进去不该连带把这次抽出来的事件丢掉。
+    let body_head: String = ai::html_to_text(&article.content).chars().take(600).collect();
+    if let Err(e) = crate::grade::judge_after_extract(
+        pool,
+        article_id,
+        &article.link,
+        &article.title,
+        &article.source_name,
+        &body_head,
+        outcome.grade.as_deref(),
+        &outcome.grade_reason,
+        &provider.model,
+    )
+    .await
+    {
+        eprintln!("[research] 文章 {} 来源档判定失败: {}", article_id, e);
+    }
+
+    Ok(outcome)
+}
+
+/// 对一段现成的文本执行抽取（不读库、不落库）
+///
+/// 抽出来是为了让长文档的分段抽取能复用**同一条**提示词与解析路径：
+/// 分段时每段只有"标题 + 页码 + 正文"，没有文章行可读。若另写一份提示词，
+/// 分段与整篇的抽取口径会立刻分叉，同一份文档的两条事件来源会互相矛盾。
+///
+/// # 参数
+/// * `provider` - AI 提供商配置
+/// * `title` - 送进提示词的标题（分段时带上页码范围，让模型知道这是节选）
+/// * `published` - 发布日 `YYYY-MM-DD`，空串表示未知
+/// * `text` - 纯文本正文（未截断；本函数内部按 [`MAX_CONTENT_CHARS`] 截断）
+/// * `custom_extract_prompt` - 自定义提示词，`None` 走默认
+/// * `effective` - 生效的事件类型枚举
+/// * `known` - 已知实体清单段落
+/// * `topic_block` - 已有主题清单段落
+///
+/// # 返回值
+/// 校验通过的事件 + 文章级主题名
+///
+/// # 错误
+/// 模型调用失败或返回空时返回错误信息（解析失败不算错误，返回空事件）
+pub async fn extract_from_text(
+    provider: &ai::AIProvider,
+    title: &str,
+    published: &str,
+    text: &str,
+    custom_extract_prompt: Option<&str>,
+    effective: &[String],
+    known: &str,
+    topic_block: &str,
+) -> Result<ExtractOutcome, String> {
+    let truncated: String = if text.chars().count() > MAX_CONTENT_CHARS {
+        text.chars().take(MAX_CONTENT_CHARS).collect()
+    } else {
+        text.to_string()
+    };
+
     let prompt = if let Some(custom) = custom_extract_prompt {
         // 自定义提示词里通常没写「发布日期」这一行，但模型仍可用它折算相对时间；
         // 用户自己写的要求与这一行并存，不冲突。
-        let published_line = if published.is_empty() {
+        let published_line = if published.trim().is_empty() {
             String::new()
         } else {
-            format!("\n发布日期：{}", published)
+            format!("\n发布日期：{}", published.trim())
         };
         // 主题段与实体清单同属"系统约束"：用户换提示词不该让归属失效，
         // 否则自定义提示词的源会成为主题层的盲区。清单为空时这段自然为空。
@@ -487,37 +593,22 @@ pub async fn extract_article(
             custom,
             render_known_section(known),
             render_topic_section(topic_block),
-            article.title,
+            title,
             published_line,
             truncated
         )
     } else {
-        build_extract_prompt(
-            &article.title,
-            &published,
-            &truncated,
-            effective,
-            known,
-            topic_block,
-        )
+        build_extract_prompt(title, published, &truncated, effective, known, topic_block)
     };
     let raw_output = ai::chat_completion(provider, &prompt, Some(0.1), "指标提取").await?;
 
     let outcome = parse_extract_output(&raw_output);
-    let mut events = validate_events(outcome.events, effective);
-    if events.is_empty() {
-        eprintln!("[research] 文章 {} 未抽出事件（或解析失败）", article_id);
-    } else {
-        // 注入来源：事件本身不含文章信息，但通知需要「来源」标注；
-        // article_title/link 为 serde skip 字段，由抽取链路在此统一填充
-        for e in &mut events {
-            e.article_title = Some(article.title.clone());
-            e.article_link = Some(article.link.clone());
-        }
-    }
+    let events = validate_events(outcome.events, effective);
     Ok(ExtractOutcome {
         events,
         topics: outcome.topics,
+        grade: outcome.grade,
+        grade_reason: outcome.grade_reason,
     })
 }
 

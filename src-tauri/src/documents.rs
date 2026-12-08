@@ -343,7 +343,7 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<DocumentMeta>, String> {
 }
 
 /// 按 id 取单条元数据（回传全文后把最新状态返回给前端）
-async fn get_meta(pool: &SqlitePool, id: i64) -> Result<DocumentMeta, String> {
+pub(crate) async fn get_meta(pool: &SqlitePool, id: i64) -> Result<DocumentMeta, String> {
     sqlx::query_as::<_, DocumentMeta>(
         "SELECT id, title, file_name, rel_path, size, pages, indexed, created_at \
          FROM documents WHERE id = ?",
@@ -355,10 +355,39 @@ async fn get_meta(pool: &SqlitePool, id: i64) -> Result<DocumentMeta, String> {
     .ok_or_else(|| "文档不存在（可能已被删除）".to_string())
 }
 
+/// 按页拆出文档正文
+///
+/// 分隔符是 [`PAGE_SEP`]，由 `save_pdf_text` 写入。**旧数据没有分隔符**
+/// （历史版本用 `\n` 拼接）：这时返回"整篇一页"，让分段抽取退回按字数切窗口，
+/// 而不是假装可以按页定位——把 700 页当一页去切，窗口会和页面边界错位。
+///
+/// 空正文返回空列表（调用方据此提示"先打开一次提取正文"）。
+pub async fn pages(pool: &SqlitePool, id: i64) -> Result<Vec<String>, String> {
+    let body: String =
+        sqlx::query_scalar("SELECT COALESCE(body_text, '') FROM documents WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "文档不存在（可能已被删除）".to_string())?;
+    if body.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let pages: Vec<String> = body
+        .split(PAGE_SEP)
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    Ok(pages)
+}
+
 /// 删除文档：删副本文件 + 删库行 + 删批注（FTS 触发器自动清索引）
 ///
 /// 副本文件读不到（被用户手动清了目录）时照删库行——列表里留着一条点不开的
 /// 文档比"文件丢了"更误导。批注离开原文没有独立存在的意义，随文档一起删。
+///
+/// 若这份文档已纳入研究时间线，影子文章与它的事件也随之删除：留着一条没有
+/// 源文件的文章，用户点开"来源"是死链，而且重新纳入会再产一份重复事件。
 pub async fn delete(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
@@ -378,6 +407,9 @@ pub async fn delete(
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
+    // 影子文章先删：`documents` 行一删，映射就再也查不到该删哪篇（ref_key 里有 id，
+    // 但要靠映射行才能定位 article_id）。删文章会级联清事件与主题归属。
+    crate::local::detach(pool, crate::local::KIND_DOC, &id.to_string()).await?;
     sqlx::query("DELETE FROM documents WHERE id = ?")
         .bind(id)
         .execute(pool)
@@ -406,16 +438,24 @@ pub async fn read_pdf_bytes(
     std::fs::read(&abs).map_err(|e| format!("读取 PDF 失败：{}", e))
 }
 
+/// 页与页之间的分隔符（form feed，PDF 原生的换页字符）
+///
+/// 不能用 `\n`：页内本来就有大量换行，混在一起就再也分不出页边界了。
+/// 而页边界是分段抽取的唯一依据——一本 500 页的招股书要按页切窗口送给模型，
+/// 切错了窗口就等于把两段不相干的内容拼进同一个提示词。
+pub const PAGE_SEP: char = '\u{0C}';
+
 /// 回传 PDF 全文（前端 pdf.js 逐页抽取后调用）
 ///
-/// 按页数组传入：页与页之间用换行连接存进 `body_text`（保持"一段一页"的
-/// 结构，便于将来按页引用），同时更新页数与 indexed 标记。
+/// 按页数组传入，页间用 [`PAGE_SEP`] 分隔存进 `body_text`，同时更新页数与
+/// indexed 标记。前端本来就是逐页取文本的，页边界在这里保留下来即可，
+/// 不需要后端再解析 PDF。
 pub async fn save_pdf_text(
     pool: &SqlitePool,
     id: i64,
     pages_text: &[String],
 ) -> Result<DocumentMeta, String> {
-    let body = clamp_body(pages_text.join("\n"));
+    let body = clamp_body(pages_text.join(&PAGE_SEP.to_string()));
     let indexed = if body.is_empty() { 0i64 } else { 1i64 };
     sqlx::query("UPDATE documents SET body_text = ?, pages = ?, indexed = ? WHERE id = ?")
         .bind(&body)

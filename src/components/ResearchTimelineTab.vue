@@ -33,6 +33,14 @@
         width="auto"
         title="情感倾向"
       />
+      <!-- 来源档筛选：与情感筛选并列。它回答的是另一个问题——
+           "这条消息是从哪来的"，和"这条消息是利好还是利空"互不替代。 -->
+      <AppSelect
+        v-model="filterGrade"
+        :options="gradeFilterOptions"
+        width="auto"
+        title="来源档"
+      />
       <input
         v-model="keyword"
         type="text"
@@ -139,6 +147,14 @@
             <!-- 类型标签放在行尾，而不是行首：它的字数随类型变（财报 2 / 业绩预告 4 /
                  自定义类型可能更长），排在正文前面会把情感、日期、正文的左边缘一起推歪。
                  移到行尾后，宽度差异只影响它自己，右端对齐成一条整齐的标签列。 -->
+            <!-- 来源档：两字固定宽度，紧贴类型标签左侧。
+                 它不进左边缘那组（情感 + 日期）是因为左边缘只放"每行必有"的列，
+                 而档位可以是未判定——空值出现在最左边会打散扫读的落点。 -->
+            <span
+              class="event-grade"
+              :class="ev.source_grade ? `grade-${ev.source_grade}` : 'grade-none'"
+              :title="gradeTitle(ev)"
+            >{{ gradeShort(ev.source_grade) }}</span>
             <span
               class="event-type"
               :class="`type-${ev.event_type}`"
@@ -179,6 +195,33 @@
                 <b :class="winClass(ev.id)">{{ winText(ev.id) }}</b>
               </span>
               <span class="emd-note">数据来自已同步的日线，非实时</span>
+            </div>
+            <!-- 来源档：判的是**文章**不是这条事件，所以改一次影响这篇文章下
+                 所有事件——按钮右侧把这件事写出来，避免用户以为只改了当前一条。 -->
+            <div class="event-grade-detail">
+              <span class="egd-h">来源档</span>
+              <span class="egd-cur" :class="ev.source_grade ? `grade-${ev.source_grade}` : 'grade-none'">
+                {{ gradeLabel(ev.source_grade) }}
+              </span>
+              <span v-if="ev.grade_by" class="egd-by">
+                {{ gradeByLabel(ev.grade_by)
+                }}<template v-if="ev.grade_reason"> · {{ ev.grade_reason }}</template>
+              </span>
+              <span v-else class="egd-by">还没有人判过：它是「未知」，不是最低档</span>
+              <div class="egd-set">
+                <button
+                  v-for="g in GRADE_OPTIONS"
+                  :key="g.value"
+                  class="btn btn-mini btn-round egd-btn"
+                  :class="{ 'is-on': ev.source_grade === g.value }"
+                  :disabled="gradeSavingId === ev.id"
+                  :title="g.hint"
+                  @click.stop="setGrade(ev, g.value)"
+                >
+                  {{ g.short }}
+                </button>
+                <span class="egd-note">改档影响这篇文章下所有事件</span>
+              </div>
             </div>
             <div class="event-meta">提取模型：{{ ev.source_model || '未知' }}</div>
 
@@ -289,6 +332,13 @@ import { showConfirm } from '@/stores/modal'
 import { useContextMenuStore } from '@/stores/contextMenu'
 import { CTX_ICONS } from '@/utils/ctxIcons'
 import type { ResearchEventWithContext } from '@/types'
+import {
+  GRADE_FILTER_OPTIONS,
+  GRADE_OPTIONS,
+  gradeByLabel,
+  gradeLabel,
+  gradeShort,
+} from '@/utils/gradeLabel'
 
 const emit = defineEmits<{
   /** 跳转来源文章前先请外壳离开工作台（阅读视图在工作台之外） */
@@ -360,6 +410,18 @@ const filterEventType = ref<string>('')
 
 /** 情感筛选（'' = 全部情感） */
 const filterSentiment = ref<string>('')
+
+/** 来源档筛选（'' = 全部档位；`none` = 只看未判定） */
+const filterGrade = ref<string>('')
+
+/** 来源档下拉选项：多一个「未判定」——那是用户会主动找的状态（待补判） */
+const gradeFilterOptions: SelectOption[] = [
+  { value: '', label: '全部来源' },
+  ...GRADE_FILTER_OPTIONS.map((g) => ({ value: g.value, label: g.label })),
+]
+
+/** 正在改档的文章 ID（-1 = 空闲），用于按钮禁用 */
+const gradeSavingId = ref<number>(-1)
 
 /** 关键词搜索（作用于事实与证据全文，空串 = 不过滤） */
 const keyword = ref('')
@@ -684,6 +746,52 @@ function toggleExpand(id: number) {
  *
  * @param ev - 待删除的事件
  */
+/**
+ * 展开区里来源档的悬停说明
+ *
+ * 把「谁判的、依据是什么」写进 tooltip 而不是常显，是因为展开区已经有三块内容；
+ * 但档位本身必须能在不展开的情况下解释清楚——扫到「未判」的人要知道它不是错误。
+ *
+ * @param ev - 事件
+ * @returns 说明文本
+ */
+function gradeTitle(ev: ResearchEventWithContext): string {
+  if (!ev.source_grade) {
+    return '来源档未判定：没有规则、模型或人工给出过结论。点开可在展开区里指定。'
+  }
+  const by = gradeByLabel(ev.grade_by)
+  const reason = ev.grade_reason ? `（${ev.grade_reason}）` : ''
+  return `${gradeLabel(ev.source_grade)}${reason}${by ? ` · ${by}` : ''}`
+}
+
+/**
+ * 手动改一篇来源文章的档位
+ *
+ * 改的是**文章**：后端按 `article_id` 写一行判定，所以同一篇文章下的其它事件
+ * 同步更新（这里就地刷新，不重拉列表——重拉会让展开态与滚动位置丢掉）。
+ *
+ * @param ev - 触发改档的事件（提供 article_id 与当前档位）
+ * @param grade - 目标档位
+ */
+async function setGrade(ev: ResearchEventWithContext, grade: string) {
+  if (gradeSavingId.value !== -1) return
+  if (ev.source_grade === grade && ev.grade_by === 'manual') return
+  gradeSavingId.value = ev.id
+  try {
+    const res = await researchStore.setArticleGrade(ev.article_id, grade)
+    for (const row of researchStore.events) {
+      if (row.article_id !== ev.article_id) continue
+      row.source_grade = res.grade
+      row.grade_by = res.decidedBy
+      row.grade_reason = res.reason
+    }
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : String(e))
+  } finally {
+    gradeSavingId.value = -1
+  }
+}
+
 async function handleDeleteEvent(ev: ResearchEventWithContext) {
   // 串行保护：删除进行中忽略其它点击，避免并发 invoke 与重复确认弹窗
   if (deletingId.value !== -1) return
@@ -907,6 +1015,7 @@ async function runReload(resetExpanded: boolean): Promise<void> {
     sentiment: filterSentiment.value,
     keyword: keyword.value,
     topicId: filterTopicId.value || undefined,
+    grade: filterGrade.value || undefined,
   })
   // 价格是附加层，**不 await 阻塞列表渲染**：先让事件出现，价格算完再补上。
   // loadPriceReactions 内部吞错，失败只会留在 console。
@@ -991,10 +1100,13 @@ watch(keyword, () => {
   kwTimer = setTimeout(() => reload(), 350)
 })
 
-/** 其余筛选（时间窗 / 实体 / 类型 / 情感）立即生效；排序是前端计算，不触发后端 */
-watch([filterDays, filterEntityId, filterTopicId, filterEventType, filterSentiment], async () => {
-  await reload()
-})
+/** 其余筛选（时间窗 / 实体 / 主题 / 类型 / 情感 / 来源档）立即生效；排序是前端计算，不触发后端 */
+watch(
+  [filterDays, filterEntityId, filterTopicId, filterEventType, filterSentiment, filterGrade],
+  async () => {
+    await reload()
+  }
+)
 </script>
 
 <style scoped>
@@ -1167,12 +1279,37 @@ watch([filterDays, filterEntityId, filterTopicId, filterEventType, filterSentime
   align-items: baseline;
   gap: var(--sp-2);
 }
+/* 来源档徽标：恒为两字（公告/大V/报道/转述/本机/未判），排在类型标签左侧。
+   它**不做语义配色**——四档没有好坏之分，只有一手性的远近，用文字色阶表达：
+   公告最实、转述最淡。「未判」不填底色而改用描边，一眼就能和"真的判成了最低档"分开。 */
+.event-grade {
+  flex-shrink: 0;
+  min-width: calc(2em + 2 * var(--sp-2));
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--fs-modal-meta);
+  font-weight: 500;
+  line-height: var(--lh-modal-label);
+  padding: var(--sp-025) var(--sp-2);
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  background: var(--border);
+}
+.grade-announcement { color: var(--text-primary); background: var(--hover-bg); }
+.grade-kol,
+.grade-local { color: var(--text-secondary); background: var(--hover-bg); }
+.grade-repost { color: var(--text-tertiary); }
+.grade-none {
+  color: var(--text-tertiary);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
 /* 类型徽标：与 .event-sentiment 同档（11/500/1.4），但**不做定宽**——
    它的字数是 2～4（财报/业绩预告）且自定义类型可能更长，钉死宽度要么被截断，
    要么把短标签撑成一圈空荡的色块。所以它不参与左侧对齐，
    而是靠"排在正文之后 + flex 自动推到右端"形成右对齐的标签列。
-   max-width 只兜住极端长的自定义类型，避免它把正文挤成窄条。 */
-.event-type {
+   max-width 只兜住极端长的自定义类型，避免它把正文挤成窄条。 */.event-type {
   flex-shrink: 0;
   max-width: 9em;
   white-space: nowrap;
@@ -1333,6 +1470,46 @@ watch([filterDays, filterEntityId, filterTopicId, filterEventType, filterSentime
 .source-link:hover { text-decoration: underline; }
 .event-meta {
   font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+/* ═══ 来源档（展开区）═══ */
+.event-grade-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-05) var(--sp-2);
+  margin-top: var(--sp-15);
+  font-size: var(--fs-modal-meta);
+}
+.egd-h {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+.egd-cur {
+  flex-shrink: 0;
+  padding: var(--sp-025) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--border);
+}
+.egd-by {
+  color: var(--text-tertiary);
+}
+.egd-set {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-05);
+  flex-wrap: wrap;
+}
+/* 当前档位对应的按钮给出实心态：只靠悬停判断"现在是什么档"太费事 */
+.egd-btn.is-on:not(:disabled) {
+  color: var(--primary-text);
+  background: var(--primary-tint);
+  border-color: var(--primary);
+}
+.egd-note {
   color: var(--text-tertiary);
 }
 

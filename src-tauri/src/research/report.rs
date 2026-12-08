@@ -1747,6 +1747,9 @@ mod tests {
             article_link: None,
             sentiment: "neutral".to_string(),
             sentiment_confidence: 0.0,
+            source_grade: String::new(),
+            grade_by: String::new(),
+            grade_reason: String::new(),
         }
     }
 

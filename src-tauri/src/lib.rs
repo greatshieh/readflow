@@ -66,6 +66,10 @@ mod workbench;
 mod sharecard;
 // 主题层：跨实体研究对象（固态电池 / 低空经济），只在文章级归属（见模块头）
 mod topics;
+// 文章级来源等级：公告 > 大V > 报道 > 转述（四档有序，不是概率，见模块头）
+mod grade;
+// 本机资料：笔记与导入 PDF 物化成影子文章，复用同一条抽取/报告管线（见模块头）
+mod local;
 // 本地研究 Agent：工具抽象 + 有界自主循环 + 轨迹落库（见模块头）
 mod agent;
 mod util;
@@ -606,6 +610,17 @@ pub fn run() {
             topic_digest,
             article_topics_get,
             article_topics_set_manual,
+            article_grade_set,
+            // 本机资料（笔记 / PDF 物化为文章 + 分段抽取预览）
+            local_note_ingest,
+            local_document_ingest,
+            local_note_detach,
+            local_document_detach,
+            local_list,
+            local_note_status,
+            local_document_status,
+            local_preview,
+            local_commit,
             // 本地研究 Agent（只读工具 + 有界循环 + 写侧提案）
             agent_ask,
             agent_trace_list,
@@ -4218,6 +4233,154 @@ async fn research_extract_batch() -> Result<String, String> {
     research::run_task_once(&pool, &task).await
 }
 
+// ─── 本机资料命令 ─────────────────────────────────────────────────────────────
+
+/// 把一篇笔记纳入研究时间线（物化成影子文章）
+///
+/// 只物化、不抽取：一件事一次点击。抽不抽、抽几段由用户看完文档自己决定，
+/// 纳入时静默跑 40 次模型调用是最坏的一种"顺手"。
+///
+/// # 参数
+/// * `rel` - 笔记相对路径
+///
+/// # 返回值
+/// 绑定状态（影子文章 id、是否过期、已有事件数）
+#[tauri::command]
+async fn local_note_ingest(rel: String) -> Result<local::LocalStatus, String> {
+    let pool = db_pool().await?;
+    local::ingest_note(&pool, &rel).await
+}
+
+/// 把一份导入文档（PDF）纳入研究时间线
+///
+/// # 参数
+/// * `doc_id` - `documents.id`
+///
+/// # 返回值
+/// 绑定状态
+///
+/// # 错误
+/// 文档不存在，或 `body_text` 为空（PDF 还没被前端打开抽过文本）
+#[tauri::command]
+async fn local_document_ingest(doc_id: i64) -> Result<local::LocalStatus, String> {
+    let pool = db_pool().await?;
+    local::ingest_document(&pool, doc_id).await
+}
+
+/// 解除一篇笔记的纳入关系（影子文章与它的事件一并删除）
+///
+/// # 参数
+/// * `rel` - 笔记相对路径
+#[tauri::command]
+async fn local_note_detach(rel: String) -> Result<(), String> {
+    let pool = db_pool().await?;
+    local::detach_note(&pool, &rel).await
+}
+
+/// 解除一份文档的纳入关系
+///
+/// # 参数
+/// * `doc_id` - `documents.id`
+#[tauri::command]
+async fn local_document_detach(doc_id: i64) -> Result<(), String> {
+    let pool = db_pool().await?;
+    local::detach(&pool, local::KIND_DOC, &doc_id.to_string()).await?;
+    Ok(())
+}
+
+/// 列出全部已纳入的本机资料
+///
+/// 列表里的 `stale` 恒为 `false`（逐项读文件比对不划算），真实判定走
+/// [`local_note_status`] / [`local_document_status`]。
+///
+/// # 返回值
+/// 绑定状态列表
+#[tauri::command]
+async fn local_list() -> Result<Vec<local::LocalStatus>, String> {
+    let pool = db_pool().await?;
+    local::list(&pool).await
+}
+
+/// 查一篇笔记的纳入状态（会真的读文件比对哈希）
+///
+/// # 参数
+/// * `rel` - 笔记相对路径
+///
+/// # 返回值
+/// 未纳入时为 `None`
+#[tauri::command]
+async fn local_note_status(rel: String) -> Result<Option<local::LocalStatus>, String> {
+    let pool = db_pool().await?;
+    local::note_status(&pool, &rel).await
+}
+
+/// 查一份文档的纳入状态
+///
+/// # 参数
+/// * `doc_id` - `documents.id`
+///
+/// # 返回值
+/// 未纳入时为 `None`
+#[tauri::command]
+async fn local_document_status(doc_id: i64) -> Result<Option<local::LocalStatus>, String> {
+    let pool = db_pool().await?;
+    local::document_status(&pool, doc_id).await
+}
+
+/// 分段抽取一份本机资料并返回预览（**不写库**）
+///
+/// 这是长文档唯一能抽全的路径：整篇抽取只看前 8000 字，一份 500 页的招股书
+/// 等于只读了封面和目录。
+///
+/// # 参数
+/// * `kind` - `note` / `document`
+/// * `ref_key` - 笔记相对路径，或文档 id 的字符串形式
+/// * `provider_id` - AI 提供商，缺省 agnes
+///
+/// # 返回值
+/// 预览：段数、丢弃段数、失败段数、去重前后条数与逐条事件
+///
+/// # 错误
+/// 未纳入、正文为空、全部段落失败
+///
+/// # 副作用
+/// 会发起 N 次模型调用（N ≤ 40），不产生任何数据库写入
+#[tauri::command]
+async fn local_preview(
+    kind: String,
+    ref_key: String,
+    provider_id: Option<String>,
+) -> Result<local::Preview, String> {
+    let pool = db_pool().await?;
+    let provider_id = provider_id.unwrap_or_else(|| "agnes".to_string());
+    let provider = ai::load_provider(&pool, &provider_id).await?;
+    local::preview_local(&pool, &kind, &ref_key, &provider).await
+}
+
+/// 把预览里勾选的事件写进时间线
+///
+/// # 参数
+/// * `token` - 预览凭据
+/// * `keep` - 保留的事件下标（从 0 起）；缺省全保留
+/// * `provider_id` - AI 提供商，缺省 agnes（仅用于别名兜底解析）
+///
+/// # 返回值
+/// 实际写入条数
+///
+/// # 错误
+/// 凭据过期、下标越界、入库失败
+#[tauri::command]
+async fn local_commit(
+    token: String,
+    keep: Option<Vec<usize>>,
+    provider_id: Option<String>,
+) -> Result<u64, String> {
+    let pool = db_pool().await?;
+    let provider_id = provider_id.unwrap_or_else(|| "agnes".to_string());
+    let provider = ai::load_provider(&pool, &provider_id).await.ok();
+    local::commit_preview(&pool, &token, keep, provider.as_ref()).await
+}
+
 /// 列出全部自定义事件类型（用户在预设领域之外自行定义的事件分类）
 ///
 /// # 返回值
@@ -4294,6 +4457,7 @@ async fn research_events_timeline(
     sentiment: Option<String>,
     keyword: Option<String>,
     topic_id: Option<i64>,
+    grade: Option<String>,
 ) -> Result<Vec<EventWithContext>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     let mut rows =
@@ -4302,6 +4466,18 @@ async fn research_events_timeline(
     // 比为可选条件拼接两份 SQL 更简单且不影响索引使用
     if let Some(eid) = entity_id {
         rows.retain(|r| r.entity_id == eid);
+    }
+    // 来源档筛选同样在应用层。`none` 是「未判定」的哨兵值：它筛选的是
+    // `source_grade` 为空串的行，而不是某一档——"没判过"本身是用户会想找的状态
+    // （用来发现值得手工补判的文章）。
+    if let Some(g) = grade.as_deref() {
+        if !g.is_empty() {
+            if g == "none" {
+                rows.retain(|r| r.source_grade.is_empty());
+            } else {
+                rows.retain(|r| r.source_grade == g);
+            }
+        }
     }
     // 主题筛选同样在应用层：归属只在文章级，条件是「事件所属文章在该主题下」。
     // 先取该主题的文章集合（几百个 id），再按集合筛，比在 SQL 里多一次 JOIN 子查询
@@ -4314,6 +4490,37 @@ async fn research_events_timeline(
         rows.retain(|r| arts.contains(&r.article_id));
     }
     Ok(rows)
+}
+
+/// 手动改一篇来源文章的档位
+///
+/// 判的是**文章**不是事件：同一篇文章里的事件共用一次判断。
+/// 人工改过的档位从此不会被规则或模型覆盖（见 `grade::set_ai` 的 WHERE）。
+///
+/// # 参数
+/// * `article_id` - 文章 ID
+/// * `grade` - `announcement` / `kol` / `report` / `repost` / `local`
+/// * `reason` - 可选理由，缺省记「手动改档」
+///
+/// # 返回值
+/// 改后的判定（含谁判的、何时判的）
+///
+/// # 错误
+/// 档位非法、文章不存在（外键）、数据库故障
+#[tauri::command]
+async fn article_grade_set(
+    article_id: i64,
+    grade: String,
+    reason: Option<String>,
+) -> Result<grade::ArticleGrade, String> {
+    let pool = db_pool().await?;
+    let note = reason
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "手动改档".to_string());
+    grade::set(&pool, article_id, &grade, grade::BY_MANUAL, &note, "").await?;
+    grade::get(&pool, article_id)
+        .await?
+        .ok_or_else(|| "写入后读不到判定".to_string())
 }
 
 /// 取一批事件的市场反应（价格对齐）

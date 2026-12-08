@@ -69,6 +69,9 @@
           <IconZoomIn class="pdfv-tb-icon" />
         </button>
       </div>
+
+      <!-- 研究链路入口：这份 PDF 要不要进时间线、要不要分段抽事件 -->
+      <LocalIngestToggle kind="document" :ref-key="String(doc.id)" :label="doc.title" />
     </header>
 
     <div class="pdfv-body">
@@ -150,6 +153,7 @@ import { loadPdfJs, openPdf } from '@/utils/pdf'
 import HighlightPalette from '@/components/HighlightPalette.vue'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
 import AnnotationPanel from './AnnotationPanel.vue'
+import LocalIngestToggle from './LocalIngestToggle.vue'
 import IconChevronLeft from '~icons/lucide/chevron-left'
 import IconChevronRight from '~icons/lucide/chevron-right'
 import IconZoomIn from '~icons/lucide/zoom-in'

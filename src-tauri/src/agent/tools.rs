@@ -276,6 +276,11 @@ struct EventRow {
     /// 即使不按情感筛选也返回：模型看到"这条被标成 negative"才能解释自己的结论，
     /// 而不是把一条中性报道当成利空。
     sentiment: String,
+    /// 来源档（announcement / kol / report / repost / local）
+    ///
+    /// 空串 = 没人判过。空串与"最低档"是两件事，模型转述时要说"未判定"，
+    /// 不能自己补一档——补出来的档位比空着更误导。
+    source_grade: String,
 }
 
 impl Tool for ListEvents {
@@ -334,10 +339,12 @@ impl Tool for ListEvents {
                           e.event_type,
                           COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) AS event_date,
                           e.fact,
-                          COALESCE(es.sentiment, 'neutral') AS sentiment
+                          COALESCE(es.sentiment, 'neutral') AS sentiment,
+                          COALESCE(ag.grade, '') AS source_grade
                    FROM research_events e
                    JOIN entities en ON en.id = e.entity_id
                    LEFT JOIN event_sentiments es ON es.event_id = e.id
+                   LEFT JOIN article_grades ag ON ag.article_id = e.article_id
                    WHERE COALESCE(NULLIF(e.event_date, ''), substr(e.created_at, 1, 10)) >= date('now', ?)"#,
             );
             let has_entity = !entity.is_empty();
@@ -384,6 +391,7 @@ impl Tool for ListEvents {
                     event_date: r.get::<String, _>("event_date"),
                     fact: r.get::<String, _>("fact"),
                     sentiment: r.get::<String, _>("sentiment"),
+                    source_grade: r.get::<String, _>("source_grade"),
                 })
                 .collect();
 
