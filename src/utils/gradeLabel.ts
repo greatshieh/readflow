@@ -14,7 +14,12 @@ export type GradeCode = 'announcement' | 'kol' | 'report' | 'repost' | 'local'
 export interface GradeOption {
   /** 下拉值；`none` 是「未判定」的筛选哨兵，不会写进库 */
   value: string
-  /** 两字缩写（事件行固定宽度列） */
+  /**
+   * 两字缩写（事件行左侧固定宽度列）
+   *
+   * 全都取两个字是硬要求：那一列宽度恒定，字数一变，每行正文的起始位置
+   * 就跟着漂，扫读时找不到落点。
+   */
   short: string
   /** 全称 */
   label: string

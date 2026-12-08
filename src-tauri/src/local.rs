@@ -59,17 +59,20 @@ pub struct LocalStatus {
 }
 
 /// 只读一份映射行（不含 stale 判定与事件数）
+///
+/// 只取两列：`article_id` 用来查状态，`synced_hash` 用来判"源改过没有"。
+/// `ref_key` 是调用方自己传进来的、`synced_at` 只在 SQL 里排序——取回内存没有用途。
 #[derive(Debug, Clone, FromRow)]
 struct MappingRow {
     article_id: i64,
-    ref_key: String,
     synced_hash: String,
-    synced_at: String,
 }
 
 /// 物化用的正文包
+///
+/// 标题不在这里：`ingest` 的第一个字符串参数就是标题，同一个值传两遍
+/// 只会让人以为两处可以不一致。
 struct IngestInput {
-    title: String,
     /// 纯文本正文（段落用空行分隔）
     plain: String,
     source_name: String,
@@ -130,7 +133,6 @@ pub async fn ingest_note(pool: &SqlitePool, rel: &str) -> Result<LocalStatus, St
         &ref_key,
         &file.title,
         IngestInput {
-            title: file.title.clone(),
             plain,
             source_name: NOTE_SOURCE.to_string(),
             published_at: published,
@@ -176,7 +178,6 @@ pub async fn ingest_document(pool: &SqlitePool, doc_id: i64) -> Result<LocalStat
         &doc_id.to_string(),
         &meta.title,
         IngestInput {
-            title: meta.title.clone(),
             plain,
             source_name: DOC_SOURCE.to_string(),
             published_at: published,
@@ -223,7 +224,7 @@ async fn ingest(
     let feed_id = Feed::ensure_local(pool).await?;
 
     let existing: Option<MappingRow> = sqlx::query_as(
-        "SELECT article_id, ref_key, synced_hash, synced_at FROM local_articles \
+        "SELECT article_id, synced_hash FROM local_articles \
          WHERE kind = ? AND ref_key = ? LIMIT 1",
     )
     .bind(kind)
@@ -360,7 +361,7 @@ pub async fn status(
     ref_key: &str,
 ) -> Result<Option<LocalStatus>, String> {
     let row: Option<MappingRow> = sqlx::query_as(
-        "SELECT article_id, ref_key, synced_hash, synced_at FROM local_articles \
+        "SELECT article_id, synced_hash FROM local_articles \
          WHERE kind = ? AND ref_key = ? LIMIT 1",
     )
     .bind(kind)
@@ -390,8 +391,7 @@ pub async fn document_status(pool: &SqlitePool, doc_id: i64) -> Result<Option<Lo
 /// 列出全部已纳入的本机资料（列表页用，不读源文件所以 `stale` 恒为 false）
 pub async fn list(pool: &SqlitePool) -> Result<Vec<LocalStatus>, String> {
     let rows: Vec<MappingRow> = sqlx::query_as(
-        "SELECT article_id, ref_key, synced_hash, synced_at FROM local_articles \
-         ORDER BY synced_at DESC",
+        "SELECT article_id, synced_hash FROM local_articles ORDER BY synced_at DESC",
     )
     .fetch_all(pool)
     .await
@@ -457,21 +457,6 @@ async fn current_hash(pool: &SqlitePool, kind: &str, ref_key: &str) -> Result<St
     let file = crate::notes::read(pool, &rel).await?;
     let (_, body) = crate::notes::split_frontmatter(&file.content);
     Ok(hash_of(&crate::notes::plain_body(body)))
-}
-
-/// 查这篇文章是不是影子文章（来源档与展示用）
-///
-/// 返回 `Ok(None)` 表示"不是影子文章"（正常情况，绝大多数文章都是 RSS 来的）；
-/// `Err` 只留给数据库故障，别把后者也说成"不是"。
-pub async fn kind_of_article(
-    pool: &SqlitePool,
-    article_id: i64,
-) -> Result<Option<String>, String> {
-    sqlx::query_scalar("SELECT kind FROM local_articles WHERE article_id = ? LIMIT 1")
-        .bind(article_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 // ─── 长文档分段 ──────────────────────────────────────────────────────────────

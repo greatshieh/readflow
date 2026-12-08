@@ -48,32 +48,9 @@ pub const GRADES: [&str; 5] = [
     GRADE_LOCAL,
 ];
 
-/// 档位的中文名（4 字全称，用于展开区与 Agent 输出）
-pub fn label(grade: &str) -> &'static str {
-    match grade {
-        GRADE_ANNOUNCEMENT => "公司公告",
-        GRADE_KOL => "大V评论",
-        GRADE_REPORT => "新闻报道",
-        GRADE_REPOST => "新闻转述",
-        GRADE_LOCAL => "本机资料",
-        _ => "未判定",
-    }
-}
-
-/// 档位的两字缩写（事件行左侧固定宽度列）
-///
-/// 全都是两个字是有意的：事件行的左边缘是「宽度恒定的列」，字数一变，
-/// 每一行正文的起始位置就跟着漂，扫读时会找不到落点。
-pub fn short(grade: &str) -> &'static str {
-    match grade {
-        GRADE_ANNOUNCEMENT => "公告",
-        GRADE_KOL => "大V",
-        GRADE_REPORT => "报道",
-        GRADE_REPOST => "转述",
-        GRADE_LOCAL => "本机",
-        _ => "未判",
-    }
-}
+// 档位的中文名与两字缩写**不在 Rust 侧**：渲染只有前端一处
+// （`src/utils/gradeLabel.ts`），这里再存一份必然与它漂移——写在这里的副本
+// 只会被测试引用、永远不进界面，那是"看起来在维护"的假代码。
 
 /// 是否合法档位（供命令层校验，别让前端随便塞字符串进来）
 pub fn is_valid(grade: &str) -> bool {
@@ -151,16 +128,18 @@ pub async fn set_ai(
     }
     sqlx::query(
         "INSERT INTO article_grades (article_id, grade, decided_by, reason, model) \
-         VALUES (?, ?, 'ai', ?, ?) \
+         VALUES (?, ?, ?, ?, ?) \
          ON CONFLICT(article_id) DO UPDATE SET \
            grade = excluded.grade, reason = excluded.reason, \
            model = excluded.model, judged_at = CURRENT_TIMESTAMP \
-         WHERE article_grades.decided_by = 'ai'",
+         WHERE article_grades.decided_by = ?",
     )
     .bind(article_id)
     .bind(grade)
+    .bind(BY_AI)
     .bind(reason)
     .bind(model)
+    .bind(BY_AI)
     .execute(pool)
     .await
     .map_err(|e| format!("写入模型判定的来源档失败：{e}"))?;
@@ -363,18 +342,6 @@ mod tests {
                 .is_none(),
             "规则判不出来时必须留空给模型，不能随手标成新闻报道"
         );
-    }
-
-    #[test]
-    fn labels_are_two_chars() {
-        for g in GRADES {
-            assert_eq!(
-                short(g).chars().count(),
-                2,
-                "两字缩写是事件行固定宽度列的前提：{}",
-                g
-            );
-        }
     }
 
     #[tokio::test]
