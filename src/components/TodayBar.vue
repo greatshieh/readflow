@@ -178,7 +178,14 @@ async function onAct(item: TodoItem) {
         toCoverage: () => {
           window.dispatchEvent(new CustomEvent('open-research'))
         },
-        toReview: gotoReview
+        toReview: gotoReview,
+        // 备忘录到期：落到「论点 → 待跟」分段。走与论点同一条意图通道
+        // （`requestThesisOpen(null)` 只切页签不打开具体某条），
+        // 不新造一个 window 事件——多一个事件就多一处接线要维护。
+        toWatch: () => {
+          requestThesisOpen(null, 'watch')
+          window.dispatchEvent(new CustomEvent('open-research'))
+        }
       },
       // 传空实现：store 里 `mark_reviewed` 分支因此不会被触发
       // （后端目前也不会产出该 action，见 workbench.rs 的 action 取值）

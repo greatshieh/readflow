@@ -31,7 +31,7 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::research::{coverage, review};
+use crate::research::{coverage, review, watch};
 
 /// 一条待办
 ///
@@ -52,6 +52,14 @@ pub struct TodoItem {
     pub target: String,
     /// 跳转目标 ID（target 为 review 时无意义，填 0）
     pub target_id: i64,
+    /// 关联的标的 ID（没有关联标的时填 0）
+    ///
+    /// # 为什么单独给一个字段，而不是复用 `target_id`
+    /// `todo_snooze` 的主键是 `(kind, target_id)`，所以 `target_id` 必须能**唯一**
+    /// 标识这条待办。备忘录到期（`watch_due`）的 `target_id` 是备忘录 ID ——
+    /// 同一个标的下可以有好几条到期备忘，用实体 ID 做键会让它们互相覆盖静默。
+    /// 跳转要的是实体，所以另开一列。
+    pub entity_id: i64,
     /// 是否逾期（前端标红）
     pub overdue: bool,
     /// 一键处理动作：mark_reviewed / open_thesis / open_entity / open_coverage
@@ -87,10 +95,14 @@ pub struct KindCount {
 /// 论点判据再次（有窗口但可按天计），结构有偏与覆盖退出最缓（可以拖）。
 /// `silence` 排最后：它是"本该有动静却没有"，本身不急，但漏看代价最大，
 /// 所以仍然进清单而不是只做统计。
-const KIND_ORDER: [&str; 6] = [
+///
+/// `watch_due` 排在 `thesis_due` 之后：两者都是"到了我说的那天"，
+/// 但判据到期要下结论（对/错会写进台账），备忘录到期只是"该看一眼"。
+const KIND_ORDER: [&str; 7] = [
     "alert",
     "earnings",
     "thesis_due",
+    "watch_due",
     "review",
     "coverage_exit",
     "silence",
@@ -128,6 +140,12 @@ const SILENCE_DAYS: i64 = 14;
 /// 覆盖清单可能有几十个标的，全列会把待办列表淹掉；静默是提示不是任务清单。
 const SILENCE_LIMIT: i64 = 3;
 
+/// 到期备忘录最多列几条
+///
+/// 与静默同理：备忘录是"我记着要等的事"，可能有几十条，全列会淹掉真正紧急的
+/// 判据到期与价格预警。超出的部分仍然在「论点 → 待跟」里看得到。
+const WATCH_DUE_LIMIT: i64 = 5;
+
 /// 聚合当日待办
 ///
 /// # 参数
@@ -158,7 +176,10 @@ pub async fn today(pool: &SqlitePool) -> Result<TodaySummary, String> {
     // ⑤ 该有动静却没有：覆盖标的连续多日零事件
     push_silence_items(pool, &mut items).await?;
 
-    // ⑥ 去掉用户主动静默的条目（"看见了，但这两周先不动"）
+    // ⑥ 备忘录到期：当初记下"到那天要看"的那件事到了
+    push_watch_items(pool, &mut items).await?;
+
+    // ⑦ 去掉用户主动静默的条目（"看见了，但这两周先不动"）
     //
     // 位置放在排序**之前**：静默是"这条不该出现在今天的清单里"，
     // 不是"显示但排在后面"。若先排序后过滤，counts 与 total 仍然对，
@@ -199,6 +220,7 @@ async fn push_review_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result
             priority: if overdue_days > 0 { "high" } else { "mid" }.into(),
             target: "thesis".into(),
             target_id: card.thesis_id,
+            entity_id: card.entity_id,
             overdue: overdue_days > 0,
             action: "open_thesis".into(),
         });
@@ -220,6 +242,7 @@ async fn push_review_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result
             priority: "mid".into(),
             target: "thesis".into(),
             target_id: card.thesis_id,
+            entity_id: card.entity_id,
             overdue: false,
             action: "open_thesis".into(),
         });
@@ -277,6 +300,7 @@ async fn push_earnings_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resu
             priority: if days_left == 0 { "high" } else { "mid" }.into(),
             target: "entity".into(),
             target_id: entity_id,
+            entity_id,
             overdue: false,
             action: "open_entity".into(),
         });
@@ -322,6 +346,7 @@ async fn push_alert_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<
             priority: "high".into(),
             target: "entity".into(),
             target_id: entity_id.unwrap_or(0),
+            entity_id: entity_id.unwrap_or(0),
             overdue: false,
             action: "open_entity".into(),
         });
@@ -364,6 +389,7 @@ async fn push_coverage_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resu
             priority: "low".into(),
             target: "coverage".into(),
             target_id: row.entity_id,
+            entity_id: row.entity_id,
             overdue: false,
             action: "open_coverage".into(),
         });
@@ -418,8 +444,42 @@ async fn push_silence_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resul
             priority: "low".into(),
             target: "entity".into(),
             target_id: entity_id,
+            entity_id,
             overdue: false,
             action: "open_entity".into(),
+        });
+    }
+    Ok(())
+}
+
+/// 备忘录到期：当初记下"到那天要看"的那件事到了
+///
+/// # 口径完全交给 `watch::due`
+/// 这里**不自己写** `WHERE due_at <= date('now')`：到期口径一旦在这里重写一遍，
+/// 就会与备忘录模块的那份分叉，用户会看到"清单说到期、点进去还没到"。
+/// `due` 已经含逾期（逾期正是最该被看见的那批），这里只负责排序与文案。
+///
+/// # `target_id` 为什么是备忘录 ID 而不是实体 ID
+/// `todo_snooze` 的主键是 `(kind, target_id)`。同一个标的下可以有好几条到期备忘，
+/// 用实体 ID 做键会让它们互相覆盖静默——点一条"再等等"，另一条也一起消失了。
+/// 跳转要的是实体，所以另开 `entity_id` 一列。
+async fn push_watch_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<(), String> {
+    for note in watch::due(pool, WATCH_DUE_LIMIT).await? {
+        let overdue_days = note.overdue_days.unwrap_or(0);
+        out.push(TodoItem {
+            kind: "watch_due".into(),
+            title: format!("该看了：{}", note.title),
+            detail: if overdue_days > 0 {
+                format!("{} · 已逾期 {} 天", note.entity_name, overdue_days)
+            } else {
+                format!("{} · 今天到期", note.entity_name)
+            },
+            priority: if overdue_days > 0 { "mid" } else { "low" }.into(),
+            target: "watch".into(),
+            target_id: note.id,
+            entity_id: note.entity_id,
+            overdue: overdue_days > 0,
+            action: "open_watch".into(),
         });
     }
     Ok(())
@@ -446,7 +506,9 @@ pub const SNOOZE_MAX_DAYS: i64 = 90;
 /// # 参数
 /// * `pool` - 连接池
 /// * `kind` - 待办类别（须是真实类别，见 [`KIND_ORDER`]）
-/// * `target_id` - 该条目的 target_id（目前两类都是实体 ID）
+/// * `target_id` - 该条目的 `target_id`。**必须是能唯一标识这条待办的值**：
+///   覆盖待定 / 静默标的是实体 ID，备忘录到期是**备忘录 ID**（同一标的下可以有多条，
+///   用实体 ID 会让它们互相覆盖静默）
 /// * `days` - 静默天数（1–90，越界报错而不是夹紧——夹紧会掩盖调用方的错误）
 ///
 /// # 错误
@@ -563,6 +625,7 @@ mod tests {
             priority: priority.into(),
             target: "thesis".into(),
             target_id,
+            entity_id: 0,
             overdue,
             action: "open_thesis".into(),
         }
@@ -582,7 +645,8 @@ mod tests {
         assert_eq!(items[0].target_id, 2);
     }
 
-    /// 同优先级下按类别固定序：alert → earnings → thesis_due → review → coverage_exit → silence
+    /// 同优先级下按类别固定序：
+    /// alert → earnings → thesis_due → watch_due → review → coverage_exit → silence
     #[test]
     fn same_priority_follows_kind_order() {
         let mut items = vec![
@@ -592,6 +656,7 @@ mod tests {
             item("alert", "mid", false, 3),
             item("earnings", "mid", false, 4),
             item("review", "mid", false, 5),
+            item("watch_due", "mid", false, 7),
         ];
         sort_items(&mut items);
         let kinds: Vec<&str> = items.iter().map(|i| i.kind.as_str()).collect();
@@ -601,6 +666,7 @@ mod tests {
                 "alert",
                 "earnings",
                 "thesis_due",
+                "watch_due",
                 "review",
                 "coverage_exit",
                 "silence"
@@ -651,7 +717,7 @@ mod tests {
     fn counts_keep_fixed_order_and_zero_fill() {
         let items = vec![item("review", "mid", false, 1), item("review", "mid", false, 2)];
         let counts = count_by_kind(&items);
-        assert_eq!(counts.len(), 6, "六个类别全要出现，没数据补 0");
+        assert_eq!(counts.len(), 7, "七个类别全要出现，没数据补 0");
         assert_eq!(counts[0].kind, "alert");
         assert_eq!(counts[0].count, 0);
         let review = counts.iter().find(|c| c.kind == "review").unwrap();
@@ -685,7 +751,69 @@ mod tests {
         assert_eq!(v["items"][0]["overdue"], true);
         assert_eq!(v["items"][0]["action"], "open_thesis");
         assert_eq!(v["counts"][0]["kind"], "thesis_due");
+        assert!(
+            v["items"][0].get("entityId").is_some(),
+            "entityId 是备忘录到期跳转的依据，漏了前端会跳到 0 号实体"
+        );
         assert!(v["items"][0].get("target_id").is_none(), "不应出现 snake_case 键");
+    }
+
+    /// 备忘录到期的 `target_id` 必须是**备忘录 ID**，不能是实体 ID
+    ///
+    /// `todo_snooze` 主键是 `(kind, target_id)`：用实体 ID 做键，同一标的下
+    /// 两条到期备忘会互相覆盖静默——点一条"再等等"，另一条也一起消失了。
+    /// 这条测试走真库跑 `push_watch_items`，锁住"键取自哪一列"。
+    #[tokio::test]
+    async fn watch_due_keys_on_note_id_not_entity_id() {
+        use sqlx::sqlite::SqlitePoolOptions;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("建库失败");
+        crate::db::create_tables(&pool).await.expect("建表失败");
+
+        let eid: i64 = sqlx::query_scalar(
+            "INSERT INTO entities (name, entity_type) VALUES ('宁德时代', 'company') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // 同一标的两条到期备忘：若键是实体 ID，静默一条会带走另一条
+        let a = watch::create(
+            &pool,
+            watch::NewWatchNote {
+                entity_id: eid,
+                title: "等新厂投产".into(),
+                detail: String::new(),
+                due_at: Some("2000-01-01".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let b = watch::create(
+            &pool,
+            watch::NewWatchNote {
+                entity_id: eid,
+                title: "等这笔并购落地".into(),
+                detail: String::new(),
+                due_at: Some("2000-01-02".into()),
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut items = Vec::new();
+        push_watch_items(&pool, &mut items).await.unwrap();
+        assert_eq!(items.len(), 2, "两条到期备忘都要出现");
+        let ids: std::collections::HashSet<i64> = items.iter().map(|i| i.target_id).collect();
+        assert_eq!(ids.len(), 2, "target_id 必须互不相同，否则静默会互相覆盖");
+        assert!(ids.contains(&a) && ids.contains(&b));
+        assert!(
+            items.iter().all(|i| i.entity_id == eid),
+            "跳转要的是实体 ID，单独一列"
+        );
+        assert!(items.iter().all(|i| i.kind == "watch_due" && i.overdue));
     }
 
     /// 静默的类别与天数在**触库之前**就被拦下

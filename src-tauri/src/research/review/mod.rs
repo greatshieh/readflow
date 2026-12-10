@@ -437,6 +437,128 @@ async fn record_falsifier_revision(
     Ok(())
 }
 
+/// 给判据下结论的入参（内层 snake_case）
+#[derive(Debug, Clone, Deserialize)]
+pub struct VerdictInput {
+    /// 论点 ID
+    pub thesis_id: i64,
+    /// 结论：verified / refuted / unclear / pending
+    pub verdict: String,
+    /// 触发这个结论的那条证据（可空；给错论点会报错）
+    pub evidence_id: Option<i64>,
+    /// 为什么下这个结论（必填，写进 `thesis_revisions.reason`）
+    pub reason: String,
+}
+
+/// 判据结论的合法取值
+const VERDICTS: [&str; 4] = ["pending", "verified", "refuted", "unclear"];
+
+/// 给一条判据下结论
+///
+/// # 为什么以前没有这个入口、现在必须有
+/// `thesis_falsifiers.verdict` 建出来之后**从未被写过**，永远是 `pending`。
+/// 后果有三：① `coverage::list` 的 `falsifier_open` 只增不减；
+/// ② [`due_overdue_days`] 里"非 pending 不再到期"那个分支永远不命中；
+/// ③ "哪条判据先把这条判断推翻的"在库里完全不可见——用户说的"依次验证我的判断"
+/// 缺的就是这一环。
+///
+/// # 语义（**别弄反**）
+/// `verified` = **判据成立 = 原判断错**；`refuted` = 判据不成立 = 判断仍站得住。
+/// 收敛口径在 [`crate::research::calibration::resolve_outcome`]，本函数只写事实、
+/// 不做判定：它**不改 `theses.status`**。人是裁判，判据只是辅助证据；
+/// 用户下过最终结论（confirmed / refuted）时以 status 为准。
+///
+/// # 校验
+/// - 判据必须已存在（没有判据就下结论 = 对着空气下结论）；
+/// - `verdict` 必须是四个合法值之一；
+/// - `reason` 非空——半年后"我为什么认定判据成立"比结论本身更值钱；
+/// - `evidence_id` 若给出，必须挂在**同一条论点**上。
+///
+/// # 错误
+/// 校验失败或写入失败
+pub async fn falsifier_verdict(pool: &SqlitePool, input: VerdictInput) -> Result<(), String> {
+    let verdict = input.verdict.trim();
+    if !VERDICTS.contains(&verdict) {
+        return Err(format!(
+            "判据结论只能是 pending / verified / refuted / unclear，收到：{verdict}"
+        ));
+    }
+    let reason = input.reason.trim();
+    if reason.is_empty() {
+        return Err("写一句理由吧——半年后它比结论本身更有用".into());
+    }
+
+    let old: Option<String> =
+        sqlx::query_scalar("SELECT verdict FROM thesis_falsifiers WHERE thesis_id = ?")
+            .bind(input.thesis_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("读取原结论失败：{e}"))?;
+    let Some(old) = old else {
+        return Err("这条论点还没有判据，先写判据再下结论".into());
+    };
+
+    // 证据必须属于同一条论点：指向别的论点的证据会让"哪条证据推翻了判断"变成假话
+    if let Some(eid) = input.evidence_id {
+        let owner: Option<i64> =
+            sqlx::query_scalar("SELECT thesis_id FROM thesis_evidence WHERE id = ?")
+                .bind(eid)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| format!("读取证据失败：{e}"))?;
+        match owner {
+            Some(t) if t == input.thesis_id => {}
+            Some(_) => return Err("那条证据挂在别的论点上，不能用来给这条判据下结论".into()),
+            None => return Err("那条证据已不存在".into()),
+        }
+    }
+
+    sqlx::query(
+        "UPDATE thesis_falsifiers SET verdict = ?, verdict_evidence_id = ?, \
+         updated_at = CURRENT_TIMESTAMP WHERE thesis_id = ?",
+    )
+    .bind(verdict)
+    .bind(input.evidence_id)
+    .bind(input.thesis_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("写入判据结论失败：{e}"))?;
+
+    // 结论变化必须留痕：它是"判断为什么被推翻"的第一现场
+    record_verdict_revision(pool, input.thesis_id, &old, verdict, reason).await?;
+    let _ = crate::audit::record(
+        "falsifier",
+        &format!("thesis:{}", input.thesis_id),
+        &format!("判据结论 {old} → {verdict}（{reason}）"),
+    );
+    Ok(())
+}
+
+/// 写一条判据结论的变更记录（`field = 'falsifier_verdict'`）
+///
+/// 与 `field = 'falsifier'` 分开：前者记"判据这句话改了"，后者记"判据的结论变了"。
+/// 混成一个字段，编年史就分不清"我改了个错别字"和"我认错了"。
+async fn record_verdict_revision(
+    pool: &SqlitePool,
+    thesis_id: i64,
+    from: &str,
+    to: &str,
+    reason: &str,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO thesis_revisions (thesis_id, field, from_value, to_value, reason) \
+         VALUES (?, 'falsifier_verdict', ?, ?, ?)",
+    )
+    .bind(thesis_id)
+    .bind(from)
+    .bind(to)
+    .bind(reason)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("记录判据结论变更失败：{e}"))?;
+    Ok(())
+}
+
 // ─── 周复盘：到期判定 ─────────────────────────────────────────────────────────
 
 /// 判定一条判据是否到期，返回逾期天数
@@ -1181,5 +1303,151 @@ mod tests {
 
         let again = backfill_evidence_sources(&pool).await.expect("二次回填失败");
         assert_eq!(again, 0, "状态②不该被反复重试");
+    }
+
+    // ─── 判据结论（模块 21） ─────────────────────────────────────────────────
+
+    /// 给一条论点补上判据（走真实写入口，校验与界面上完全一致）
+    async fn seed_falsifier(pool: &SqlitePool, thesis_id: i64) {
+        falsifier_save(
+            pool,
+            FalsifierInput {
+                thesis_id,
+                statement: "毛利率连续两个季度低于 18%".into(),
+                window_kind: "date".into(),
+                due_at: Some("2026-12-31".into()),
+                every_n_days: None,
+                keywords: None,
+                event_type: None,
+                entity_id: None,
+                reason: None,
+            },
+        )
+        .await
+        .expect("补判据失败");
+    }
+
+    fn verdict_input(thesis_id: i64, verdict: &str, reason: &str) -> VerdictInput {
+        VerdictInput {
+            thesis_id,
+            verdict: verdict.into(),
+            evidence_id: None,
+            reason: reason.into(),
+        }
+    }
+
+    /// 结论写进库、留痕、且**不动 `theses.status`**（人是裁判）
+    #[tokio::test]
+    async fn verdict_writes_and_leaves_trace_without_touching_status() {
+        let pool = test_pool().await;
+        let (tid, _aids) = seed(&pool, "财新", 0).await;
+        seed_falsifier(&pool, tid).await;
+
+        falsifier_verdict(&pool, verdict_input(tid, "verified", "两个季度都低于 18%"))
+            .await
+            .expect("下结论失败");
+
+        let row: (String, Option<i64>) = sqlx::query_as(
+            "SELECT verdict, verdict_evidence_id FROM thesis_falsifiers WHERE thesis_id = ?",
+        )
+        .bind(tid)
+        .fetch_one(&pool)
+        .await
+        .expect("读结论失败");
+        assert_eq!(row.0, "verified", "结论必须真的落库");
+        assert!(row.1.is_none(), "没给证据就不该凭空写一个 evidence_id");
+
+        let rev: (String, String, String) = sqlx::query_as(
+            "SELECT from_value, to_value, reason FROM thesis_revisions \
+             WHERE thesis_id = ? AND field = 'falsifier_verdict'",
+        )
+        .bind(tid)
+        .fetch_one(&pool)
+        .await
+        .expect("读变更记录失败");
+        assert_eq!(rev.0, "pending", "原结论应记为 pending");
+        assert_eq!(rev.1, "verified");
+        assert_eq!(rev.2, "两个季度都低于 18%");
+
+        let status: String = sqlx::query_scalar("SELECT status FROM theses WHERE id = ?")
+            .bind(tid)
+            .fetch_one(&pool)
+            .await
+            .expect("读状态失败");
+        assert_eq!(status, "active", "下判据结论不等于替用户改判断状态");
+    }
+
+    /// 没有判据、非法结论、空理由、证据挂在别的论点上 —— 四种都要拦
+    #[tokio::test]
+    async fn verdict_rejects_bad_input() {
+        let pool = test_pool().await;
+        let (tid, aids) = seed(&pool, "财新", 1).await;
+
+        // 还没有判据
+        assert!(
+            falsifier_verdict(&pool, verdict_input(tid, "verified", "理由")).await.is_err(),
+            "没有判据不能下结论"
+        );
+        seed_falsifier(&pool, tid).await;
+
+        assert!(falsifier_verdict(&pool, verdict_input(tid, "true", "理由")).await.is_err());
+        assert!(
+            falsifier_verdict(&pool, verdict_input(tid, "verified", "  ")).await.is_err(),
+            "理由必填"
+        );
+
+        // 另一条论点 + 一条挂在它名下的证据
+        let other: i64 = sqlx::query_scalar(
+            "INSERT INTO theses (statement, entity_id) \
+             SELECT '另一条判断', entity_id FROM theses WHERE id = ? RETURNING id",
+        )
+        .bind(tid)
+        .fetch_one(&pool)
+        .await
+        .expect("插第二条论点失败");
+        let foreign_eid: i64 = sqlx::query_scalar(
+            "INSERT INTO thesis_evidence (thesis_id, kind, ref_id, stance) \
+             VALUES (?, 'article', ?, 'support') RETURNING id",
+        )
+        .bind(other)
+        .bind(aids[0])
+        .fetch_one(&pool)
+        .await
+        .expect("插证据失败");
+
+        let mut bad = verdict_input(tid, "verified", "理由");
+        bad.evidence_id = Some(foreign_eid);
+        assert!(
+            falsifier_verdict(&pool, bad).await.is_err(),
+            "证据挂在别的论点上必须拦下，否则“哪条证据推翻了判断”成了假话"
+        );
+    }
+
+    /// 结论非 pending 之后，判据不再算到期（`due_overdue_days` 的口径）
+    #[tokio::test]
+    async fn settled_verdict_stops_being_due() {
+        let pool = test_pool().await;
+        let (tid, _aids) = seed(&pool, "财新", 0).await;
+        seed_falsifier(&pool, tid).await;
+
+        // 到期日写死在过去：不管"今天"是哪天都算逾期
+        sqlx::query("UPDATE thesis_falsifiers SET due_at = '2000-01-01' WHERE thesis_id = ?")
+            .bind(tid)
+            .execute(&pool)
+            .await
+            .expect("改到期日失败");
+
+        let before = overview(&pool).await.expect("总览失败");
+        assert_eq!(before.due.len(), 1, "pending 且已逾期应在 A 区");
+
+        falsifier_verdict(&pool, verdict_input(tid, "unclear", "材料不够"))
+            .await
+            .expect("下结论失败");
+
+        let after = overview(&pool).await.expect("总览失败");
+        assert!(
+            after.due.is_empty(),
+            "出了结论就不该再被当成“判据到期”顶到面前"
+        );
     }
 }

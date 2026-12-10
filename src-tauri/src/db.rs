@@ -319,6 +319,8 @@ pub struct EntityImpact {
     pub market_symbols: i64,
     /// 财务数据条数（`financial_data`）
     pub financial: i64,
+    /// 待跟踪备忘录条数（`watch_notes`）
+    pub watch_notes: i64,
 }
 
 /// 一条被屏蔽的实体名（用户删掉的实体）
@@ -933,6 +935,15 @@ impl Entity {
             "merged"
         };
 
+        // 3.5 待跟踪备忘录：entity_id 无唯一约束，直接改挂。
+        //     不做"两边都有就丢一份"——一个标的名下多条备忘是正常形态。
+        sqlx::query("UPDATE watch_notes SET entity_id = ? WHERE entity_id = ?")
+            .bind(keep_id)
+            .bind(merge_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
         // 4. 市场标的：UNIQUE(entity_id, symbol)
         sqlx::query(
             "DELETE FROM market_symbols WHERE entity_id = ? \
@@ -1080,6 +1091,12 @@ impl Entity {
             .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
+        // 待跟踪备忘录显式删：与 thesis::delete 同一条口径，删除不依赖 CASCADE
+        sqlx::query("DELETE FROM watch_notes WHERE entity_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
         sqlx::query("DELETE FROM entities WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -1140,6 +1157,12 @@ impl Entity {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;
+            // 与单条 delete 同口径：备忘录显式删，不依赖 CASCADE
+            sqlx::query("DELETE FROM watch_notes WHERE entity_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
             removed += sqlx::query("DELETE FROM entities WHERE id = ?")
                 .bind(id)
                 .execute(&mut *tx)
@@ -1187,6 +1210,8 @@ impl Entity {
             )
             .await?,
             financial: count(pool, "SELECT COUNT(*) FROM financial_data WHERE entity_id = ?", id)
+                .await?,
+            watch_notes: count(pool, "SELECT COUNT(*) FROM watch_notes WHERE entity_id = ?", id)
                 .await?,
         })
     }
@@ -3909,6 +3934,60 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     )
     .execute(pool)
     .await?;
+
+    // ─── 待跟踪备忘录（模块 21） ─────────────────────────────────────────────
+    //
+    // # 为什么必须单独一张表，而不是复用论点 / 判据 / 笔记
+    //
+    // 这三者都装不下"我还没判断、但得到时候看一眼"这件事：
+    //   · `theses` 必填 statement + confidence，且**会进准确率分母**。一条
+    //     "我也不知道"混进去，校准数据立刻失真（记忆里 resolve_outcome 的口径
+    //     就建立在"分母全是已成型判断"之上）。
+    //   · `thesis_falsifiers` 语义是"什么情况下我这条判断算错"，绑论点、一对一。
+    //     还没立论时无处可挂。
+    //   · `notes` 是 Obsidian 里的 md 文件（`rel_path` 唯一），是"我读到了什么"，
+    //     不是"我接下来要等什么"。
+    //
+    // # 三条刻意选的约束
+    //   ① `entity_id` **必填**：没有归属的提醒三个月后自己都不知道在说谁，
+    //     而且编年史按实体组织，无归属条目进不了任何时间线，只会变成只增不减的堆积。
+    //     行业级的事挂 `entity_type='industry'` 的实体，口不开。
+    //   ② `due_at` 可空且不强制：强制填到期日等于逼用户编一个日期，与覆盖清单
+    //     "退出条件空着比编一个更诚实"是同一条口径。空的只在"在跟"列表，不进"到期"。
+    //   ③ 状态只三档 open / done / dropped，不加 watching —— open 本身就是 watching。
+    //
+    // # 为什么不做提醒表
+    // 复用 `todo_snooze` 做"再等两周"，到期条目进现有待办（`watch_due` 类）。
+    // 再建一套提醒机制就要维护"同一件事在两处各响一次"。
+    //
+    // ⚠️ 与 `thesis_*` / `thesis_debates` 同一条口径：删除**不依赖** CASCADE
+    //    （`PRAGMA foreign_keys` 是否在每个连接上生效不由本模块保证），
+    //    一律走 `research::watch::delete` 显式删；实体合并时还要显式改挂。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS watch_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entity_id INTEGER NOT NULL,               -- 盯的是哪个标的（必填，见上①）
+            title TEXT NOT NULL,                      -- 一句话：要跟踪什么
+            detail TEXT NOT NULL DEFAULT '',          -- 为什么盯 / 怎么才算跟完了
+            due_at TEXT,                              -- 什么时候该看；NULL = 不定期
+            status TEXT NOT NULL DEFAULT 'open',      -- open / done / dropped
+            thesis_id INTEGER,                        -- 跟出结论后升级成论点，回填
+            resolved_note TEXT NOT NULL DEFAULT '',   -- 跟完时的一句话结论
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            closed_at DATETIME,                       -- done / dropped 的落幕时间
+            FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    // 两条主查询路径：按标的看"它名下还有几件在跟"，按到期日扫"今天该看什么"
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_watch_notes_entity ON watch_notes(entity_id, status)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_watch_notes_due ON watch_notes(status, due_at)")
+        .execute(pool)
+        .await?;
 
     // ─── 待办静默（首页就地处理用） ──────────────────────────────────────────
     //
@@ -9806,6 +9885,7 @@ mod tests {
             coverage: 3,
             market_symbols: 4,
             financial: 5,
+            watch_notes: 6,
         };
         let json = serde_json::to_value(&impact).expect("序列化失败");
         assert_eq!(json["events"], 1);
@@ -9813,6 +9893,7 @@ mod tests {
         assert_eq!(json["coverage"], 3);
         assert_eq!(json["market_symbols"], 4, "字段名必须是 snake_case");
         assert_eq!(json["financial"], 5);
+        assert_eq!(json["watch_notes"], 6);
         assert!(json.get("marketSymbols").is_none(), "不得改成 camelCase");
     }
 

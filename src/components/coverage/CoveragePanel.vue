@@ -69,6 +69,9 @@
           <span class="cv-name">{{ r.entityName }}</span>
           <span class="cv-meta">{{ metaText(r) }}</span>
           <span class="cv-spacer"></span>
+          <button class="btn btn-default btn-sm" type="button" @click="toggleTimeline(r.entityId)">
+            {{ timelineId === r.entityId ? '收起编年史' : '编年史' }}
+          </button>
           <button class="btn btn-default btn-sm" type="button" @click="startEdit(r)">
             {{ editingId === r.entityId ? '收起' : '编辑' }}
           </button>
@@ -77,6 +80,14 @@
           </button>
           <button class="btn btn-default btn-sm cv-danger" type="button" @click="removeRow(r)">移出</button>
         </div>
+
+        <!-- 关注起点：这是"我什么时候开始盯这只票"的唯一出口。
+             起点取 `firstTrackedAt`（全周期），不是 `createdAt`（本轮）——
+             移出再关注回来，后者会被重置，用它会把中断过的标的显示成刚盯了三天。 -->
+        <p class="cv-line">
+          <b>已盯</b>{{ r.daysTracked }} 天 · 起于 {{ r.firstTrackedAt.slice(0, 10) }}
+          <template v-if="r.watchOpen > 0"> · {{ r.watchOpen }} 件在跟</template>
+        </p>
 
         <p v-if="r.reason" class="cv-line"><b>为什么盯</b>{{ r.reason }}</p>
         <!-- 没写退出条件要显式说出来，而不是留空白：
@@ -117,6 +128,13 @@
               {{ saving ? '保存中…' : '保存' }}
             </button>
           </div>
+        </div>
+
+        <!-- 编年史：就地展开在行内，不弹窗也不跳页。
+             它回答的是"这只票我盯了多久、中间变过什么、后来对了没有"，
+             而用户正是在扫这张清单时想起要问这个。跳走等于把上下文丢掉。 -->
+        <div v-if="timelineId === r.entityId" class="cv-timeline">
+          <TimelineCard :entity-id="r.entityId" />
         </div>
       </li>
     </ul>
@@ -164,6 +182,7 @@
 import { computed, ref, watch } from 'vue'
 import AppSelect, { type SelectOption } from '@/components/AppSelect.vue'
 import DossierModal from './DossierModal.vue'
+import TimelineCard from './TimelineCard.vue'
 import { useCoverageStore, type CoverageRow, type CoverageTier, type Dossier } from '@/stores/coverage'
 import { useEntitiesStore } from '@/stores/entities'
 import { useToastStore } from '@/stores/toast'
@@ -218,6 +237,19 @@ const dossierOpen = ref(false)
 const dossier = ref<Dossier | null>(null)
 const dossierLoading = ref(false)
 const dossierError = ref('')
+
+/** 展开了编年史的标的 ID（null = 全部收起，一次只看一条） */
+const timelineId = ref<number | null>(null)
+
+/**
+ * 展开/收起编年史
+ *
+ * 一次只开一条：编年史可能有几十行，全展开会把清单变成一条长卷，
+ * 而清单的用途是"按重要性扫一眼"。
+ */
+function toggleTimeline(entityId: number) {
+  timelineId.value = timelineId.value === entityId ? null : entityId
+}
 
 /** 还没进覆盖的实体，供加入表单选择 */
 const availableOptions = computed<SelectOption[]>(() => {
@@ -347,6 +379,7 @@ async function removeRow(row: CoverageRow) {
   try {
     await store.remove(row.entityId)
     if (editingId.value === row.entityId) editingId.value = null
+    if (timelineId.value === row.entityId) timelineId.value = null
     toast.show(`已把「${row.entityName}」移出覆盖（论点与证据都还在）`)
   } catch (e) {
     toast.show(`移出失败：${e instanceof Error ? e.message : String(e)}`)
@@ -583,5 +616,12 @@ watch(
 .cv-edit-error {
   font-size: var(--fs-modal-label);
   color: var(--danger-text);
+}
+
+/* 编年史：就地展开在行内，与编辑区同一种"内联展开"的处理 */
+.cv-timeline {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--float-edge);
 }
 </style>

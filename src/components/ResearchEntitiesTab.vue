@@ -52,6 +52,25 @@
         <!-- 单行操作在批量模式内整体隐藏：此时批量条上有同一组动作的"作用于所选"版本，
              两套并排会让人分不清点哪个按钮作用于一行、哪个作用于全部 -->
         <div class="entity-actions" v-if="!selectMode">
+          <!-- 关注：一步加入覆盖（默认「观察」档，理由与退出条件留空）。
+               为什么这一步值得单独一个按钮：加入覆盖原本要切到「覆盖」页签、
+               选标的、填表单共五步，而"这个要盯着"是一秒钟的决定。
+               更要紧的是**起点时间戳只能靠写入采集**——等用户把表单填完再存，
+               记下的"开始关注"永远晚于真实起点。
+
+               已关注时不再渲染成按钮：移出覆盖要删行（连带把"为什么盯"沉到
+               覆盖率史里），不该由列表里一个顺手的位置触发；档位与退出条件
+               在「覆盖」页签改。 -->
+          <button
+            v-if="!coveredIds.has(row.entity.id)"
+            class="btn btn-sm entity-follow"
+            type="button"
+            :disabled="followingId === row.entity.id"
+            @click="follow(row.entity)"
+          >
+            {{ followingId === row.entity.id ? '加入中…' : '关注' }}
+          </button>
+          <span v-else class="entity-follow on">已关注</span>
           <!-- 启用/禁用开关：一个圆点，开=实心主色，关=空心灰。
                不用 ✓ / ○ 字形——它们是字体里的字符，字号、基线、粗细都不可控，
                而且和旁边三个 SVG 图标不是同一套语言。
@@ -280,6 +299,7 @@ import EntityAlertRuleModal from './EntityAlertRuleModal.vue'
 import EntityIdentityModal from './EntityIdentityModal.vue'
 import SelectionBox from './SelectionBox.vue'
 import { useEntitiesStore } from '@/stores/entities'
+import { useCoverageStore } from '@/stores/coverage'
 import { showConfirm } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import { useContextMenuStore } from '@/stores/contextMenu'
@@ -305,8 +325,43 @@ const emit = defineEmits<{
 }>()
 
 const entitiesStore = useEntitiesStore()
+const coverageStore = useCoverageStore()
 const toast = useToastStore()
 const ctxMenu = useContextMenuStore()
+
+/** 已在覆盖清单里的实体 ID（用于行内「关注 / 已关注」） */
+const coveredIds = computed(() => new Set(coverageStore.rows.map(r => r.entityId)))
+/** 正在加入关注的实体 ID（防连点） */
+const followingId = ref(0)
+
+/**
+ * 一步加入关注（默认「观察」档，理由与退出条件留空）
+ *
+ * # 为什么这里能一步写，而覆盖页签的表单要求填三个字段
+ * 两处不矛盾：这里采集的是**起点**——"我什么时候开始盯它"只能靠写入时刻记录，
+ * 等用户把表单填完再存，记下的起点永远晚于真实起点。
+ * 理由与退出条件是**内容**，仍然在覆盖页签补；空着比编一个更诚实。
+ *
+ * @param entity - 被关注的实体
+ */
+async function follow(entity: Entity) {
+  if (followingId.value) return
+  followingId.value = entity.id
+  try {
+    await coverageStore.save({
+      entity_id: entity.id,
+      tier: 'watch',
+      reason: '',
+      exit_condition: '',
+      position_note: '',
+    })
+    toast.show(`已关注「${entity.name}」（观察档）——档位与退出条件在「覆盖」页签补`)
+  } catch (e) {
+    toast.show(`加入失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    followingId.value = 0
+  }
+}
 
 /** 页签根元素：滚动的容器，定位到某个实体时用它查行 */
 const bodyRef = ref<HTMLElement | null>(null)
@@ -833,9 +888,9 @@ function openDashboard(entity: typeof entitiesStore.entities[0]) {
  * 实体行右键：弹出实体菜单
  *
  * # 为什么是「在覆盖清单中查看」而不是「加入覆盖」
- * 覆盖条目的写入要填档位 / 理由 / 退出条件三个字段，那是一张表单，不是一个菜单项。
- * 菜单负责把人送到那张表单前，替他在后台填一半再提交，等于给了他一条
- * 自己没读过内容的覆盖记录。跳转不改变数据，回来时表单项还在原地。
+ * 加入覆盖已经由行内的「关注」按钮一步完成（默认观察档、理由留空），
+ * 菜单里再放一个同义动作只会让人分不清点哪个。菜单保留的是**跳转**：
+ * 档位、理由、退出条件这些内容仍然在覆盖页签里补。
  *
  * @param entity - 被右键的实体
  * @param e - contextmenu 事件
@@ -883,6 +938,13 @@ function openRuleModal(entity: typeof entitiesStore.entities[0]) {
 // 挂载时取一次即可；取失败在 store 内已降级（不抛），页签不会因此报错。
 onMounted(() => {
   void entitiesStore.loadBlocked()
+  // 覆盖清单决定行内显示「关注」还是「已关注」。它可能已被覆盖页签拉过，
+  // 已在内存就不重拉（这是全量清单，重拉一次只是白跑一条查询）。
+  if (coverageStore.rows.length === 0) {
+    void coverageStore.load().catch(() => {
+      /* 失败时行内一律显示「关注」，点下去后端会给出真实错误 */
+    })
+  }
   // Esc 退出批量模式（文档级：模式内点击可能落在页签外，焦点不在行上）
   document.addEventListener('keydown', onDocKeydown)
 })
@@ -970,6 +1032,35 @@ onMounted(() => {
   align-items: center;
   gap: var(--sp-05);
   flex-shrink: 0;
+}
+
+/* 关注：与右侧三个图标钮同高的一枚文字钮。
+   已关注态是静态徽标而不是按钮——移出覆盖要删行，不该由列表里顺手的位置触发。 */
+.entity-follow {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  line-height: 1.7;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.entity-follow:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.entity-follow:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.entity-follow.on {
+  cursor: default;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary-text);
 }
 
 /* 批量模式：勾选框占一列，行内间距收紧一档；被勾选的行给主色淡底。

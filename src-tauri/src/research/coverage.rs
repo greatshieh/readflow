@@ -90,14 +90,80 @@ pub struct CoverageRow {
     pub position_note: String,
     /// 最后一次改这个条目的时间
     pub updated_at: String,
+    /// 当前这一轮覆盖的起点（移出再关注会重置）
+    pub created_at: String,
+    /// **第一次**开始关注的时刻：取 `coverage_history` 里最早那条"首次加入"。
+    ///
+    /// 与 `created_at` 的区别是实打实的：移出覆盖再关注回来，`coverage` 行是新的，
+    /// `created_at` 跟着重置；而"我什么时候开始盯这只票"是全周期事实，不能被
+    /// 中途退出改写。没有历史行（老数据）时回落 `created_at`。
+    pub first_tracked_at: String,
+    /// 从第一次关注至今的天数
+    pub days_tracked: i64,
     /// 在跟踪的论点条数（不含归档）——"我对它有多少判断"
     pub thesis_count: i64,
     /// 未结案的判据条数——"有多少事在等结果"
     pub falsifier_open: i64,
+    /// 还在跟的备忘录条数——"有多少事我记着要等"
+    pub watch_open: i64,
     /// 最近一次被复盘处置的时间（未复盘过为 None）
     pub last_review_at: Option<String>,
     /// 近 30 天的事件条数——"它最近有没有动静"
     pub event_count_30d: i64,
+}
+
+/// 编年史里的一项
+///
+/// `kind` 是给前端分区与上色用的固定串，前端按它决定图标与颜色，
+/// 不解析 `title`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineItem {
+    /// 发生时刻（库里原始时间串，UTC）
+    pub at: String,
+    /// coverage / thesis / revision / review / evidence / debate / watch / watch_close
+    pub kind: String,
+    /// 一句话标题
+    pub title: String,
+    /// 补充说明（理由 / 来源 / 结论），可为空串
+    pub detail: String,
+    /// 相关论点（覆盖与备忘录类为 None）
+    pub thesis_id: Option<i64>,
+    /// 所属论点的那句话（前端显示"这是关于哪条判断的"）
+    pub thesis_statement: String,
+}
+
+/// 编年史头部的四个数字
+///
+/// 对错口径**必须**走 [`crate::research::calibration::resolve_outcome`]：
+/// 自己再写一遍 `status='confirmed'` 之类的判定，就等于给"什么算判断对"
+/// 造了第二份定义，而两处定义不会同时改。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineSummary {
+    /// 该标的的全部论点（含归档）
+    pub thesis_total: i64,
+    /// 已判定的条数（对 + 错）
+    pub judged: i64,
+    /// 判断成立
+    pub correct: i64,
+    /// 判断被推翻
+    pub wrong: i64,
+    /// 还在跟的备忘录
+    pub watch_open: i64,
+    /// 第一次开始关注的时刻（从未加入过覆盖则为 None）
+    pub first_tracked_at: Option<String>,
+}
+
+/// 一个标的的判断编年史
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timeline {
+    pub entity_id: i64,
+    pub entity_name: String,
+    /// 时间倒序（最近的变化在最上面）
+    pub items: Vec<TimelineItem>,
+    pub summary: TimelineSummary,
 }
 
 /// 生成一页的结果
@@ -131,12 +197,24 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<CoverageRow>, String> {
         r#"
         SELECT c.entity_id, COALESCE(e.name, '') AS entity_name,
                COALESCE(e.entity_type, '') AS entity_type,
-               c.tier, c.reason, c.exit_condition, c.position_note, c.updated_at,
+               c.tier, c.reason, c.exit_condition, c.position_note,
+               c.updated_at, c.created_at,
+               COALESCE(
+                 (SELECT MIN(h.created_at) FROM coverage_history h
+                   WHERE h.entity_id = c.entity_id AND h.tier_from = ''),
+                 c.created_at
+               ) AS first_tracked_at,
+               CAST(julianday('now') - julianday(COALESCE(
+                 (SELECT MIN(h.created_at) FROM coverage_history h
+                   WHERE h.entity_id = c.entity_id AND h.tier_from = ''),
+                 c.created_at)) AS INTEGER) AS days_tracked,
                (SELECT COUNT(*) FROM theses t
                  WHERE t.entity_id = c.entity_id AND t.status <> 'archived') AS thesis_count,
                (SELECT COUNT(*) FROM thesis_falsifiers f
                   JOIN theses t ON t.id = f.thesis_id
                  WHERE t.entity_id = c.entity_id AND f.verdict = 'pending') AS falsifier_open,
+               (SELECT COUNT(*) FROM watch_notes w
+                 WHERE w.entity_id = c.entity_id AND w.status = 'open') AS watch_open,
                (SELECT MAX(ri.created_at) FROM thesis_review_items ri
                   JOIN theses t ON t.id = ri.thesis_id
                  WHERE t.entity_id = c.entity_id) AS last_review_at,
@@ -164,8 +242,12 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<CoverageRow>, String> {
             exit_condition: r.get("exit_condition"),
             position_note: r.get("position_note"),
             updated_at: r.get("updated_at"),
+            created_at: r.get("created_at"),
+            first_tracked_at: r.get("first_tracked_at"),
+            days_tracked: r.get("days_tracked"),
             thesis_count: r.get("thesis_count"),
             falsifier_open: r.get("falsifier_open"),
+            watch_open: r.get("watch_open"),
             last_review_at: r.get("last_review_at"),
             event_count_30d: r.get("event_count_30d"),
         })
@@ -307,6 +389,300 @@ pub async fn remove(pool: &SqlitePool, entity_id: i64) -> Result<(), String> {
         .await
         .map_err(|e| format!("写入覆盖变更史失败：{e}"))?;
     Ok(())
+}
+
+/// 编年史取数：一条 `UNION ALL` 出八个来源
+///
+/// # 为什么每段只取四个泛用文本列（`a`/`b`/`c`/`d`）
+/// 各段的语义完全不同（档位、置信、立场、结论……），但**措辞是产品口径**，
+/// 口径要收敛在 Rust 里（`tier_label` / `field_label` / `verdict_label` 各只有一份）。
+/// 若在 SQL 里拼中文，这套措辞就会分裂成两份：页面改了一处、编年史没改，
+/// 用户会看到同一个档位在两处叫不同名字。
+///
+/// # 为什么用 CTE + 外层 JOIN
+/// 八个分支的列数必须一致，而"这条变更属于哪句话判断"只有部分分支有。
+/// 外层统一 `LEFT JOIN theses` 补 `thesis_statement`，比在每个分支里
+/// 重复一次相关子查询好读，也少八次查询规划。
+///
+/// # 归档的论点算不算
+/// 算。编年史是历史：归档的含义是"我不再跟了"，不是"这件事没发生过"。
+/// （`dossier` 相反——那是对外产物，归档的判断不该出现在里面。）
+const TIMELINE_SQL: &str = r#"
+WITH ev AS (
+    SELECT h.created_at AS at, 'coverage' AS kind,
+           h.tier_from AS a, h.tier_to AS b, h.note AS c, '' AS d,
+           NULL AS thesis_id
+      FROM coverage_history h WHERE h.entity_id = ?1
+    UNION ALL
+    SELECT t.created_at, 'thesis', t.statement, CAST(t.confidence AS TEXT), t.status, '', t.id
+      FROM theses t WHERE t.entity_id = ?1
+    UNION ALL
+    SELECT r.created_at, 'revision', r.field, r.from_value, r.to_value, r.reason, r.thesis_id
+      FROM thesis_revisions r JOIN theses t ON t.id = r.thesis_id WHERE t.entity_id = ?1
+    UNION ALL
+    SELECT ri.created_at, 'review', ri.action, ri.from_value, ri.to_value, ri.reason, ri.thesis_id
+      FROM thesis_review_items ri JOIN theses t ON t.id = ri.thesis_id WHERE t.entity_id = ?1
+    UNION ALL
+    SELECT v.created_at, 'evidence', v.stance, v.snapshot_text,
+           COALESCE(src.source_name, ''), COALESCE(NULLIF(src.published_at, ''), ''), v.thesis_id
+      FROM thesis_evidence v
+      JOIN theses t ON t.id = v.thesis_id
+      LEFT JOIN thesis_evidence_source src ON src.evidence_id = v.id
+     WHERE t.entity_id = ?1
+    UNION ALL
+    SELECT d.created_at, 'debate', d.verdict, CAST(d.legs_left AS TEXT),
+           CAST(d.legs_total AS TEXT), d.model, d.thesis_id
+      FROM thesis_debates d JOIN theses t ON t.id = d.thesis_id WHERE t.entity_id = ?1
+    UNION ALL
+    SELECT w.created_at, 'watch', w.title, w.detail, COALESCE(w.due_at, ''), '', NULL
+      FROM watch_notes w WHERE w.entity_id = ?1
+    UNION ALL
+    SELECT w.closed_at, 'watch_close', w.title, w.status, w.resolved_note, '', w.thesis_id
+      FROM watch_notes w WHERE w.entity_id = ?1 AND w.closed_at IS NOT NULL
+)
+SELECT ev.at, ev.kind, ev.a, ev.b, ev.c, ev.d, ev.thesis_id,
+       COALESCE(t.statement, '') AS thesis_statement
+FROM ev LEFT JOIN theses t ON t.id = ev.thesis_id
+ORDER BY ev.at DESC, ev.kind ASC
+"#;
+
+/// 一个标的的判断编年史
+///
+/// 回答的是三个问题：**什么时候开始关注的**（`coverage_history` 的首次加入行）、
+/// **期间怎么变化的**（判断、证据、复查、审查、备忘录八类痕迹）、
+/// **后来对了没有**（头部 summary，对错口径走 `calibration::resolve_outcome`）。
+///
+/// # 为什么 `thesis_review_items` 必须进来
+/// 它是"我复查过但判断没变"的**唯一**载体：`thesis::update` 在没有字段变更时
+/// 直接 return，什么都不写。少了它，时间线上会出现半年空白，
+/// 看起来像完全没管，而实际上每周都在复查。
+///
+/// # 移出覆盖后还能不能看
+/// 能。`coverage` 行删了，但 `coverage_history` 还在，所以编年史照常出得来——
+/// "上次为什么把它移出"正是这时候最想查的东西。
+///
+/// # 参数
+/// * `pool` - 连接池
+/// * `entity_id` - 标的 ID
+///
+/// # 错误
+/// 标的已不存在或查询失败
+pub async fn timeline(pool: &SqlitePool, entity_id: i64) -> Result<Timeline, String> {
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM entities WHERE id = ?")
+        .bind(entity_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("读取标的失败：{e}"))?;
+    let Some(entity_name) = name else {
+        return Err("标的已不存在".into());
+    };
+
+    let rows = sqlx::query(TIMELINE_SQL)
+        .bind(entity_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("读取编年史失败：{e}"))?;
+
+    let items = rows
+        .iter()
+        .map(|r| {
+            let kind: String = r.get("kind");
+            let a: String = r.get("a");
+            let b: String = r.get("b");
+            let c: String = r.get("c");
+            let d: String = r.get("d");
+            let (title, detail) = render_timeline_item(&kind, &a, &b, &c, &d);
+            TimelineItem {
+                at: r.get("at"),
+                kind,
+                title,
+                detail,
+                thesis_id: r.get("thesis_id"),
+                thesis_statement: r.get("thesis_statement"),
+            }
+        })
+        .collect();
+
+    // 对错口径只认 calibration::resolve_outcome —— 别在这里重新定义"什么算对"
+    let pairs: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT t.status, f.verdict FROM theses t \
+         LEFT JOIN thesis_falsifiers f ON f.thesis_id = t.id WHERE t.entity_id = ?",
+    )
+    .bind(entity_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("统计判定结果失败：{e}"))?;
+
+    let mut correct = 0i64;
+    let mut wrong = 0i64;
+    for (status, verdict) in &pairs {
+        match crate::research::calibration::resolve_outcome(status, verdict.as_deref()) {
+            crate::research::calibration::Outcome::Correct => correct += 1,
+            crate::research::calibration::Outcome::Wrong => wrong += 1,
+            crate::research::calibration::Outcome::Undecided => {}
+        }
+    }
+
+    let watch_open: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM watch_notes WHERE entity_id = ? AND status = 'open'",
+    )
+    .bind(entity_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("统计在跟备忘录失败：{e}"))?;
+
+    let first_tracked_at: Option<String> = sqlx::query_scalar(
+        "SELECT MIN(created_at) FROM coverage_history WHERE entity_id = ? AND tier_from = ''",
+    )
+    .bind(entity_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("读取关注起点失败：{e}"))?;
+
+    Ok(Timeline {
+        entity_id,
+        entity_name,
+        items,
+        summary: TimelineSummary {
+            thesis_total: pairs.len() as i64,
+            judged: correct + wrong,
+            correct,
+            wrong,
+            watch_open,
+            first_tracked_at,
+        },
+    })
+}
+
+/// 把一条原始痕迹渲染成（标题, 说明）
+///
+/// 全部措辞集中在这里：编年史是给人读的，同一个档位、同一个字段名在页面上
+/// 出现一次就要一致，分散到 SQL 或前端各写一份必然分叉。
+fn render_timeline_item(kind: &str, a: &str, b: &str, c: &str, d: &str) -> (String, String) {
+    let reason_tail = |r: &str| -> String {
+        if r.trim().is_empty() {
+            String::new()
+        } else {
+            format!("；理由：{}", one_line(r, 160))
+        }
+    };
+
+    match kind {
+        "coverage" => {
+            // a = tier_from（空 = 首次加入），b = tier_to（空 = 移出），c = 当时为什么盯
+            let (title, base) = if a.is_empty() {
+                ("开始关注".to_string(), format!("加入「{}」档", tier_label(b)))
+            } else if b.is_empty() {
+                ("移出覆盖".to_string(), format!("从「{}」档移出", tier_label(a)))
+            } else {
+                (
+                    "调整档位".to_string(),
+                    format!("「{}」→「{}」", tier_label(a), tier_label(b)),
+                )
+            };
+            let note = if c.trim().is_empty() {
+                String::new()
+            } else {
+                format!("；当时为什么盯：{}", one_line(c, 120))
+            };
+            (title, format!("{base}{note}"))
+        }
+        "thesis" => (
+            format!("立论：{}", one_line(a, 120)),
+            format!("置信 {}/5 · {}", b, status_label(c)),
+        ),
+        "revision" => {
+            // a = field，b = from，c = to，d = reason
+            let title = format!(
+                "{}：{} → {}",
+                field_label(a),
+                blank_dash(b),
+                blank_dash(c)
+            );
+            (title, reason_tail(d).trim_start_matches('；').to_string())
+        }
+        "review" => {
+            // a = action，b = from，c = to，d = reason
+            let title = match a {
+                "unchanged" => "复查：判断没变".to_string(),
+                "confidence" => format!("复查：置信 {} → {}", blank_dash(b), blank_dash(c)),
+                "status" => format!("复查：状态 {} → {}", blank_dash(b), blank_dash(c)),
+                "falsifier" => "复查：补了判据".to_string(),
+                "evidence" => "复查：挂了证据".to_string(),
+                other => format!("复查：{other}"),
+            };
+            (title, reason_tail(d).trim_start_matches('；').to_string())
+        }
+        "evidence" => {
+            // a = stance，b = snapshot，c = 来源名，d = 发布日期
+            let source = if c.trim().is_empty() {
+                "来源未记录".to_string()
+            } else {
+                c.trim().to_string()
+            };
+            (
+                format!("挂{}证据", stance_label(a)),
+                format!(
+                    "{} · {} · 「{}」",
+                    date_part(d),
+                    source,
+                    one_line(b, 100)
+                ),
+            )
+        }
+        "debate" => {
+            // a = 裁决句（`debate::verdict_line` 拼好的一整句，如"5 条假设剩 3 条站着"），
+            // b/c = legs_left / legs_total（句子里已含，不再重复），d = 模型
+            let model = if d.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", d.trim())
+            };
+            ("三席审查".to_string(), format!("{}{}", a.trim(), model))
+        }
+        "watch" => {
+            // a = title，b = detail，c = due_at
+            let due = if c.trim().is_empty() {
+                "不定期".to_string()
+            } else {
+                format!("{} 到期", date_part(c))
+            };
+            let detail = if b.trim().is_empty() {
+                due
+            } else {
+                format!("{due} · {}", one_line(b, 160))
+            };
+            (format!("记一条待跟：{}", one_line(a, 100)), detail)
+        }
+        "watch_close" => {
+            // a = title，b = status，c = resolved_note
+            // 状态文案走 `watch::status_label`：编年史与备忘录列表对同一状态
+            // 必须叫同一个名字，两处各写一份迟早分叉。
+            let title = format!(
+                "{}：{}",
+                crate::research::watch::status_label(b),
+                one_line(a, 100)
+            );
+            let detail = if c.trim().is_empty() {
+                "（没写结论）".to_string()
+            } else {
+                one_line(c, 200)
+            };
+            (title, detail)
+        }
+        // 未来新增的来源不会让整条查询失败，但必须让人看出来它没被渲染
+        other => (format!("（未识别的痕迹：{other}）"), String::new()),
+    }
+}
+
+/// 证据立场中文名
+fn stance_label(stance: &str) -> &'static str {
+    match stance {
+        "oppose" => "反驳",
+        "mixed" => "存疑",
+        "support" => "支持",
+        _ => "",
+    }
 }
 
 /// 生成「一页」（五节 markdown 骨架）
@@ -745,11 +1121,17 @@ fn verdict_label(verdict: &str) -> &'static str {
 }
 
 /// 变更字段中文名
+///
+/// `falsifier` 与 `falsifier_verdict` 是模块 21 之后才有的两种变更：
+/// 前者记"判据这句话改了"，后者记"判据的结论变了"。两者必须分开命名——
+/// 混成一个字段，编年史就分不清"我改了个错别字"和"我认错了"。
 fn field_label(field: &str) -> &'static str {
     match field {
         "confidence" => "置信度",
         "status" => "状态",
         "statement" => "判断表述",
+        "falsifier" => "判据",
+        "falsifier_verdict" => "判据结论",
         _ => "其它",
     }
 }
@@ -987,8 +1369,12 @@ mod tests {
             exit_condition: String::new(),
             position_note: String::new(),
             updated_at: "2026-11-01 00:00:00".into(),
+            created_at: "2026-10-01 00:00:00".into(),
+            first_tracked_at: "2026-08-04 00:00:00".into(),
+            days_tracked: 128,
             thesis_count: 2,
             falsifier_open: 1,
+            watch_open: 3,
             last_review_at: None,
             event_count_30d: 3,
         };
@@ -997,6 +1383,205 @@ mod tests {
         assert!(v.get("thesisCount").is_some());
         assert!(v.get("falsifierOpen").is_some());
         assert!(v.get("eventCount30d").is_some());
+        assert!(v.get("firstTrackedAt").is_some(), "关注起点是契约的一部分");
+        assert!(v.get("daysTracked").is_some());
+        assert!(v.get("watchOpen").is_some());
         assert!(v.get("entity_id").is_none(), "不该同时输出 snake_case");
+    }
+
+    // ─── 编年史 ───────────────────────────────────────────────────────────────
+
+    /// 起点取「第一次加入」那条历史，移出再关注不重置
+    ///
+    /// 这是整个定位里"我什么时候开始盯这只票"的口径：`coverage.created_at`
+    /// 会被"移出再关注"重置，用它做起点会让中断过的标的看起来刚盯了三天。
+    #[tokio::test]
+    async fn first_tracked_survives_leave_and_rejoin() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+
+        upsert(&pool, input(eid, TIER_CORE, "拐点")).await.unwrap();
+        // 把首次加入那条历史推到半年前，模拟"很久以前开始盯"
+        sqlx::query(
+            "UPDATE coverage_history SET created_at = '2026-06-01 00:00:00' \
+             WHERE entity_id = ? AND tier_from = ''",
+        )
+        .bind(eid)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        remove(&pool, eid).await.unwrap();
+        upsert(&pool, input(eid, TIER_WATCH, "再看一次")).await.unwrap();
+
+        let rows = list(&pool).await.unwrap();
+        assert_eq!(rows[0].first_tracked_at, "2026-06-01 00:00:00");
+        assert_ne!(
+            rows[0].created_at, rows[0].first_tracked_at,
+            "本轮起点与全周期起点必须是两个值，否则这个字段没有意义"
+        );
+        assert!(rows[0].days_tracked > 100, "按全周期算天数");
+    }
+
+    /// 从未加入过覆盖的标的没有起点（不是 1970-01-01）
+    #[tokio::test]
+    async fn timeline_of_untracked_entity_has_no_start() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+        let tl = timeline(&pool, eid).await.unwrap();
+        assert!(
+            tl.summary.first_tracked_at.is_none(),
+            "没加入过覆盖就不能给起点"
+        );
+        assert!(tl.items.is_empty());
+        assert_eq!(tl.summary.judged, 0);
+    }
+
+    /// 复查「保持不变」必须进时间线
+    ///
+    /// 它是"我看过、判断没变"的唯一载体（`thesis::update` 无字段变更时直接 return）。
+    /// 少了它，时间线上会出现半年空白，看起来像完全没管。
+    #[tokio::test]
+    async fn timeline_keeps_unchanged_reviews() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+        let tid = seed_thesis(&pool, eid, "储能出货将超预期").await;
+        let rid: i64 = sqlx::query_scalar("INSERT INTO thesis_reviews DEFAULT VALUES RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO thesis_review_items (review_id, thesis_id, action, reason) \
+             VALUES (?, ?, 'unchanged', '')",
+        )
+        .bind(rid)
+        .bind(tid)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let tl = timeline(&pool, eid).await.unwrap();
+        let review = tl
+            .items
+            .iter()
+            .find(|i| i.kind == "review")
+            .expect("unchanged 必须出现在时间线上");
+        assert_eq!(review.title, "复查：判断没变");
+        assert_eq!(review.thesis_id, Some(tid));
+        assert_eq!(review.thesis_statement, "储能出货将超预期");
+    }
+
+    /// 对错口径必须与 `calibration::resolve_outcome` 一致：判据成立 = 原判断错
+    ///
+    /// 在这里自己写一遍 `status='confirmed'` 之类的判定，就等于给"什么算判断对"
+    /// 造了第二份定义。
+    #[tokio::test]
+    async fn timeline_summary_follows_resolve_outcome() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+
+        // ① status 优先：已确认
+        let t1 = seed_thesis(&pool, eid, "判断一").await;
+        sqlx::query("UPDATE theses SET status = 'confirmed' WHERE id = ?")
+            .bind(t1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // ② active + 判据成立 → 错
+        let t2 = seed_thesis(&pool, eid, "判断二").await;
+        seed_falsifier(&pool, t2, "verified").await;
+        // ③ active + 判据不成立 → 对
+        let t3 = seed_thesis(&pool, eid, "判断三").await;
+        seed_falsifier(&pool, t3, "refuted").await;
+        // ④ active + pending → 未判定
+        let t4 = seed_thesis(&pool, eid, "判断四").await;
+        seed_falsifier(&pool, t4, "pending").await;
+
+        let s = timeline(&pool, eid).await.unwrap().summary;
+        assert_eq!(s.thesis_total, 4);
+        assert_eq!(s.correct, 2, "confirmed 与 refuted 各算一条对");
+        assert_eq!(s.wrong, 1, "判据成立 = 原判断错");
+        assert_eq!(s.judged, 3, "pending 不算已判定");
+    }
+
+    /// 备忘录两段都进时间线：记下要跟、跟完了
+    #[tokio::test]
+    async fn timeline_includes_watch_open_and_close() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+
+        let id = crate::research::watch::create(
+            &pool,
+            crate::research::watch::NewWatchNote {
+                entity_id: eid,
+                title: "等新厂投产".into(),
+                detail: String::new(),
+                due_at: Some("2026-12-31".into()),
+            },
+        )
+        .await
+        .unwrap();
+        crate::research::watch::close(
+            &pool,
+            crate::research::watch::CloseInput {
+                id,
+                status: crate::research::watch::STATUS_DONE.into(),
+                resolved_note: "投产推迟到明年二季度".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let tl = timeline(&pool, eid).await.unwrap();
+        let open = tl.items.iter().find(|i| i.kind == "watch").expect("记下要跟要进时间线");
+        assert!(open.title.contains("等新厂投产"));
+        assert!(open.detail.contains("2026-12-31"), "到期日要显示出来");
+        let closed = tl
+            .items
+            .iter()
+            .find(|i| i.kind == "watch_close")
+            .expect("跟完了要进时间线");
+        assert!(closed.title.starts_with("已跟完"), "状态文案走 watch::status_label");
+        assert_eq!(closed.detail, "投产推迟到明年二季度");
+        assert_eq!(tl.summary.watch_open, 0, "已落幕的不算在跟");
+    }
+
+    /// 移出覆盖后编年史照常出得来
+    ///
+    /// `coverage` 行删了，但 `coverage_history` 还在——"上次为什么把它移出"
+    /// 正是这时候最想查的东西。
+    #[tokio::test]
+    async fn timeline_survives_removal_from_coverage() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+        upsert(&pool, input(eid, TIER_CORE, "拐点")).await.unwrap();
+        remove(&pool, eid).await.unwrap();
+
+        let tl = timeline(&pool, eid).await.unwrap();
+        assert!(
+            tl.items.iter().any(|i| i.kind == "coverage" && i.title == "移出覆盖"),
+            "移出这条痕迹必须还在"
+        );
+        assert!(tl.summary.first_tracked_at.is_some());
+    }
+
+    /// 不存在的标的报错，而不是返回一份空编年史
+    #[tokio::test]
+    async fn timeline_of_unknown_entity_errors() {
+        let pool = test_pool().await;
+        assert!(timeline(&pool, 9999).await.is_err());
+    }
+
+    /// 挂一条判据（只关心 verdict 列）
+    async fn seed_falsifier(pool: &SqlitePool, thesis_id: i64, verdict: &str) {
+        sqlx::query(
+            "INSERT INTO thesis_falsifiers (thesis_id, statement, window_kind, verdict) \
+             VALUES (?, '判据句', 'date', ?)",
+        )
+        .bind(thesis_id)
+        .bind(verdict)
+        .execute(pool)
+        .await
+        .expect("插判据失败");
     }
 }

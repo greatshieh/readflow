@@ -1,6 +1,7 @@
 <template>
   <!-- 首页「就地处理」区：把最常见的推进动作放在首页办掉，不必先切空间。
-       只收三类：判据到期（要结论）、覆盖待定（要不要继续盯）、静默标的（是不是源断了）。
+       只收四类：判据到期（要结论）、覆盖待定（要不要继续盯）、静默标的（是不是源断了）、
+       备忘到期（当初记下"到那天要看"的事到了）。
        其余待办（财报 / 预警 / 结构有偏）仍然只做跳转——它们要么需要看原文，
        要么需要进复盘看证据结构，搬到首页反而是在首页开第二个工作台。 -->
   <section v-if="hasAny" class="ha" aria-label="就地处理">
@@ -62,7 +63,7 @@
       <p v-if="activeThesisId === c.thesisId && reasonInvalid" class="ha-error">理由不能为空——它比结论更值钱</p>
     </article>
 
-    <!-- ② 覆盖待定 / 静默标的：一行动作，不需要理由 -->
+    <!-- ② 覆盖待定 / 静默标的 / 备忘到期：一行动作，不需要理由 -->
     <ul v-if="quickItems.length" class="ha-list">
       <li v-for="it in quickItems" :key="`${it.kind}:${it.targetId}`" class="ha-item">
         <span class="ha-kind" :class="`ha-kind-${it.kind}`">{{ KIND_LABELS[it.kind].short }}</span>
@@ -96,6 +97,14 @@
               确认移出
             </button>
           </template>
+          <template v-else-if="it.kind === 'watch_due'">
+            <button type="button" class="ha-btn ha-btn-sm" :disabled="busyId === it.targetId" @click="finishWatch(it)">
+              跟完了
+            </button>
+            <button type="button" class="ha-btn ha-btn-sm ha-btn-quiet" :disabled="busyId === it.targetId" @click="laterWatch(it)">
+              再等等
+            </button>
+          </template>
           <template v-else>
             <button type="button" class="ha-btn ha-btn-sm" :disabled="busyId === it.targetId" @click="ackSilence(it)">
               知道了
@@ -119,11 +128,12 @@
  * # 解决的是什么问题
  * 首页原来只有「待办列表 + 跳转按钮」，于是"推进一件事"的路径是：
  * 首页 → 切空间 → 找页签 → 找到那一条 → 处置。四步里三步是导航。
- * 本组件把那三类**不需要看原文就能下结论**的动作直接放到首页办掉。
+ * 本组件把那几类**不需要看原文就能下结论**的动作直接放到首页办掉。
  *
- * # 为什么只有三类
+ * # 为什么只有这四类
  * 判据到期（有判据就有结论标准）、覆盖待定（要不要继续盯是纯决策）、
- * 静默标的（要么源断了要么真没事）。财报要看公告原文，价格预警要看去行情，
+ * 静默标的（要么源断了要么真没事）、备忘到期（当初记下"到那天要看"的事到了）。
+ * 财报要看公告原文，价格预警要看去行情，
  * 结构有偏要进复盘看证据结构——把它们搬到首页等于在首页开第二个工作台。
  *
  * # 与今日待办条的分工
@@ -139,7 +149,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { KIND_LABELS, useWorkbenchStore, type TodoItem } from '@/stores/workbench'
 import { useReviewStore, type ReviewCard } from '@/stores/review'
 import { useCoverageStore } from '@/stores/coverage'
+import { useWatchStore } from '@/stores/watch'
 import { useUiStore } from '@/stores/ui'
+import { showPrompt } from '@/stores/modal'
 
 /** 首页最多铺几张到期卡片：一张都没有时整块不渲染，多了会把这页变成复盘页 */
 const DUE_LIMIT = 2
@@ -147,10 +159,13 @@ const DUE_LIMIT = 2
 const COVERAGE_SNOOZE_DAYS = 30
 /** 静默标的天数：与后端 `SILENCE_DAYS` 对齐 */
 const SILENCE_SNOOZE_DAYS = 14
+/** 备忘到期「再等等」的天数：两周，与静默标的同一节律 */
+const WATCH_SNOOZE_DAYS = 14
 
 const workbenchStore = useWorkbenchStore()
 const reviewStore = useReviewStore()
 const coverageStore = useCoverageStore()
+const watchStore = useWatchStore()
 const uiStore = useUiStore()
 
 /** 正在执行的条目（targetId 或 thesisId），用于防连点 */
@@ -180,9 +195,11 @@ const confirmDropId = ref(0)
 /** 到期卡片（按逾期天数倒序，后端已排好） */
 const dueCards = computed<ReviewCard[]>(() => (reviewStore.overview?.due ?? []).slice(0, DUE_LIMIT))
 
-/** 能就地办的两类：覆盖待定、静默标的 */
+/** 能就地办的三类：覆盖待定、静默标的、备忘到期 */
 const quickItems = computed<TodoItem[]>(() =>
-  workbenchStore.visibleItems.filter((i) => i.kind === 'coverage_exit' || i.kind === 'silence'),
+  workbenchStore.visibleItems.filter(
+    (i) => i.kind === 'coverage_exit' || i.kind === 'silence' || i.kind === 'watch_due',
+  ),
 )
 
 /** 有没有东西可办（整块显隐） */
@@ -320,6 +337,56 @@ async function ackSilence(item: TodoItem) {
 /** 去查源：打开该实体的仪表盘（与今日待办条的入口一致，不另造一条路径） */
 function openEntity(entityId: number) {
   window.dispatchEvent(new CustomEvent('open-entity-dashboard', { detail: { entityId } }))
+}
+
+/**
+ * 备忘到期「跟完了」
+ *
+ * 结论必填（后端会拒空的）："跟完了"和"忘了它"在半年后无法区分，
+ * 这条记录就白记了。所以这里用输入弹窗要一句话，而不是点一下就落幕。
+ *
+ * @param item - 待办条目（`targetId` 是**备忘录 ID**，不是实体 ID）
+ */
+async function finishWatch(item: TodoItem) {
+  const note = await showPrompt({
+    title: '跟完了',
+    message: `${item.title.replace(/^该看了：/, '')}\n跟出了什么？写一句结论（必填）：`,
+  })
+  if (!note?.trim()) return
+  busyId.value = item.targetId
+  error.value = ''
+  try {
+    await watchStore.close({
+      id: item.targetId,
+      status: 'done',
+      resolved_note: note.trim(),
+    })
+    await workbenchStore.load()
+  } catch (e) {
+    error.value = `落幕失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    busyId.value = 0
+  }
+}
+
+/**
+ * 备忘到期「再等等」
+ *
+ * 走静默而不是改到期日：静默是"这两周先别提醒"，到期日仍然记着当初说的那天。
+ * 改到期日会把"我原以为那天能知道"这个信息抹掉。
+ *
+ * @param item - 待办条目（`targetId` 是备忘录 ID，静默键按它算）
+ */
+async function laterWatch(item: TodoItem) {
+  busyId.value = item.targetId
+  error.value = ''
+  try {
+    await workbenchStore.snooze(item, WATCH_SNOOZE_DAYS)
+  } catch (e) {
+    error.value = `操作失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    busyId.value = 0
+  }
 }
 
 /** 看证据：进复盘页（那里才有证据结构和完整卡片） */

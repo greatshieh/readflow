@@ -1,18 +1,32 @@
 <template>
-  <!-- 论点面板：列表 ↔ 详情的切换容器。
+  <!-- 论点面板：分段（判断 / 待跟）+ 列表 ↔ 详情的切换容器。
        为什么用"同层切换"而不是"详情另开弹窗"：
        论点详情里最常见的事情是摘证据、跳原文、再回来接着看——
        如果详情是叠在列表上的第二个弹窗，返回时列表的滚动位置与筛选会被重排，
-       用户会反复"找回我刚才看的是哪一条"。同层切换只换内容区，没有这个代价。 -->
-  <ThesisDetail
-    v-if="store.detail"
-    ref="detailRef"
-    :thesis-id="store.detail.thesis.id"
-    @back="back"
-    @open-article="onOpenArticle"
-    @deleted="onDeleted"
-  />
-  <ThesisList v-else @goto-review="emit('goto-review')" />
+       用户会反复"找回我刚才看的是哪一条"。同层切换只换内容区，没有这个代价。
+
+       必须有**单个根元素**：外壳用 `v-show` 控制本页签显隐，多根组件上
+       `v-show` 不生效（Vue 只在单根上应用运行时指令）。 -->
+  <div class="tp">
+    <!-- 分段控件放在容器这一层而不是 ThesisList 里：它切的是**整个页签**的两种内容，
+         塞进列表组件会变成"列表自己有个开关"，而待跟那一段根本没有列表。 -->
+    <ThesisSegmentBar v-model="segment" />
+
+    <!-- 「待跟」段：备忘录与判断是同一件事的两个成熟度，但内容完全不同，
+         故用 v-if 切而不是 v-show 常驻——两段各自有滚动位置与展开态，
+         常驻挂载会让"切回来还在原处"变成"切回来看到的是另一段的状态"。 -->
+    <WatchNoteList v-if="segment === 'watch'" :open-add="props.openAdd" />
+
+    <ThesisDetail
+      v-else-if="store.detail"
+      ref="detailRef"
+      :thesis-id="store.detail.thesis.id"
+      @back="back"
+      @open-article="onOpenArticle"
+      @deleted="onDeleted"
+    />
+    <ThesisList v-else @goto-review="emit('goto-review')" />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -22,6 +36,7 @@
  * # 职责
  * 在「论点列表」与「论点详情」之间切换，把子组件的事件往上抛给研究工作台内核
  * （`ResearchWorkbench`），并在"从原文返回"时把详情与滚动位置恢复回来。
+ * 同时承载「判断 / 待跟」两段的分段切换。
  *
  * # 切换依据
  * `store.detail` 是否为 null：null = 列表，非 null = 详情。
@@ -36,16 +51,36 @@
  * # 为什么恢复逻辑在容器这一层
  * 恢复要按 `thesisId` 先把详情打开（这是 store 的事），再去滚详情自己的容器
  * （这是详情组件的事）。两件事分别属于两侧，只有容器同时看得见两者。
+ *
+ * # 分段为什么用 v-model 而不是 prop
+ * 外壳（`ResearchWorkbench`）需要在"从首页待办跳进来"时把它拨到「待跟」，
+ * 用户自己点的时候又要能改回来——两个方向都要通，所以走双向绑定。
  */
 import { nextTick, ref } from 'vue'
 import { useThesesStore } from '@/stores/theses'
 import type { OriginRestore, OriginRestoreResult } from '@/stores/originTrail'
 import type { ThesisLabelInput } from '@/utils/originLabel'
+import type { ThesisSegment } from '@/utils/thesisJump'
 import { restoreScrollTop } from '@/utils/scrollRestore'
 import ThesisList from './ThesisList.vue'
 import ThesisDetail from './ThesisDetail.vue'
+import ThesisSegmentBar from './ThesisSegmentBar.vue'
+import WatchNoteList from '@/components/watch/WatchNoteList.vue'
 
 const store = useThesesStore()
+
+const props = defineProps<{
+  /**
+   * 落地时是否直接展开「记一条」表单
+   *
+   * 来自命令面板的「记一条待跟」：记是冲动，入口必须在一步之内。
+   * 单向——面板不接收回写，用户点「取消」由 `WatchNoteList` 自己收起。
+   */
+  openAdd?: boolean
+}>()
+
+/** 当前分段：判断台账 / 待跟踪备忘录 */
+const segment = defineModel<ThesisSegment>('segment', { default: 'theses' })
 
 /** 详情组件实例：只为取它的滚动容器（恢复位置用） */
 const detailRef = ref<InstanceType<typeof ThesisDetail> | null>(null)
@@ -110,6 +145,9 @@ function onDeleted() {
 async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult> {
   const id = restore.thesisId
   if (id === null || id === undefined) return { ok: false, kind: 'missing' }
+  // 返回的是"我刚才在看的那条判断"：落在判断段，否则详情被待跟段挡在下面，
+  // 用户会看到备忘录列表而找不到自己要回的那条。
+  segment.value = 'theses'
   await store.openThesis(id)
   if (store.detail?.thesis.id !== id) {
     return { ok: false, kind: 'transient', message: store.error || '这条论点打不开，请稍后再试' }
@@ -121,3 +159,15 @@ async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult>
 
 defineExpose({ restoreFrom })
 </script>
+
+<style scoped>
+/* 容器：分段条常驻在上，内容区占满剩余高度。
+   `flex: 1; min-height: 0` 是让内部滚动容器能收缩的关键——少了 min-height:0，
+   flex 子项不会被压缩，内容会溢出而不是滚动。 */
+.tp {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+</style>

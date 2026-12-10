@@ -24,6 +24,7 @@
 //! - [`challenge`]：对抗审查——强制为一条判断找反证（素材聚合 + 一次模型调用）
 //! - [`debate`]：三席审查——立论 / 质疑 / 裁决，三次串行且信息不对称
 //! - [`conflicts`]：数字冲突——同一指标两个来源说得不一样
+//! - [`watch`]：待跟踪备忘录——还没有判断、但到时候要看一眼的事
 //!
 //! 本模块同时承载自动化任务的**统一执行器**（[`run_task_once`]）：
 //! cron 调度与手动触发共用同一条执行路径，运行结果统一回写任务行。
@@ -43,6 +44,7 @@ pub mod review;
 pub mod search;
 pub mod thesis;
 pub mod verify;
+pub mod watch;
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

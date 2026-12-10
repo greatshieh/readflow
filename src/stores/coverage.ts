@@ -40,14 +40,62 @@ export interface CoverageRow {
   exitCondition: string
   positionNote: string
   updatedAt: string
+  /** 本轮覆盖的起点（移出再关注会重置） */
+  createdAt: string
+  /**
+   * **第一次**开始关注的时刻
+   *
+   * 与 `createdAt` 的区别是实打实的：移出覆盖再关注回来，`coverage` 行是新的，
+   * `createdAt` 跟着重置；而"我什么时候开始盯这只票"是全周期事实，
+   * 不能被中途退出改写。
+   */
+  firstTrackedAt: string
+  /** 从第一次关注至今的天数 */
+  daysTracked: number
   /** 在跟踪的论点条数（不含归档） */
   thesisCount: number
   /** 未结案的判据条数 */
   falsifierOpen: number
+  /** 还在跟的备忘录条数 */
+  watchOpen: number
   /** 最近一次被复盘处置的时间，未复盘过为 null */
   lastReviewAt: string | null
   /** 近 30 天事件条数 */
   eventCount30d: number
+}
+
+/** 编年史里的一项（与 Rust `coverage::TimelineItem` 对齐） */
+export interface TimelineItem {
+  /** 库里原始时间串（UTC） */
+  at: string
+  /** coverage / thesis / revision / review / evidence / debate / watch / watch_close */
+  kind: string
+  title: string
+  detail: string
+  thesisId: number | null
+  thesisStatement: string
+}
+
+/** 编年史头部的数字（与 Rust `coverage::TimelineSummary` 对齐） */
+export interface TimelineSummary {
+  thesisTotal: number
+  /** 已判定条数（对 + 错） */
+  judged: number
+  correct: number
+  wrong: number
+  /** 还在跟的备忘录 */
+  watchOpen: number
+  /** 第一次开始关注的时刻；从未加入过覆盖为 null */
+  firstTrackedAt: string | null
+}
+
+/** 一个标的的判断编年史 */
+export interface Timeline {
+  entityId: number
+  entityName: string
+  /** 时间倒序（最近的变化在最上面） */
+  items: TimelineItem[]
+  summary: TimelineSummary
 }
 
 /** 写入入参（内层 snake_case，见文件头） */
@@ -136,7 +184,22 @@ export const useCoverageStore = defineStore('coverage', () => {
     return invoke<Dossier>('coverage_dossier', { entityId })
   }
 
-  return { rows, loading, error, load, save, remove, dossier }
+  /**
+   * 读一个标的的判断编年史
+   *
+   * # 为什么不缓存
+   * 编年史是"最近发生了什么"的全量痕迹：判断、证据、复查、审查、备忘录
+   * 任何一类在别处被改都会让它变旧。缓存它就得维护失效，而它只在用户
+   * 主动展开时读一次——一次查询换掉一整套失效逻辑是划算的。
+   *
+   * @param entityId - 标的 ID
+   * @returns 编年史（时间倒序）
+   */
+  async function timeline(entityId: number): Promise<Timeline> {
+    return invoke<Timeline>('coverage_timeline', { entityId })
+  }
+
+  return { rows, loading, error, load, save, remove, dossier, timeline }
 })
 
 // 开发期热更新：用新定义重建 Pinia 实例。

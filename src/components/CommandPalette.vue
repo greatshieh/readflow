@@ -124,6 +124,7 @@
             <!-- 可点入口：`?` 键本身没人能猜到，必须有个可见地方把它带出来 -->
             <span class="pal-hint">标题无命中时自动搜全文</span>
             <button class="pal-action" type="button" @click="openAgent">研究助手</button>
+            <button class="pal-action" type="button" @click="openWatch">记一条待跟</button>
             <button class="pal-action" type="button" @click="openResearch">研究工作台</button>
             <button class="pal-action" type="button" @click="openShortcuts">快捷键</button>
           </div>
@@ -486,6 +487,26 @@ function openResearch() {
 function openAgent() {
   close()
   agentStore.openDrawer()
+}
+
+/**
+ * 记一条待跟
+ *
+ * # 为什么是"落到待跟分段"而不是就地弹输入框
+ * 记备忘要选标的、可能还要写到期日——这些字段在命令面板的单行输入里摆不下，
+ * 硬塞进来会得到一个"看起来能记、其实记不全"的入口。
+ * 而"记一条"是一秒钟的决定，把人送到能记全的地方只要多一次点击；
+ * 就地给个残缺表单，代价是用户以为记下了、回头发现没记全。
+ *
+ * 走 `requestThesisOpen(null, 'watch')` 这条既有通道：它本来就负责
+ * "打开工作台并落到指定位置"，不新造一个 window 事件。
+ *
+ * @returns 无返回值
+ */
+function openWatch() {
+  close()
+  requestThesisOpen(null, 'watch', true)
+  window.dispatchEvent(new CustomEvent('open-research'))
 }
 
 /**

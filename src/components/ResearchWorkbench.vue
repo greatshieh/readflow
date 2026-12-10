@@ -125,6 +125,8 @@
       <ThesisPanel
         ref="thesisPanelRef"
         v-show="tab === 'theses'"
+        v-model:segment="thesisSegment"
+        :open-add="watchAddOpen"
         @open-article="onOpenThesisArticle"
         @goto-review="onGotoReview"
       />
@@ -194,7 +196,7 @@ import { useReportPeriodStore, FocusReportError } from '@/stores/reportPeriod'
 import { useOriginTrailStore, type OriginReturnTicket } from '@/stores/originTrail'
 import { useThesesStore } from '@/stores/theses'
 import { useTopicsStore } from '@/stores/topics'
-import { consumeThesisOpen } from '@/utils/thesisJump'
+import { consumeThesisOpen, THESIS_JUMP_EVENT, type ThesisSegment } from '@/utils/thesisJump'
 import { originStaleText, thesisLabel, type ThesisLabelInput } from '@/utils/originLabel'
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import { useToastStore } from '@/stores/toast'
@@ -224,6 +226,23 @@ const topicsTabRef = ref<InstanceType<typeof ResearchTopicsTab> | null>(null)
  *  entities = 实体管理（配置：盯谁）；coverage = 覆盖（台账：为什么盯、何时退出）；
  *  theses = 论点台账 */
 const tab = ref<'timeline' | 'reports' | 'entities' | 'topics' | 'coverage' | 'theses'>('timeline')
+
+/**
+ * 论点页签内的分段：判断 / 待跟
+ *
+ * 由内核持有而不是 `ThesisPanel` 自己记住：首页待办的「备忘到期」跳进来时
+ * 要把它拨到「待跟」，而那时面板还没挂载（意图必须由接收方在确定能消费时取走）。
+ */
+const thesisSegment = ref<ThesisSegment>('theses')
+
+/**
+ * 落地后是否直接展开「记一条」表单
+ *
+ * 命令面板的「记一条待跟」用它。单向：面板只负责把它置真，
+ * 用户在表单里点「取消」时由 `WatchNoteList` 自己收起，不回写这里——
+ * 这个值表达的是"这次进入的意图"，不是"表单当前开着吗"。
+ */
+const watchAddOpen = ref(false)
 
 /* ── 左列宽度可调（桌面应用的"面板可调"惯例）────────────────────────
    内核此前从 1000px 弹窗迁来：左列 148px 写死，全屏宿主下多余宽度只会变成
@@ -280,6 +299,7 @@ function onNavResizeEnd(): void {
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onNavResizeMove)
   window.removeEventListener('mouseup', onNavResizeEnd)
+  window.removeEventListener(THESIS_JUMP_EVENT, onThesisJump)
 })
 
 /**
@@ -356,9 +376,36 @@ if (returning !== null) {
   tab.value = 'reports'
   reportStore.setSegment('period')
 }
-if (pendingThesis !== null) tab.value = 'theses'
+if (pendingThesis !== null) {
+  tab.value = 'theses'
+  // 落点分段由意图带过来（首页待办的「备忘到期」要落在「待跟」）。
+  // 缺省是判断台账——`requestThesisOpen` 的默认段。
+  thesisSegment.value = pendingThesis.segment ?? 'theses'
+  watchAddOpen.value = pendingThesis.openAdd === true
+}
+
+/**
+ * 工作台**已经开着**时收到跳转意图
+ *
+ * setup 里的 `consumeThesisOpen()` 只在挂载那一刻跑一次。用户正在工作台里
+ * 按 Ctrl/⌘K 点「记一条待跟」，`open-research` 不会让工作台重新挂载，
+ * 意图就没人取——表现是"点了没反应"。这里就地消费同一条意图通道。
+ *
+ * 与 setup 那条路径共用 `consumeThesisOpen`（取走即清空），不会重复生效。
+ */
+function onThesisJump() {
+  const intent = consumeThesisOpen()
+  if (intent === null) return
+  tab.value = 'theses'
+  thesisSegment.value = intent.segment ?? 'theses'
+  watchAddOpen.value = intent.openAdd === true
+  if (intent.thesisId !== null) void thesesStore.openThesis(intent.thesisId)
+}
 
 onMounted(async () => {
+  // 工作台已挂载期间收到的跳转意图（命令面板在研究视图里被唤起时走这条）
+  window.addEventListener(THESIS_JUMP_EVENT, onThesisJump)
+
   // 时间线的实体筛选下拉与实体页签共用这份数据，可能尚未加载过
   if (entitiesStore.entities.length === 0) {
     await entitiesStore.loadEntities()

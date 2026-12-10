@@ -209,7 +209,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import BaseModal from '@/components/BaseModal.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import { useEntitiesStore } from '@/stores/entities'
-import { useThesesStore, STATUS_META, type ThesisStatus } from '@/stores/theses'
+import { useThesesStore, STATUS_META, CONFIDENCE_HINT, type ThesisStatus } from '@/stores/theses'
 import { useToastStore } from '@/stores/toast'
 import { showPrompt } from '@/stores/modal'
 import { useContextMenuStore } from '@/stores/contextMenu'
@@ -243,16 +243,9 @@ const STATUS_FILTERS: Array<{ value: ThesisStatus | 'all' | 'activeOnly'; label:
 /**
  * 置信度档位的人话
  *
- * 光给 5 个刻度没有语义：用户不知道该填几分，也不知道 3 分意味着什么。
- * 只在当前档位显示一句，不做 5 行说明——立论时不该先读一篇帮助。
+ * 定义在 store 里（`CONFIDENCE_HINT`）：「备忘录升级成判断」的表单也要用它，
+ * 两处各写一份，措辞迟早分叉。
  */
-const CONFIDENCE_HINT: Record<number, string> = {
-  1: '只是直觉',
-  2: '有零星信号',
-  3: '有依据，但可能错',
-  4: '把握较大',
-  5: '很确定',
-}
 
 const createOpen = ref(false)
 const creating = ref(false)

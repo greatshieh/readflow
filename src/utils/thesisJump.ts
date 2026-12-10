@@ -32,21 +32,58 @@
  * 反过来的代价（提前清空）是"点了没反应"，更难解释。
  */
 
+/** 论点页签内的分段：判断台账 / 待跟踪备忘录 */
+export type ThesisSegment = 'theses' | 'watch'
+
 /** 待决意图：`thesisId` 为 null 表示只切页签 */
 export interface PendingThesisOpen {
   thesisId: number | null
+  /**
+   * 落到哪个分段；缺省 `theses`（判断台账）
+   *
+   * 备忘录到期从首页待办跳过来时要落在「待跟」而不是「判断」——
+   * 落错分段的代价是用户看到一张没有那条备忘的表，以为功能坏了。
+   */
+  segment?: ThesisSegment
+  /**
+   * 落地后是否直接展开「记一条」表单
+   *
+   * 命令面板的「记一条待跟」用它：记是冲动，入口必须在一步之内。
+   * 落在列表上还要用户自己再点一次「+ 记一条」，那股劲通常就没了。
+   */
+  openAdd?: boolean
 }
 
 /** 当前待决意图（null = 没有） */
 let pending: PendingThesisOpen | null = null
 
 /**
+ * 意图变更时广播的窗口事件名
+ *
+ * # 为什么需要它
+ * 「先记账、接收方消费」只覆盖了**工作台还没挂载**的情况。如果工作台此刻就开着
+ * （用户正在研究工作台里按了 Ctrl/⌘K），`open-research` 不会让它重新挂载，
+ * setup 不会重跑，意图就一直躺着——用户看到的是"点了没反应"。
+ * 广播一个事件让已挂载的工作台就地消费，两条路径共用同一个 `consume`，
+ * 谁先取到谁清空，不会重复生效。
+ */
+export const THESIS_JUMP_EVENT = 'thesis-jump'
+
+/**
  * 记下"接下来打开工作台时要落到这条判断"
  *
  * @param thesisId - 论点 ID；传 null 表示只切到论点页签
+ * @param segment - 落到哪个分段；缺省为判断台账
+ * @param openAdd - 落地后是否直接展开「记一条」表单（仅「待跟」分段有意义）
  */
-export function requestThesisOpen(thesisId: number | null) {
-  pending = { thesisId }
+export function requestThesisOpen(
+  thesisId: number | null,
+  segment: ThesisSegment = 'theses',
+  openAdd = false,
+) {
+  pending = { thesisId, segment, openAdd }
+  // 同步广播：已挂载的工作台就地消费；未挂载时无人监听，意图留给 setup
+  window.dispatchEvent(new CustomEvent(THESIS_JUMP_EVENT))
 }
 
 /**

@@ -1,7 +1,7 @@
 //! Tauri 命令入口点 - 前端与 Rust 后端之间的 IPC 边界
 //!
 //! # 职责
-//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **185 个命令**（当前数）。
+//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **237 个命令**（当前数）。
 //! 命令清单以 [`run`] 里的 `generate_handler!` 为准——那里按业务域分段并带注释，增删命令时只改那一处；
 //! 本文件头不再复制一份清单，避免两处漂移。
 //!
@@ -566,6 +566,7 @@ pub fn run() {
             // 周复盘（阶段二）
             thesis_falsifier_save,
             thesis_falsifier_clear,
+            thesis_falsifier_verdict,
             thesis_review_overview,
             thesis_review_start,
             thesis_review_mark,
@@ -581,6 +582,15 @@ pub fn run() {
             coverage_upsert,
             coverage_remove,
             coverage_dossier,
+            coverage_timeline,
+            // 待跟踪备忘录（模块 21）
+            watch_note_list,
+            watch_note_create,
+            watch_note_update,
+            watch_note_close,
+            watch_note_reopen,
+            watch_note_link_thesis,
+            watch_note_delete,
             // 检索与分歧（阶段四）
             notes_search,
             research_palette_search,
@@ -4783,6 +4793,18 @@ async fn thesis_falsifier_clear(thesis_id: i64, reason: Option<String>) -> Resul
     research::review::falsifier_clear(&pool, thesis_id, reason).await
 }
 
+/// 给判据下结论（verified = 判据成立 = 原判断错；refuted = 判断仍站得住）
+///
+/// 只写事实、不改 `theses.status`：人是裁判，判据只是辅助证据。
+/// 最终对错口径仍以 `calibration::resolve_outcome` 为准（status 优先）。
+#[tauri::command]
+async fn thesis_falsifier_verdict(
+    input: research::review::VerdictInput,
+) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::review::falsifier_verdict(&pool, input).await
+}
+
 /// 四区总览。**必须先 `thesis_review_start`**，否则拿不到会话、已处置集合错位
 #[tauri::command]
 async fn thesis_review_overview() -> Result<research::review::ReviewOverview, String> {
@@ -4954,6 +4976,83 @@ async fn coverage_remove(entity_id: i64) -> Result<(), String> {
 async fn coverage_dossier(entity_id: i64) -> Result<research::coverage::Dossier, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     research::coverage::dossier(&pool, entity_id).await
+}
+
+/// 一个标的的判断编年史
+///
+/// 回答三个问题：什么时候开始关注的、期间怎么变化的、后来对了没有。
+/// 移出覆盖后仍然查得到（`coverage_history` 还在），"上次为什么移出"正是
+/// 这时候最想查的东西。
+///
+/// # 参数
+/// * `entity_id` - 标的 ID
+///
+/// # 错误
+/// 标的已不存在或查询失败
+#[tauri::command]
+async fn coverage_timeline(entity_id: i64) -> Result<research::coverage::Timeline, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::coverage::timeline(&pool, entity_id).await
+}
+
+// ─── 待跟踪备忘录（模块 21） ──────────────────────────────────────────────────
+//
+// 备忘录是"我接下来要等什么"，既不是判断也不是判据。生命周期只有一条方向：
+// open → done（必须写结论）/ dropped；跟出结论时可升级成论点并回填 thesis_id。
+// 反向不做——论点不会自动生成备忘录，那会造出同一件事的两份记录。
+
+/// 备忘录列表（`entity_id` 为空 = 全部）
+#[tauri::command]
+async fn watch_note_list(
+    entity_id: Option<i64>,
+) -> Result<Vec<research::watch::WatchNote>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::list(&pool, entity_id).await
+}
+
+/// 新建一条待跟踪
+#[tauri::command]
+async fn watch_note_create(input: research::watch::NewWatchNote) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::create(&pool, input).await
+}
+
+/// 改标题 / 正文 / 到期日（已落幕的条目拒绝改，要改先 `watch_note_reopen`）
+#[tauri::command]
+async fn watch_note_update(
+    id: i64,
+    patch: research::watch::WatchPatch,
+) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::update(&pool, id, patch).await
+}
+
+/// 落幕：跟完了（done，必须写结论）或不跟了（dropped）
+#[tauri::command]
+async fn watch_note_close(input: research::watch::CloseInput) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::close(&pool, input).await
+}
+
+/// 重新打开一条已落幕的条目（结论清空）
+#[tauri::command]
+async fn watch_note_reopen(id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::reopen(&pool, id).await
+}
+
+/// 把备忘录挂到它升级出来的论点上（只关联，不改状态）
+#[tauri::command]
+async fn watch_note_link_thesis(id: i64, thesis_id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::link_thesis(&pool, id, thesis_id).await
+}
+
+/// 删除一条备忘录
+#[tauri::command]
+async fn watch_note_delete(id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::delete(&pool, id).await
 }
 
 /// 统一检索自己写的三类东西（高亮 / 论点 / 证据快照）

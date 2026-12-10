@@ -19,10 +19,22 @@ import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 /** 待办类别（与 Rust `workbench::TodoItem.kind` 一致） */
-export type TodoKind = 'alert' | 'earnings' | 'thesis_due' | 'review' | 'coverage_exit' | 'silence'
+export type TodoKind =
+  | 'alert'
+  | 'earnings'
+  | 'thesis_due'
+  | 'watch_due'
+  | 'review'
+  | 'coverage_exit'
+  | 'silence'
 
 /** 一键处理动作 */
-export type TodoAction = 'mark_reviewed' | 'open_thesis' | 'open_entity' | 'open_coverage'
+export type TodoAction =
+  | 'mark_reviewed'
+  | 'open_thesis'
+  | 'open_entity'
+  | 'open_coverage'
+  | 'open_watch'
 
 /** 一条待办（字段 camelCase，与 Rust 序列化对齐） */
 export interface TodoItem {
@@ -30,8 +42,17 @@ export interface TodoItem {
   title: string
   detail: string
   priority: 'high' | 'mid' | 'low'
-  target: 'review' | 'entity' | 'thesis' | 'coverage'
+  target: 'review' | 'entity' | 'thesis' | 'coverage' | 'watch'
   targetId: number
+  /**
+   * 关联的标的 ID
+   *
+   * 与 `targetId` 分开是有原因的：`todo_snooze` 的主键是 `(kind, targetId)`，
+   * 所以 `targetId` 必须唯一标识这条待办。备忘录到期的 `targetId` 是**备忘录 ID**
+   * ——同一标的下可以有好几条到期备忘，用实体 ID 做键会互相覆盖静默。
+   * 跳转要的是实体，所以另开一列。
+   */
+  entityId: number
   overdue: boolean
   action: TodoAction
 }
@@ -64,6 +85,7 @@ export const KIND_LABELS: Record<TodoKind, { name: string; short: string }> = {
   alert: { name: '价格预警', short: '预警' },
   earnings: { name: '财报披露', short: '财报' },
   thesis_due: { name: '判据到期', short: '判据' },
+  watch_due: { name: '备忘到期', short: '待跟' },
   review: { name: '结构有偏', short: '偏' },
   coverage_exit: { name: '覆盖待定', short: '覆盖' },
   silence: { name: '长期无动静', short: '静默' }
@@ -195,6 +217,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
       toEntity: (id: number) => void
       toCoverage: () => void
       toReview: () => void
+      toWatch: () => void
     },
     markReviewed: (thesisId: number) => Promise<void>
   ): Promise<void> {
@@ -207,6 +230,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     if (item.action === 'open_thesis') go.toThesis(item.targetId)
     else if (item.action === 'open_entity') go.toEntity(item.targetId)
     else if (item.action === 'open_coverage') go.toCoverage()
+    else if (item.action === 'open_watch') go.toWatch()
     else if (item.target === 'review') go.toReview()
   }
 

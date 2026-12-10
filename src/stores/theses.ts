@@ -23,6 +23,21 @@ import { useEntitiesStore } from './entities'
 /** 论点状态 */
 export type ThesisStatus = 'active' | 'confirmed' | 'refuted' | 'archived'
 
+/**
+ * 置信度档位的人话
+ *
+ * 光给 5 个刻度没有语义：用户不知道该填几分，也不知道 3 分意味着什么。
+ * 放在 store 而不是组件里：立论表单与「备忘录升级成判断」表单都要用它，
+ * 两处各写一份，措辞迟早分叉。
+ */
+export const CONFIDENCE_HINT: Record<number, string> = {
+  1: '只是直觉',
+  2: '有零星信号',
+  3: '有依据，但可能错',
+  4: '把握较大',
+  5: '很确定',
+}
+
 /** 证据来源类型 */
 type EvidenceKind = 'event' | 'highlight' | 'article'
 

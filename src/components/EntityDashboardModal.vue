@@ -58,6 +58,33 @@
                   {{ child.name }}
                 </button>
               </span>
+              <!-- 关注入口放在 Hero 而不是埋在设置里：看到一家公司觉得"这个要盯着"，
+                   是一秒钟的决定。放进覆盖页签要切页签、选标的、填表单，
+                   等走完流程那股劲已经没了。
+
+                   一步写入、默认「观察」档、理由与退出条件留空：
+                   起点时间戳只能靠写入采集，等用户把表单填完再存，
+                   记下的"开始关注"永远晚于真实起点。
+
+                   已关注时**不渲染成按钮**：移出覆盖要删行（连带把"为什么盯"沉到
+                   覆盖率史里），不该由 Hero 上一个顺手的位置触发；档位与退出条件
+                   也在「覆盖」页签改。这里只表达状态，不给一个半真半假的开关。 -->
+              <button
+                v-if="coverageRow === null"
+                type="button"
+                class="dash-follow"
+                :disabled="following"
+                @click="follow"
+              >
+                {{ following ? '加入中…' : '加入关注' }}
+              </button>
+              <span v-else class="dash-follow on">
+                已关注 · {{ tierLabel(coverageRow.tier) }}
+              </span>
+              <span v-if="coverageRow" class="dash-follow-meta">
+                已盯 {{ coverageRow.daysTracked }} 天 · 起于
+                {{ coverageRow.firstTrackedAt.slice(0, 10) }}
+              </span>
             </div>
           </header>
 
@@ -181,6 +208,76 @@
             <p v-else class="dash-empty">暂无相关事件</p>
           </section>
 
+          <!-- 在跟的事：读到这个标的时最容易想起"我还在等它的什么"。
+               入口必须在这一屏里——切到论点页签再找，是三步导航，
+               而"顺手记一条"是一秒钟的决定。 -->
+          <section class="dash-card">
+            <div class="dash-card-head">
+              <h4 class="dash-h">在跟的事（{{ watchNotes.length }}）</h4>
+              <button
+                class="btn btn-default btn-sm"
+                type="button"
+                @click="addingNote = !addingNote"
+              >
+                {{ addingNote ? '取消' : '+ 记一条' }}
+              </button>
+            </div>
+
+            <div v-if="addingNote" class="dash-note-form">
+              <input
+                v-model="noteTitle"
+                class="form-input"
+                maxlength="200"
+                placeholder="要跟踪什么？例：下季度看毛利率守不守得住"
+                @keydown.enter.prevent="submitNote"
+              />
+              <div class="dash-note-form-row">
+                <input
+                  v-model="noteDue"
+                  class="form-input"
+                  type="date"
+                  title="什么时候该看（可不填）"
+                />
+                <span v-if="noteError" class="dash-note-error">{{ noteError }}</span>
+                <span class="dash-spacer"></span>
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                  :disabled="noteTitle.trim().length === 0 || savingNote"
+                  @click="submitNote"
+                >
+                  {{ savingNote ? '保存中…' : '记下' }}
+                </button>
+              </div>
+            </div>
+
+            <ul v-if="watchNotes.length" class="dash-notes">
+              <li v-for="n in watchNotes" :key="n.id" class="dash-note">
+                <span class="dash-note-due" :class="noteDueClass(n)">{{ noteDueLabel(n) }}</span>
+                <span class="dash-note-main">
+                  <span class="dash-note-title">{{ n.title }}</span>
+                  <span v-if="n.detail" class="dash-note-detail">{{ n.detail }}</span>
+                </span>
+                <button
+                  class="btn btn-default btn-sm"
+                  type="button"
+                  :disabled="busyNoteId === n.id"
+                  @click="closeNote(n)"
+                >
+                  跟完了
+                </button>
+              </li>
+            </ul>
+            <p v-else class="dash-empty">
+              还没有要跟的事。读到"这事得等下季度才知道"的时候记一条，到那天它会进首页待办。
+            </p>
+          </section>
+
+          <!-- 判断编年史：什么时候开始盯的、期间怎么变的、后来对了没有 -->
+          <section class="dash-card">
+            <TimelineCard ref="timelineRef" :entity-id="entityId" :active="open" />
+          </section>
+
           <!-- 多源交叉验证 -->
           <section class="dash-card">
             <h4 class="dash-h">来源验证（{{ crossRefs.length }}）</h4>
@@ -280,10 +377,14 @@
 import { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import BaseModal from './BaseModal.vue'
 import MarketPanel from './MarketPanel.vue'
+import TimelineCard from './coverage/TimelineCard.vue'
 import { useResearchStore } from '@/stores/research'
 import { useEntitiesStore } from '@/stores/entities'
 import { useEventTypesStore } from '@/stores/eventTypes'
 import { useToastStore } from '@/stores/toast'
+import { useCoverageStore, type CoverageTier } from '@/stores/coverage'
+import { useWatchStore, type WatchNote } from '@/stores/watch'
+import { showPrompt } from '@/stores/modal'
 import { entityTypeLabel as labelOf } from '@/utils/entityLabels'
 import { metricLabel } from '@/utils/metricLabel'
 import { navigateToArticle } from '@/utils/navigateToArticle'
@@ -318,6 +419,8 @@ function onClose() {
 const researchStore = useResearchStore()
 const entitiesStore = useEntitiesStore()
 const eventTypesStore = useEventTypesStore()
+const coverageStore = useCoverageStore()
+const watchStore = useWatchStore()
 
 /** 当前实体行（归属关系从这里读；列表未加载时为空） */
 const currentEntity = computed(
@@ -385,6 +488,131 @@ const articles = ref<ArticlePreview[]>([])
 const reextracting = ref(false)
 /** 是否存在"名称匹配"文章（尚未经过 AI 抽取，可触发补抽） */
 const hasNameMatch = computed(() => articles.value.some((a) => a.match_type === 'name'))
+
+/* ── 关注（覆盖）与在跟的事 ─────────────────────────────────────────────
+   两块都放在仪表盘里，因为"看到这家公司的此刻"最容易想起"我还在等它什么"。
+   但它们**各有自己的 store**：覆盖是台账，备忘录是待办，
+   混在一个 store 里迟早会有人给备忘录加个"档位"字段。 */
+
+/** 当前标的的覆盖行（null = 没加入覆盖） */
+const coverageRow = computed(
+  () => coverageStore.rows.find(r => r.entityId === props.entityId) ?? null,
+)
+/** 正在加入关注 */
+const following = ref(false)
+
+/** 档位中文名（与 CoveragePanel 同一套措辞，两处各写一份必然分叉） */
+const TIER_LABELS: Record<CoverageTier, string> = {
+  core: '核心',
+  watch: '观察',
+  exit: '本月退出',
+}
+function tierLabel(tier: CoverageTier): string {
+  return TIER_LABELS[tier] ?? tier
+}
+
+/**
+ * 一步加入关注
+ *
+ * 默认「观察」档、理由与退出条件留空：强制必填会让"加入"这一步变重，
+ * 而"先加进来再想清楚"是正常的思考顺序。更要紧的是**起点时间戳只能靠写入采集**——
+ * 等用户把表单填完再存，记下的"开始关注"永远晚于真实起点。
+ */
+async function follow() {
+  if (props.entityId === null || following.value) return
+  following.value = true
+  try {
+    await coverageStore.save({
+      entity_id: props.entityId,
+      tier: 'watch',
+      reason: '',
+      exit_condition: '',
+      position_note: '',
+    })
+    toastStore.show('已加入关注（观察档）——档位与退出条件在「覆盖」页签补')
+    // 编年史的"开始关注"那一行要立刻出现，否则用户会以为没生效
+    await timelineRef.value?.reload()
+  } catch (e) {
+    toastStore.show(`加入失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    following.value = false
+  }
+}
+
+/** 这个标的下还在跟的备忘录 */
+const watchNotes = computed(() => watchStore.notes.filter(n => n.status === 'open'))
+/** 记一条表单 */
+const addingNote = ref(false)
+const noteTitle = ref('')
+const noteDue = ref('')
+const noteError = ref('')
+const savingNote = ref(false)
+/** 正在落幕的备忘录 ID */
+const busyNoteId = ref(0)
+/** 编年史卡片实例（加入关注 / 落幕后要重拉） */
+const timelineRef = ref<InstanceType<typeof TimelineCard> | null>(null)
+
+/** 到期文案：没写日期是"不定期"（合法状态，不能显示成逾期） */
+function noteDueLabel(n: WatchNote): string {
+  if (!n.dueAt) return '不定期'
+  const d = n.overdueDays
+  if (d === null) return n.dueAt
+  if (d < 0) return `${n.dueAt.slice(5)} · 还有 ${-d} 天`
+  if (d === 0) return '今天到期'
+  return `逾期 ${d} 天`
+}
+
+function noteDueClass(n: WatchNote): string {
+  const d = n.overdueDays
+  if (d === null || d < 0) return 'is-normal'
+  return d === 0 ? 'is-today' : 'is-overdue'
+}
+
+/** 记一条待跟（到期日可空：空着比编一个更诚实） */
+async function submitNote() {
+  if (props.entityId === null || noteTitle.value.trim().length === 0 || savingNote.value) return
+  savingNote.value = true
+  noteError.value = ''
+  try {
+    await watchStore.create({
+      entity_id: props.entityId,
+      title: noteTitle.value.trim(),
+      detail: '',
+      due_at: noteDue.value,
+    })
+    noteTitle.value = ''
+    noteDue.value = ''
+    addingNote.value = false
+    toastStore.show('记下了，到那天会进首页待办')
+    await timelineRef.value?.reload()
+  } catch (e) {
+    noteError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    savingNote.value = false
+  }
+}
+
+/**
+ * 跟完了
+ *
+ * 结论必填（后端会拒空的）："跟完了"和"忘了它"在半年后无法区分。
+ */
+async function closeNote(n: WatchNote) {
+  const note = await showPrompt({
+    title: '跟完了',
+    message: `「${n.title.slice(0, 40)}${n.title.length > 40 ? '…' : ''}」\n跟出了什么？写一句结论（必填）：`,
+  })
+  if (!note?.trim()) return
+  busyNoteId.value = n.id
+  try {
+    await watchStore.close({ id: n.id, status: 'done', resolved_note: note.trim() })
+    await timelineRef.value?.reload()
+  } catch (e) {
+    toastStore.show(`落幕失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    busyNoteId.value = 0
+  }
+}
 
 /** 事件级情感分布计数（利好/利空/中性） */
 const counts = computed(() => {
@@ -549,14 +777,26 @@ async function load() {
   entityName.value = ent?.name ?? `实体 #${id}`
   entityTypeLabel.value = ent ? labelOf(ent.entity_type) : ''
 
-  // 并行拉取五类数据；任一类失败只置该类的空值，不拖垮整体（交集价值不因单点失败归零）
-  const [sent, fins, refs, arts, evs] = await Promise.allSettled([
+  // 并行拉取七类数据；任一类失败只置该类的空值，不拖垮整体（交集价值不因单点失败归零）。
+  // 覆盖与备忘录是另外两套数据：它们失败只影响各自那一块（Hero 的关注按钮 /
+  // 「在跟的事」卡片），不该让整个仪表盘进错误态——那两块空着时用户仍然能看事件与文章。
+  // 覆盖清单已在内存里就不重拉：它是全量清单，仪表盘只读其中一行。
+  const [sent, fins, refs, arts, evs, , notes] = await Promise.allSettled([
     researchStore.getEntitySentiment(id),
     researchStore.getFinancialDataByEntity(id),
     researchStore.getCrossReference(id, 0),
     researchStore.getEntityArticles(id),
-    researchStore.getEntityEvents(id, 90)
+    researchStore.getEntityEvents(id, 90),
+    coverageStore.rows.length === 0 ? coverageStore.load() : Promise.resolve(),
+    watchStore.load(id),
   ])
+
+  if (notes.status === 'rejected') console.error('加载待跟备忘录失败:', notes.reason)
+  // 切实体时把记一条的表单收起：留着上一个标的的半截输入只会误提交
+  addingNote.value = false
+  noteTitle.value = ''
+  noteDue.value = ''
+  noteError.value = ''
 
   if (sent.status === 'fulfilled') sentiment.value = sent.value
   else console.error('加载实体舆情失败:', sent.reason)
@@ -880,6 +1120,132 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: var(--r-md);
 }
 .dash-reextract-hint {
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-meta);
+  color: var(--text-tertiary);
+}
+
+/* ── 关注入口（Hero 行内）──
+   已关注态是静态徽标而不是按钮：移出覆盖要删行，不该由 Hero 上一个顺手的位置触发。 */
+.dash-follow {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  padding: var(--sp-025) var(--sp-15);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dash-follow:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.dash-follow:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dash-follow.on {
+  cursor: default;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary-text);
+}
+.dash-follow-meta {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── 在跟的事 ── */
+.dash-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.dash-card-head .dash-h {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dash-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dash-note-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--fill);
+  border-radius: var(--r-md);
+}
+.dash-note-form-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.dash-note-form-row .form-input {
+  width: 160px;
+  flex-shrink: 0;
+}
+.dash-note-error {
+  font-size: var(--fs-modal-meta);
+  color: var(--danger-text);
+}
+.dash-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.dash-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+  border-top: 1px solid var(--border);
+}
+.dash-note:first-child {
+  border-top: none;
+}
+/* 到期三档：逾期警示、今天到期次之、其余中性。颜色是扫读时的第一信号 */
+.dash-note-due {
+  flex-shrink: 0;
+  padding: var(--sp-025) var(--sp-1);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-modal-meta);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dash-note-due.is-normal {
+  background: var(--hover-bg);
+  color: var(--text-tertiary);
+}
+.dash-note-due.is-today {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary-text);
+}
+.dash-note-due.is-overdue {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning-text);
+}
+.dash-note-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dash-note-title {
+  font-size: var(--fs-modal-label);
+  line-height: var(--lh-modal-label);
+  color: var(--text-primary);
+}
+.dash-note-detail {
   font-size: var(--fs-modal-meta);
   line-height: var(--lh-modal-meta);
   color: var(--text-tertiary);
