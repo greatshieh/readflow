@@ -176,15 +176,8 @@ pub struct ReviewOverview {
 /// 用户编辑判据可能只是改错别字。把结论清回 pending 等于悄悄丢掉"已证实/已证伪"
 /// 这个判断，而它比判据措辞重要得多。
 ///
-/// # 参数
-/// * `pool` - 连接池
-/// * `input` - 判据内容
-///
 /// # 返回
 /// 判据行 ID
-///
-/// # 错误
-/// 校验失败、论点不存在、写入失败
 pub async fn falsifier_save(pool: &SqlitePool, input: FalsifierInput) -> Result<i64, String> {
     let statement = input.statement.trim().to_string();
     if statement.is_empty() {
@@ -259,14 +252,6 @@ pub async fn falsifier_save(pool: &SqlitePool, input: FalsifierInput) -> Result<
 /// 清空判据
 ///
 /// 幂等：本来就没有判据时直接返回（不记一条空变更）。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `thesis_id` - 论点 ID
-/// * `reason` - 变更理由
-///
-/// # 错误
-/// 查询或删除失败
 pub async fn falsifier_clear(
     pool: &SqlitePool,
     thesis_id: i64,
@@ -350,9 +335,6 @@ const VERDICTS: [&str; 4] = ["pending", "verified", "refuted", "unclear"];
 /// - `verdict` 必须是四个合法值之一；
 /// - `reason` 非空——半年后"我为什么认定判据成立"比结论本身更值钱；
 /// - `evidence_id` 若给出，必须挂在**同一条论点**上。
-///
-/// # 错误
-/// 校验失败或写入失败
 pub async fn falsifier_verdict(pool: &SqlitePool, input: VerdictInput) -> Result<(), String> {
     let verdict = input.verdict.trim();
     if !VERDICTS.contains(&verdict) {
@@ -440,13 +422,6 @@ async fn record_verdict_revision(
 
 /// 判定一条判据是否到期，返回逾期天数
 ///
-/// # 参数
-/// * `window_kind` - "date" / "cycle"
-/// * `date_overdue_days` - date 窗：now − due_at（负数 = 还没到）
-/// * `every_n_days` - cycle 窗：周期天数
-/// * `cycle_elapsed_days` - cycle 窗：now − (上次复盘 ?? 判据创建)
-/// * `verdict` - 判据结论；非 pending 的不再 due（已经出结论了）
-///
 /// # 返回
 /// `Some(n)` = 到期且逾期 n 天（`0` = 今天到期）；`None` = 不到期
 pub fn due_overdue_days(
@@ -482,9 +457,6 @@ pub fn due_overdue_days(
 ///
 /// 幂等：已有进行中的会话就返回它。**打开页面就该调它**，先于 `overview`——
 /// 否则 `overview` 拿不到会话 ID，"本次已处置"恒为 0，卡片点了不会离开三区。
-///
-/// # 错误
-/// 查询或写入失败
 pub async fn start_session(pool: &SqlitePool) -> Result<ReviewSession, String> {
     if let Some(s) = open_session(pool).await? {
         return Ok(s);
@@ -592,9 +564,6 @@ WHERE t.status <> 'archived'
 /// 本函数只读、**不建会话**。查不到进行中会话时 `session = None`、`handled` 恒 0，
 /// 表现是"卡片处置后不离开三区"——这是整个设计唯一的静默失效点。
 /// 所以前端加载顺序必须是 `await startSession(); await overview()`。
-///
-/// # 错误
-/// 查询失败
 pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
     let session = open_session(pool).await?;
     let session_id = session.as_ref().map(|s| s.id).unwrap_or(0);
@@ -801,9 +770,6 @@ fn suggest_falsifiers(statement: &str, entity_name: &str, top_event_type: Option
 /// - `status`：改状态（归档也是它，`status = "archived"`），需 `status` + `reason`。
 /// - `falsifier`：补判据，需 `falsifier`。
 /// - `evidence`：挂证据，需 `evidence`。
-///
-/// # 错误
-/// 动作非法、会话不存在或已结束、必填项缺失、下游写入失败
 pub async fn mark(pool: &SqlitePool, input: ReviewMarkInput) -> Result<(), String> {
     const ACTIONS: [&str; 5] = ["unchanged", "confidence", "status", "falsifier", "evidence"];
     if !ACTIONS.contains(&input.action.as_str()) {
@@ -914,9 +880,6 @@ pub async fn mark(pool: &SqlitePool, input: ReviewMarkInput) -> Result<(), Strin
 ///
 /// 摘要文案在 Rust 拼：前端只渲染一句话，不参与措辞。
 /// 已结束的会话重复调用直接返回既有摘要（幂等，防误点两次）。
-///
-/// # 错误
-/// 会话不存在、写入失败
 pub async fn finish(pool: &SqlitePool, review_id: i64) -> Result<ReviewSummary, String> {
     let row = sqlx::query("SELECT started_at, finished_at, summary FROM thesis_reviews WHERE id = ?")
         .bind(review_id)

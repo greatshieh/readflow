@@ -73,18 +73,6 @@ fn like_pattern(raw: &str) -> String {
     format!("%{}%", escaped)
 }
 
-/// 检索事件与报告
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `query` - 用户输入（原样传入，内部转义）
-/// * `limit` - 每类上限
-///
-/// # 返回值
-/// 事件按日期倒序、报告按窗口倒序
-///
-/// # 错误
-/// 查询失败（两张表任一失败即整体失败：面板会把这类失败降级为"没有结果"）
 pub async fn search(
     pool: &SqlitePool,
     query: &str,

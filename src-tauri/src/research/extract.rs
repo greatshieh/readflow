@@ -100,15 +100,6 @@ fn preset_types(domain: &str) -> &'static [&'static str] {
 ///   + 自定义事件类型表（`custom_event_types`）的全部 value。
 /// 两者都为空时返回空向量——此时抽取不会产出任何被认可的事件，
 /// 调用方（设置页）应保证至少启用一个领域或添加自定义类型。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 去重后的生效枚举（字符串值列表）
-///
-/// # 错误
-/// settings / 自定义类型表读取失败时返回错误信息
 pub(crate) async fn effective_event_types(pool: &SqlitePool) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     // 1. 启用领域（settings JSON 数组）
@@ -147,17 +138,6 @@ pub const MAX_TOPICS_PER_ARTICLE: usize = 2;
 ///
 /// 结构：任务定性 → 固定枚举说明 → 输出 schema → **已知实体清单** → **主题归属** → few-shot 示例 → 正文。
 /// 正文放在最后，让模型先带着明确的输出契约再读内容。
-///
-/// # 参数
-/// * `title` - 文章标题
-/// * `published` - 文章发布日（`YYYY-MM-DD`，空串表示未知）——相对时间折算的基准
-/// * `content` - 纯文本正文（调用方已做 HTML 剥离与截断）
-/// * `event_types` - 生效的事件类型枚举（预设领域并集 + 自定义类型）
-/// * `known` - 已知实体清单段落（见 `research::aliases::render_known`），空串表示跳过
-/// * `topic_block` - 已有主题清单段落（见 `topics::render_prompt_block`），空串表示库里还没有主题
-///
-/// # 返回值
-/// 完整提示词
 fn build_extract_prompt(
     title: &str,
     published: &str,
@@ -303,12 +283,6 @@ pub struct ExtractOutcome {
 /// topics 只做形状清理（非字符串元素忽略、空串丢弃、去重、截断），
 /// **不校验名字是否在清单内**——那是 `topics::resolve_names` 的职责：
 /// 清单可能在本批抽取期间被用户改过，校验只能贴着写入那一刻做。
-///
-/// # 参数
-/// * `raw` - 模型原始输出文本
-///
-/// # 返回值
-/// 事件列表与主题名列表（都可能为空）
 fn parse_extract_output(raw: &str) -> ExtractOutcome {
     let Some(value) = super::parse_json_loose(raw) else {
         return ExtractOutcome::default();
@@ -374,13 +348,6 @@ fn parse_extract_output(raw: &str) -> ExtractOutcome {
 /// 但 fact 与 event_type 是事件库的底线，不合规直接丢弃。
 /// `valid_types` 为生效事件类型枚举（预设领域并集 + 自定义类型），
 /// 由调用方在抽取前算好并透传（见 [`effective_event_types`]）。
-///
-/// # 参数
-/// * `events` - 模型输出的事件列表
-/// * `valid_types` - 生效事件类型枚举
-///
-/// # 返回值
-/// 校验通过的事件列表
 fn validate_events(events: Vec<ExtractedEvent>, valid_types: &[String]) -> Vec<ExtractedEvent> {
     events
         .into_iter()
@@ -409,12 +376,6 @@ fn validate_events(events: Vec<ExtractedEvent>, valid_types: &[String]) -> Vec<E
 /// 和用户自定义提示词的后面。自定义提示词描述"抽什么"，而这份清单约束的是
 /// "抽出来的名字怎么叫"——那是归一化的前提，属于系统约束，不该因为用户换了
 /// 提示词就失效。两处各写一份的话，改一处的措辞就会让两条路径的命名口径分叉。
-///
-/// # 参数
-/// * `known` - 实体清单正文（空串表示库中无实体，返回空串）
-///
-/// # 返回值
-/// 可直接拼进提示词的段落，以换行开头
 fn render_known_section(known: &str) -> String {
     if known.trim().is_empty() {
         return String::new();
@@ -432,12 +393,6 @@ fn render_known_section(known: &str) -> String {
 /// 这里负责说**怎么用**这份清单（输出到哪个字段、最多几个、不许新建）。
 /// 拆开是因为清单由 topics 模块拥有，而"怎么答"是抽取契约的一部分——
 /// 放在 topics 模块里会让那个模块承担它不该知道的输出格式。
-///
-/// # 参数
-/// * `topic_block` - 主题清单正文（空串表示库里没有主题，返回空串）
-///
-/// # 返回值
-/// 可直接拼进提示词的段落，以换行开头
 fn render_topic_section(topic_block: &str) -> String {
     if topic_block.trim().is_empty() {
         return String::new();
@@ -451,22 +406,6 @@ fn render_topic_section(topic_block: &str) -> String {
 }
 
 /// 对单篇文章执行结构化提取（只提取，不落库）
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-/// * `provider` - AI 提供商配置
-/// * `custom_extract_prompt` - 可选的自定义提取 prompt；若为空则使用默认 prompt
-/// * `effective` - 生效的事件类型枚举
-/// * `known` - 已知实体清单段落；批量调用时由调用方读一次、整批复用
-/// * `topic_block` - 已有主题清单段落；同上，整批复用
-///
-/// # 返回值
-/// 校验通过的事件 + 文章级主题名。文章无内容或模型无可抽取事件时事件为空、
-/// 主题可能仍有值（"这篇属于固态电池，但没抽出可入库的事件"是合法结论）
-///
-/// # 错误
-/// 文章不存在、网络请求失败时返回错误信息（JSON 解析失败不视为错误）
 pub async fn extract_article(
     pool: &SqlitePool,
     article_id: i64,
@@ -549,22 +488,6 @@ pub async fn extract_article(
 /// 抽出来是为了让长文档的分段抽取能复用**同一条**提示词与解析路径：
 /// 分段时每段只有"标题 + 页码 + 正文"，没有文章行可读。若另写一份提示词，
 /// 分段与整篇的抽取口径会立刻分叉，同一份文档的两条事件来源会互相矛盾。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置
-/// * `title` - 送进提示词的标题（分段时带上页码范围，让模型知道这是节选）
-/// * `published` - 发布日 `YYYY-MM-DD`，空串表示未知
-/// * `text` - 纯文本正文（未截断；本函数内部按 [`MAX_CONTENT_CHARS`] 截断）
-/// * `custom_extract_prompt` - 自定义提示词，`None` 走默认
-/// * `effective` - 生效的事件类型枚举
-/// * `known` - 已知实体清单段落
-/// * `topic_block` - 已有主题清单段落
-///
-/// # 返回值
-/// 校验通过的事件 + 文章级主题名
-///
-/// # 错误
-/// 模型调用失败或返回空时返回错误信息（解析失败不算错误，返回空事件）
 pub async fn extract_from_text(
     provider: &ai::AIProvider,
     title: &str,
@@ -620,11 +543,6 @@ pub async fn extract_from_text(
 /// 归属是**附加信息**：写不进去不该让整篇抽取失败、连带把事件也丢了——
 /// 事件是主产物，主题是索引。而且清单可能在抽取期间被改过，名字解析不到
 /// 属于正常情况（`resolve_names` 会静默丢弃未知名字）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-/// * `names` - 模型给出的主题名（可含清单外的名字）
 pub(crate) async fn attach_topics(pool: &SqlitePool, article_id: i64, names: &[String]) {
     // 名字为空也要写：`attach_ai` 传空数组等于"这篇文章现在不属于任何主题"，
     // 这是重抽后的合法新结论。跳过不写会让上一轮的旧归属永远留着。
@@ -645,13 +563,6 @@ pub(crate) async fn attach_topics(pool: &SqlitePool, article_id: i64, names: &[S
 /// 记录的是"尝试过"而不是"抽到了事件"：模型明确回答"没有可抽取的事实"（输出空数组）
 /// 也是一次有效结论，不该每轮重新付费问一遍。因此**成功拿到回答就置位**，
 /// 只有网络/HTTP 层失败（`extract_article` 返回 `Err`）才留空，让下一轮重试。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 pub async fn mark_extracted(pool: &SqlitePool, article_id: i64) -> Result<(), String> {
     sqlx::query("UPDATE articles SET ai_extracted_at = CURRENT_TIMESTAMP WHERE id = ?")
         .bind(article_id)
@@ -670,27 +581,6 @@ pub async fn mark_extracted(pool: &SqlitePool, article_id: i64) -> Result<(), St
 /// 落在"待处理的最新 N 篇"上。
 ///
 /// 单篇失败（网络抖动 / 文章异常 / 归一化入库失败）只记日志继续下一篇，不中断整批。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `provider` - AI 提供商配置
-/// * `min_score` - 粗筛阈值（entity_score 下限）
-/// * `limit` - 本批次最多处理的文章数
-///
-/// 判断事件是否达到"值得弹预警"的显著度（强情感）
-///
-/// 事件预警（P0-D）的筛选门槛：只有情感倾向明确（positive / negative）
-/// 且模型对情感判断有足够把握（置信度 >= 0.7）的事件才推送，
-/// 避免把中性或模型拿不准的事件当成"重大事件"打扰用户。
-/// 文章级 entity_score 粗筛已在调用方完成（只处理命中关注实体的文章），
-/// 这里只补情感维度的二道筛。被 [`crate::notify::send_event_alert`] 复用，
-/// 因此暴露为 `pub(crate)`。
-///
-/// # 参数
-/// * `e` - 抽取出的原始事件
-///
-/// # 返回值
-/// 值得推送给 P0-D 预警时返回 `true`
 pub(crate) fn is_significant(e: &ExtractedEvent) -> bool {
     matches!(
         e.sentiment.as_deref(),
@@ -698,11 +588,6 @@ pub(crate) fn is_significant(e: &ExtractedEvent) -> bool {
     ) && e.sentiment_confidence.unwrap_or(0.0) >= 0.7
 }
 
-/// # 返回值
-/// `(处理的文章数, 新增事件数, 本批抽取出的全部事件列表)`
-///
-/// # 错误
-/// 候选筛选查询失败时返回错误信息；单篇提取/入库失败不计为整体错误
 pub async fn extract_batch(
     pool: &SqlitePool,
     provider: &ai::AIProvider,
@@ -797,16 +682,6 @@ struct EntityNameAlias {
 /// 与批量提取的区别：不依赖 `ai_extracted_at` 闸门，按文本匹配主动补抽；抽完仍标记
 /// `ai_extracted_at` 与批量同一口径，避免后续批量任务重复付费。无 AI 事件命中的普通
 /// 相关文章已由 `list_articles_by_entity` 的 name 匹配零成本展示，本函数只负责补齐事件。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 人类可读的结果描述（重抽篇数 + 新增事件数）
-///
-/// # 错误
-/// 提供商未配置或查询失败时返回错误信息
 pub async fn reextract_entity(pool: &SqlitePool, entity_id: i64) -> Result<String, String> {
     // 取实体名 + 别名，用于文本命中文章
     let ent = sqlx::query_as::<_, EntityNameAlias>("SELECT name, aliases FROM entities WHERE id = ?")

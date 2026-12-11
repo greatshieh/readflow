@@ -603,13 +603,6 @@ fn push_unique(out: &mut Vec<Reference>, kind: &'static str, ref_id: i64, excerp
 
 // ─── 扫描 ────────────────────────────────────────────────────────────────────
 
-/// 扫描笔记目录，增量更新索引
-///
-/// # 参数
-/// * `full` - `true` 时忽略 mtime 全部重解析（"修复索引"入口用）
-///
-/// # 返回值
-/// 增/改/删的条数与当前总数
 pub async fn scan(pool: &SqlitePool, full: bool) -> Result<ScanReport, String> {
     let root = require_root(pool).await?;
 
@@ -854,14 +847,6 @@ pub async fn read(pool: &SqlitePool, rel: &str) -> Result<NoteFile, String> {
 }
 
 /// 保存一篇笔记（原子写 + 冲突检测）
-///
-/// # 参数
-/// * `expect_mtime` - 打开时读到的 mtime。与磁盘上的值不一致即判定"文件被外部修改"，
-///   返回以 `CONFLICT:` 开头的错误，由前端让用户选择重新载入或覆盖。
-///   传 0 表示"不校验"（新建后的首次写入）。
-///
-/// # 返回值
-/// 写入后的新 mtime
 pub async fn write(
     pool: &SqlitePool,
     rel: &str,
@@ -897,10 +882,6 @@ pub async fn write(
 }
 
 /// 新建一篇笔记，返回相对路径
-///
-/// # 参数
-/// * `title` - 笔记标题，同时用于生成文件名
-/// * `folder` - 相对根目录的子目录（空 = 根目录）
 ///
 /// # 为什么默认放根目录
 /// 用户随时能在文件管理器或 Obsidian 里把它移到任何目录——索引按相对路径跟踪，
@@ -957,17 +938,6 @@ pub async fn create(pool: &SqlitePool, title: &str, folder: &str) -> Result<Stri
 /// # 为什么落在「对话沉淀」
 /// 这是**自产**内容（Agent 问答的整理），不是外部导入的 Markdown。全塞进「导入」会让
 /// 资料库分不清哪份是原文、哪份是自己的推论，而研究场景恰恰最忌讳把两者混为一谈。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `title` - 笔记标题
-/// * `body` - Markdown 正文（不含 frontmatter 与 H1）
-///
-/// # 返回值
-/// 新笔记的相对路径
-///
-/// # 错误
-/// 笔记根目录不可用、创建或写入失败时返回错误信息
 pub async fn create_with_body(
     pool: &SqlitePool,
     title: &str,
@@ -998,16 +968,6 @@ pub async fn create_with_body(
 /// # 断链说明
 /// 双链身份是**标题文本**（`[[标题]]`），改名后别人指向旧标题的链接自然失效。
 /// 这是既有决定（见 `notes.rs` 关于双链身份的注释），不做全库重写。
-///
-/// # 参数
-/// * `rel` - 当前相对路径
-/// * `new_title` - 新标题；净化后为空时返回错误（不允许把笔记名改成空白）
-///
-/// # 返回值
-/// 新的相对路径（与旧路径相同表示标题没变）
-///
-/// # 错误
-/// 根目录不可用、文件不存在、新标题非法、重名超限、改名失败时返回错误
 pub async fn rename(pool: &SqlitePool, rel: &str, new_title: &str) -> Result<String, String> {
     let root = require_root(pool).await?;
     let abs = safe_join(&root, rel)?;
@@ -1139,16 +1099,6 @@ fn rewrite_title(content: &str, title: &str) -> String {
 /// 只要标题本身：不带引号书名号、不带「标题：」前缀、不加句号、12–20 字、
 /// 陈述式名词短语。模型经常无视这些，所以返回后还要在代码里清一遍——**提示词
 /// 负责要求，代码负责保证**。
-///
-/// # 参数
-/// * `pool` - 连接池（读 AI 配置）
-/// * `content` - 笔记正文（可含 frontmatter，内部会剥掉）
-///
-/// # 返回值
-/// 清理后的标题
-///
-/// # 错误
-/// AI 未配置、调用失败、返回内容清理后为空时返回错误
 pub async fn suggest_title(pool: &SqlitePool, content: &str) -> Result<String, String> {
     let (_fm, body) = split_frontmatter(content);
     let plain = plain_body(body);
@@ -1269,10 +1219,6 @@ pub async fn import_file(pool: &SqlitePool, src: &Path) -> Result<String, String
 /// 粘贴板里的图片没有路径；拖拽虽然在桌面端能拿到路径，但 WebView 关掉原生拖放
 /// 后拿到的也只有 `File` 对象。两条入口都只有字节，接口就按字节设计，前端不需要
 /// 为两种来源写两套逻辑。
-///
-/// # 返回值
-/// `/` 分隔的相对路径（如 `附件/周报-20261206-144000.png`），前端直接拼进
-/// `![](<路径>)`。**不返回绝对路径**：md 里写绝对路径，换台机器就全是裂图。
 pub async fn save_attachment(
     pool: &SqlitePool,
     note_rel: &str,
@@ -1409,11 +1355,6 @@ fn new_note_id() -> String {
 
 // ─── 列表 ────────────────────────────────────────────────────────────────────
 
-/// 从索引读笔记列表
-///
-/// # 参数
-/// * `kind` - `note` / `article` / 空串表示全部
-/// * `query` - 标题与摘要的关键字（空串表示不过滤）
 pub async fn list(
     pool: &SqlitePool,
     kind: &str,

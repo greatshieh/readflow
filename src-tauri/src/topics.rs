@@ -116,13 +116,6 @@ pub const ARTICLES_LIMIT: i64 = 30;
 ///
 /// 排序：active 在前，再按近 30 天事件数降序——主题列表的读法是"哪个题目最近有动静"，
 /// 按创建时间排会让刚建的空主题压住正在发酵的。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `include_archived` - 是否带出已归档主题（详情页回看历史时需要）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 pub async fn list(pool: &SqlitePool, include_archived: bool) -> Result<Vec<TopicRow>, String> {
     let where_clause = if include_archived {
         ""
@@ -209,18 +202,6 @@ async fn check_industry(pool: &SqlitePool, industry_id: Option<i64>) -> Result<(
     Ok(())
 }
 
-/// 新建主题
-///
-/// # 参数
-/// * `name` - 主题名（去空白后必填，≤ 30 字，全局唯一）
-/// * `definition` - 一句话边界（可空，≤ 200 字）
-/// * `industry_id` - 可选归属行业
-///
-/// # 返回值
-/// 新主题 id
-///
-/// # 错误
-/// 参数非法、重名、行业不存在或写入失败时返回错误信息
 pub async fn create(
     pool: &SqlitePool,
     name: &str,
@@ -250,9 +231,6 @@ pub async fn create(
 /// 修改主题（名称 / 定义 / 归属行业）
 ///
 /// 改名不重建主题：主题 id 不变，文章归属与论点关联自动跟着走。
-///
-/// # 错误
-/// 主题不存在、参数非法或重名时返回错误信息
 pub async fn update(
     pool: &SqlitePool,
     id: i64,
@@ -284,9 +262,6 @@ pub async fn update(
 ///
 /// 归档是**状态**而不是删除：历史归属留在文章上，时间线筛选默认不列它，
 /// 详情页仍能回看。恢复就是把状态改回 active。
-///
-/// # 参数
-/// * `status` - 只接受 `active` / `archived`
 pub async fn set_status(pool: &SqlitePool, id: i64, status: &str) -> Result<(), String> {
     if status != "active" && status != "archived" {
         return Err("状态只能是 active 或 archived".to_string());
@@ -331,9 +306,6 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 ///
 /// 手标优先于 AI：同一条归属若已有 `manual` 行，AI 重新抽取不会覆盖它
 /// （见 [`attach_ai`] 只清 `source='ai'` 的行）。
-///
-/// # 参数
-/// * `topic_ids` - 目标主题集合（整体覆盖式：不在其中的手动归属会被移除）
 pub async fn set_manual(pool: &SqlitePool, article_id: i64, topic_ids: &[i64]) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM article_topics WHERE article_id = ? AND source = 'manual'")
@@ -360,12 +332,6 @@ pub async fn set_manual(pool: &SqlitePool, article_id: i64, topic_ids: &[i64]) -
 ///
 /// 重新抽取时若只增不删，模型这次没选的主题会永远留着——旧判定成了不可撤销的
 /// 历史。故先清 `source='ai'` 再写；用户手标的不受影响。
-///
-/// # 参数
-/// * `topic_ids` - 模型选中并经库内清单校验过的主题 id（空集表示这篇文章不属于任何主题）
-///
-/// # 返回值
-/// 实际写入的条数
 pub async fn attach_ai(pool: &SqlitePool, article_id: i64, topic_ids: &[i64]) -> Result<usize, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM article_topics WHERE article_id = ? AND source = 'ai'")
@@ -394,12 +360,6 @@ pub async fn attach_ai(pool: &SqlitePool, article_id: i64, topic_ids: &[i64]) ->
 /// 这是**唯一**的准入闸：模型输出里出现清单外的名字直接丢弃，不入库。
 /// 丢掉而不是新建——新建会让模型每次抽取都顺手扩一个同义主题，
 /// 三个月后主题列表里全是「固态电池 / 固态锂电池 / 全固态电池」。
-///
-/// # 参数
-/// * `names` - 模型输出的主题名（原样，可能带空白或大小写差异）
-///
-/// # 返回值
-/// 命中的主题 id（去重、保序）；一个都没命中时为空
 pub async fn resolve_names(pool: &SqlitePool, names: &[String]) -> Result<Vec<i64>, String> {
     if names.is_empty() {
         return Ok(Vec::new());
@@ -437,9 +397,6 @@ pub async fn resolve_names(pool: &SqlitePool, names: &[String]) -> Result<Vec<i6
 /// 这个把归档的也算进来。原因是 `topics.name` 有唯一约束——拿一个已归档的名字去
 /// 创建必然失败，而那句 UNIQUE 报错对模型没有任何指导价值。这里把 status 一并返回，
 /// 调用方才能给出「已有同名主题（已归档），先恢复它」这种可执行的话。
-///
-/// # 返回值
-/// 命中时返回（主题 id，status）；没有同名主题时返回 None
 pub async fn find_by_name(
     pool: &SqlitePool,
     name: &str,
@@ -479,12 +436,6 @@ pub async fn prompt_refs(pool: &SqlitePool) -> Result<Vec<TopicRef>, String> {
 ///
 /// 空清单时返回空串：一个空的候选集合只会诱导模型自己编名字，那正是本模块
 /// 最想避免的事。
-///
-/// # 参数
-/// * `refs` - 主题清单（可为空）
-///
-/// # 返回值
-/// 以换行开头的段落，可直接拼进提示词；清单为空时为空串
 pub fn render_prompt_block(refs: &[TopicRef]) -> String {
     if refs.is_empty() {
         return String::new();
@@ -509,16 +460,6 @@ pub fn render_prompt_block(refs: &[TopicRef]) -> String {
 }
 
 /// 主题详情：事件 + 关联论点 + 统计
-///
-/// # 参数
-/// * `id` - 主题 id
-/// * `days` - 事件窗口天数（0 表示全部）
-///
-/// # 返回值
-/// 主题行 + 窗口内事件 + 关联论点
-///
-/// # 错误
-/// 主题不存在或查询失败时返回错误信息
 pub async fn digest(pool: &SqlitePool, id: i64, days: i64) -> Result<TopicDigest, String> {
     let topic = get(pool, id).await?;
 

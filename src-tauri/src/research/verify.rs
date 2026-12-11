@@ -102,15 +102,6 @@ impl VerifyOutcome {
     }
 }
 
-/// 校验一段产出文本，并给未核实的数字插标记
-///
-/// # 参数
-/// * `text` - 待校验的正文（markdown 或纯文本均可）
-/// * `corpus` - 本次素材的全文；调用方负责把标题、摘要、正文、结构化字段
-///   （金额 / 比例 / 日期）都拼进来，**不要只拼原文片段**
-///
-/// # 返回值
-/// 插好标记的文本 + 未核实计数 + 去重样本
 pub fn verify(text: &str, corpus: &str) -> VerifyOutcome {
     let expected = extract(corpus);
     // 素材侧的集合：(归一数值, 类别)。用格式化后的字符串做键，避开浮点相等

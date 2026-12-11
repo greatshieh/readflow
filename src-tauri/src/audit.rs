@@ -98,18 +98,6 @@ fn chain_file() -> Option<PathBuf> {
     AUDIT_DIR.get().map(|d| d.join("chain.jsonl"))
 }
 
-/// 追加一条记录
-///
-/// # 参数
-/// * `kind` - 事件类型（thesis / evidence / report / coverage）
-/// * `subject` - 主体标识
-/// * `detail` - 变更摘要；内部会剥掉换行（一行一条 JSONL 是格式约束）
-///
-/// # 返回值
-/// 成功返回本条哈希；未初始化或写盘失败返回错误
-///
-/// # 错误
-/// 调用方在**业务提交前**调用本函数，失败即回滚——"改了但没记"是不能接受的状态。
 pub fn record(kind: &str, subject: &str, detail: &str) -> Result<String, String> {
     let Some(path) = chain_file() else {
         return Err("登记簿尚未初始化".to_string());
@@ -186,9 +174,6 @@ fn read_head(path: &std::path::Path) -> Result<ChainHead, String> {
 ///
 /// 逐条重算哈希并检查 `prev` 是否接得上。第一处不一致即停——后面的记录已经不可信，
 /// 继续报只会把真正的问题埋进一长串"也对不上"里。
-///
-/// # 返回值
-/// 核对结果；链文件不存在视为"空链，完整"
 pub fn verify() -> Result<VerifyReport, String> {
     let Some(path) = chain_file() else {
         return Err("登记簿尚未初始化".to_string());
@@ -288,9 +273,6 @@ pub fn verify() -> Result<VerifyReport, String> {
 /// 用途：用户可以把链头（`序号 + 哈希`）抄到别处或发给别人。之后即使整份链被
 /// 重写，只要链头对不上，就能发现"这不是原来那条链"。这是没有可信第三方时
 /// 唯一可行的"外部锚点"。
-///
-/// # 返回值
-/// 写入的文件路径
 pub fn export_head(dest_dir: &std::path::Path) -> Result<String, String> {
     let report = verify()?;
     std::fs::create_dir_all(dest_dir).map_err(|e| format!("创建目录失败: {e}"))?;

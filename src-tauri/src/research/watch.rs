@@ -330,13 +330,6 @@ async fn attach_items(pool: &SqlitePool, notes: &mut [WatchNote]) -> Result<(), 
 /// `open` 在前、已落幕在后；`open` 内部按到期日升序（越近越靠前），
 /// 没写到期日的排在有到期日的之后——"没定日子"不该压过"今天到期"。
 /// 已落幕的按落幕时间倒序。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `entity_id` - 只看某个标的（`None` = 全部）
-///
-/// # 错误
-/// 查询失败
 pub async fn list(pool: &SqlitePool, entity_id: Option<i64>) -> Result<Vec<WatchNote>, String> {
     let sql = format!(
         "{SELECT_SQL} WHERE (?1 IS NULL OR w.entity_id = ?1) \
@@ -357,9 +350,6 @@ pub async fn list(pool: &SqlitePool, entity_id: Option<i64>) -> Result<Vec<Watch
 /// 到期该看的（给首页待办用）
 ///
 /// 只取 `open` 且到期日 ≤ 今天。**已经逾期的也算**——逾期正是最该被看见的那一批。
-///
-/// # 错误
-/// 查询失败
 pub async fn due(pool: &SqlitePool, limit: i64) -> Result<Vec<WatchNote>, String> {
     let sql = format!(
         "{SELECT_SQL} WHERE w.status = 'open' \
@@ -387,9 +377,6 @@ pub async fn due(pool: &SqlitePool, limit: i64) -> Result<Vec<WatchNote>, String
 ///
 /// # 返回
 /// 新行 ID
-///
-/// # 错误
-/// 校验失败或写入失败
 pub async fn create(pool: &SqlitePool, input: NewWatchNote) -> Result<i64, String> {
     let title = clip(&input.title, MAX_TITLE);
     if title.is_empty() {
@@ -458,9 +445,6 @@ pub async fn create(pool: &SqlitePool, input: NewWatchNote) -> Result<i64, Strin
 ///
 /// 已落幕（done / dropped）的条目**不允许**改内容：它已经是历史，
 /// 改它等于无声地重写"我当初记的是什么"。要改先 `reopen`。
-///
-/// # 错误
-/// 条目不存在、已落幕、校验失败或写入失败
 pub async fn update(pool: &SqlitePool, id: i64, patch: WatchPatch) -> Result<(), String> {
     let Some(old) = load(pool, id).await? else {
         return Err("这条备忘录已不存在".into());
@@ -519,9 +503,6 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: WatchPatch) -> Result<(),
 ///
 /// `done` **必须**写一句结论——否则"跟完了"和"忘了它"在半年后无法区分，
 /// 这条记录就白记了。`dropped` 可以不写（"没意义"本身就是结论）。
-///
-/// # 错误
-/// 条目不存在、状态非法、已落幕、缺结论或写入失败
 pub async fn close(pool: &SqlitePool, input: CloseInput) -> Result<(), String> {
     let status = input.status.trim();
     if status != STATUS_DONE && status != STATUS_DROPPED {
@@ -561,9 +542,6 @@ pub async fn close(pool: &SqlitePool, input: CloseInput) -> Result<(), String> {
 ///
 /// 结论清空：重开意味着"上次那个结论不算数了"，留着它会出现
 /// "状态是 open 但带着一句旧结论"的自相矛盾。
-///
-/// # 错误
-/// 条目不存在或写入失败
 pub async fn reopen(pool: &SqlitePool, id: i64) -> Result<(), String> {
     let Some(old) = load(pool, id).await? else {
         return Err("这条备忘录已不存在".into());
@@ -586,9 +564,6 @@ pub async fn reopen(pool: &SqlitePool, id: i64) -> Result<(), String> {
 ///
 /// 只做关联，不改状态：升级成判断之后，这条备忘通常仍然要继续跟一段时间
 /// （判断还没出结果）。状态由用户自己决定什么时候落幕。
-///
-/// # 错误
-/// 条目或论点不存在、写入失败
 pub async fn link_thesis(pool: &SqlitePool, id: i64, thesis_id: i64) -> Result<(), String> {
     let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM theses WHERE id = ?")
         .bind(thesis_id)
@@ -611,9 +586,6 @@ pub async fn link_thesis(pool: &SqlitePool, id: i64, thesis_id: i64) -> Result<(
 ///
 /// 跟踪点**先**删：它靠 `note_id` 定位，备忘行先没了那条 IN 子查询就查不到
 /// 任何行，孤儿点永远留下且不报错。
-///
-/// # 错误
-/// 写入失败
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     sqlx::query("DELETE FROM watch_note_items WHERE note_id = ?")
         .bind(id)
@@ -665,9 +637,6 @@ async fn require_open_note(pool: &SqlitePool, note_id: i64) -> Result<(), String
 ///
 /// # 返回
 /// 新点 ID
-///
-/// # 错误
-/// 校验失败或写入失败
 pub async fn item_add(pool: &SqlitePool, input: NewWatchItem) -> Result<i64, String> {
     require_open_note(pool, input.note_id).await?;
     let text = clip(&input.text, MAX_ITEM_TEXT);
@@ -717,9 +686,6 @@ pub async fn item_add(pool: &SqlitePool, input: NewWatchItem) -> Result<i64, Str
 /// # 关于 `resolved = Some(false)`
 /// 取消已看会**清空结论**。留着会出现"没看过却带着一句结论"的自相矛盾，
 /// 与 `reopen` 清空 `resolved_note` 同一条口径。
-///
-/// # 错误
-/// 点不存在、所属备忘已落幕、校验失败或写入失败
 pub async fn item_update(pool: &SqlitePool, id: i64, patch: WatchItemPatch) -> Result<(), String> {
     let Some(old) = load_item(pool, id).await? else {
         return Err("这个跟踪点已不存在".into());
@@ -791,9 +757,6 @@ pub async fn item_update(pool: &SqlitePool, id: i64, patch: WatchItemPatch) -> R
 /// 点没有 `dropped` 档："这个点不看了"就是删掉，留一行已死的记录没有意义。
 /// 删完把剩下的点重新排 `seq`，避免出现 0,2,3 这种空档
 /// ——空档不影响排序，但会让"第几个点"这种话在半年后对不上。
-///
-/// # 错误
-/// 点不存在、所属备忘已落幕或写入失败
 pub async fn item_delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     let Some(old) = load_item(pool, id).await? else {
         return Err("这个跟踪点已不存在".into());
@@ -835,9 +798,6 @@ pub async fn item_delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 ///
 /// 与备忘级 `link_thesis` 同一条口径：只关联、不改状态、**不自动标已看**——
 /// 判断刚立下时还没出结果，点通常还要继续跟。标不标已看由用户自己决定。
-///
-/// # 错误
-/// 点或论点不存在、所属备忘已落幕或写入失败
 pub async fn item_link_thesis(
     pool: &SqlitePool,
     id: i64,

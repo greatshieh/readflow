@@ -83,12 +83,6 @@ pub enum TaskOutcome {
 /// 本地/小参数模型常做三件"多余的事"：包一层 ```json 围栏、在 JSON 前后写一句说明、
 /// 把外层对象省掉直接给数组。抽取与别名判定都要面对同样的输出，所以这段剥离逻辑
 /// 收敛在这里，避免每个调用点各写一份、各漏一种情况。
-///
-/// # 参数
-/// * `raw` - 模型原始输出
-///
-/// # 返回值
-/// 解析成功时返回 JSON 值；连片段都取不出时返回 `None`
 pub(crate) fn parse_json_loose(raw: &str) -> Option<serde_json::Value> {
     let trimmed = raw.trim();
     // 理想路径：模型严格输出 JSON
@@ -160,16 +154,6 @@ pub struct ExtractedEvent {
 /// 按 task_type 分发到对应实现；执行结果（无论成败）统一回写任务的
 /// last_run_at / last_status / last_message，驱动设置页的任务健康度展示。
 /// "未配置"状态由各执行器通过 [`TaskOutcome::Unconfigured`] 上报。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `task` - 待执行的任务
-///
-/// # 返回值
-/// 执行成功时返回结果描述；未配置 / 失败时返回引导或错误信息
-///
-/// # 错误
-/// 执行失败或缺少前置配置时返回错误信息（状态已同步回写任务行）
 pub async fn run_task_once(
     pool: &sqlx::SqlitePool,
     task: &AutomationTask,
@@ -225,13 +209,6 @@ pub async fn run_task_once(
 ///
 /// 从任务 config 解析 provider / min_score / batch_limit（缺项回退默认值）；
 /// 提供商配置缺失归为 Unconfigured（引导用户先配置），提取报错归为 Failed。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `task` - 任务行（取 config）
-///
-/// # 返回值
-/// 任务执行结果
 async fn run_batch_task(pool: &sqlx::SqlitePool, task: &AutomationTask) -> TaskOutcome {
     let parsed: serde_json::Value =
         serde_json::from_str(&task.config).unwrap_or(serde_json::json!({}));

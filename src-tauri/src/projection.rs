@@ -129,16 +129,6 @@ struct MergeCounts {
 ///
 /// 等价于 `project_document_with(path, doc, ExistingFilePolicy::Protect)`，
 /// 目标文件不是 Readflow 产物时拒绝写入。
-///
-/// # 参数
-/// * `path` - 目标文件路径（父目录不存在时会创建）
-/// * `doc` - 带标记的完整文档
-///
-/// # 返回值
-/// [`ProjectOutcome`]：新建 / 合并（含替换、追加、移除的块数）
-///
-/// # 错误
-/// 见 [`project_document_with`]
 pub fn project_document(path: &Path, doc: &str) -> Result<ProjectOutcome, String> {
     project_document_with(path, doc, ExistingFilePolicy::Protect)
 }
@@ -151,20 +141,6 @@ pub fn project_document(path: &Path, doc: &str) -> Result<ProjectOutcome, String
 ///
 /// 文件不存在时整篇写入；已存在且含标记时逐块合并（详见 [`merge_into_existing`]）；
 /// 已存在但一个标记都没有时按 `policy` 决定拒绝还是覆盖。
-///
-/// # 参数
-/// * `path` - 目标文件路径（父目录不存在时会创建）
-/// * `doc` - 带标记的完整文档
-/// * `policy` - 目标文件不是 Readflow 产物时的处理策略
-///
-/// # 返回值
-/// [`ProjectOutcome`]：新建 / 覆盖 / 合并
-///
-/// # 错误
-/// - `doc` 缺 frontmatter、没有任何标记块、块名重复或标记不配对（生成的文档本身有问题）
-/// - `policy` 为 [`ExistingFilePolicy::Protect`] 且目标文件不是 Readflow 生成的
-///   （一个标记都没有）→ **拒绝写入**，避免把机器内容追加进一篇纯手写笔记
-/// - 目标文件不是合法 UTF-8（盲写会毁掉用户的编码）或读写失败
 pub fn project_document_with(
     path: &Path,
     doc: &str,
@@ -214,13 +190,6 @@ pub fn project_document_with(
 ///
 /// 标记文本只在本模块产生，业务代码不手写 `<!-- readflow:begin:... -->`——
 /// 一旦有两处各自拼标记，格式分叉就只是时间问题。
-///
-/// # 参数
-/// * `frontmatter` - frontmatter 内文（不含上下 `---`）
-/// * `blocks` - 按文件内顺序排列的 `(块名, 块内 Markdown)`
-///
-/// # 返回值
-/// 可直接交给 [`project_document`] 的完整文档
 pub fn assemble(frontmatter: &str, blocks: &[(&str, &str)]) -> String {
     let fm = frontmatter.trim_end_matches(|c| c == '\n' || c == '\r');
     let mut out = String::with_capacity(1024);
@@ -248,13 +217,6 @@ pub fn end_marker(name: &str) -> String {
 }
 
 /// 把一个语义段包成标记块
-///
-/// # 参数
-/// * `name` - 块名（`[a-z0-9_]`）
-/// * `inner` - 块内 Markdown；不以换行结尾时会补一个
-///
-/// # 返回值
-/// `begin 行 + 块内 + end 行`，以换行结尾
 pub fn render_block(name: &str, inner: &str) -> String {
     let mut out = String::with_capacity(inner.len() + 128);
     out.push_str(&begin_marker(name));
@@ -284,18 +246,6 @@ struct BlockSpan {
     end_end: usize,
 }
 
-/// 扫描文本里所有配对的标记块
-///
-/// # 参数
-/// * `text` - 待扫描文本
-///
-/// # 返回值
-/// 按出现顺序排列的块区间
-///
-/// # 错误
-/// 出现嵌套、孤立 `end`、`begin`/`end` 名字不一致、或有 `begin` 无 `end` 时报错。
-/// 这些状态只可能来自"用户手工删了半个标记"或"生成逻辑有 bug"，两种情况下**继续
-/// 写都有风险**：替换会切错区间，追加会产生同名重复块。交给人来判断。
 fn find_blocks(text: &str) -> Result<Vec<BlockSpan>, String> {
     let mut spans = Vec::new();
     let mut open: Option<(String, usize, usize)> = None;
@@ -359,13 +309,6 @@ fn marker_name(line: &str, prefix: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// 切出 frontmatter 内文与正文
-///
-/// # 参数
-/// * `text` - 完整文档
-///
-/// # 返回值
-/// `(frontmatter 内文, 正文)`；没有 frontmatter 时返回 `(None, text)`
 fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
     let rest = match text
         .strip_prefix("---\n")
@@ -386,15 +329,6 @@ fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
 }
 
 /// 解析生成的文档里的块，并校验块名唯一
-///
-/// # 参数
-/// * `body` - 文档正文（frontmatter 之后）
-///
-/// # 返回值
-/// `(块名, 块内文本)`，按文档内顺序
-///
-/// # 错误
-/// 没有块、标记不配对、块名重复
 fn parse_doc_blocks(body: &str) -> Result<Vec<(String, &str)>, String> {
     let spans = find_blocks(body)?;
     if spans.is_empty() {
@@ -433,18 +367,6 @@ fn parse_doc_blocks(body: &str) -> Result<Vec<(String, &str)>, String> {
 /// - frontmatter 按 key 合并（见 [`merge_frontmatter`]）。
 ///
 /// 块外的字节（块间空隙、文件末尾）在任何分支下都逐字节保留。
-///
-/// # 参数
-/// * `existing` - 旧文件全文
-/// * `doc_frontmatter` - 生成文档的 frontmatter 内文
-/// * `doc_blocks` - 生成文档的块，顺序即目标顺序
-/// * `path` - 目标路径（仅用于报错时指认文件）
-///
-/// # 返回值
-/// `(合并后的全文, 块级明细)`
-///
-/// # 错误
-/// 旧文件的标记不配对，或两边的 `readflow_id` 不一致时返回错误
 fn merge_into_existing(
     existing: &str,
     doc_frontmatter: &str,
@@ -524,14 +446,6 @@ fn merge_into_existing(
 ///
 /// 首次投影（旧文件不存在）时 `existing` 为空串，没有身份可比，直接放行；
 /// 一旦文件已存在，两边都必须带 `readflow_id` 且相等。
-///
-/// # 参数
-/// * `existing` - 旧文件 frontmatter 内文（文件不存在时为空串）
-/// * `incoming` - 生成文档 frontmatter 内文
-/// * `path` - 目标路径（仅用于报错文案）
-///
-/// # 错误
-/// 旧文件已存在但两边 `readflow_id` 缺失或不相等时返回错误，附带两个 ID 与文件路径
 fn assert_same_identity(existing: &str, incoming: &str, path: &Path) -> Result<(), String> {
     if existing.is_empty() {
         return Ok(());
@@ -551,12 +465,6 @@ fn assert_same_identity(existing: &str, incoming: &str, path: &Path) -> Result<(
 }
 
 /// 从 frontmatter 内文里取出 `readflow_id` 的值（去引号与首尾空白）
-///
-/// # 参数
-/// * `fm` - frontmatter 内文
-///
-/// # 返回值
-/// 取到时的裸值（如 `report:research-daily:2026-11-01`）；没有该键时 `None`
 fn readflow_id_of(fm: &str) -> Option<String> {
     let (_, lines) = frontmatter_entries(fm)
         .into_iter()
@@ -586,13 +494,6 @@ fn append_block(body: &mut String, name: &str, inner: &str) {
 /// "用户也拥有"的一侧。所以只覆盖机器认识的那几个键，其余原样、原位保留。
 ///
 /// 键顺序：先机器键（顺序固定，便于 diff），再用户独有键（保持其在旧文件里的相对顺序）。
-///
-/// # 参数
-/// * `existing` - 旧文件的 frontmatter 内文（可能为 `None`）
-/// * `machine` - 生成的 frontmatter 内文
-///
-/// # 返回值
-/// 合并后的 frontmatter 内文（每行以换行结尾）
 fn merge_frontmatter(existing: Option<&str>, machine: &str) -> String {
     let machine_entries = frontmatter_entries(machine);
     let existing_entries = existing.map(frontmatter_entries).unwrap_or_default();
@@ -623,12 +524,6 @@ fn push_lines(out: &mut String, lines: &[String]) {
 ///
 /// 支持续行：以空格/制表符/`-` 开头的行归入上一个键（嵌套 map 与列表都这样表示），
 /// 这样 `tags:\n  - a` 这类写法不会在合并时被拆散。空行忽略。
-///
-/// # 参数
-/// * `fm` - frontmatter 内文
-///
-/// # 返回值
-/// 按出现顺序排列的键值表
 fn frontmatter_entries(fm: &str) -> Vec<(String, Vec<String>)> {
     let mut entries: Vec<(String, Vec<String>)> = Vec::new();
     for line in fm.lines() {
@@ -660,13 +555,6 @@ fn frontmatter_entries(fm: &str) -> Vec<(String, Vec<String>)> {
 /// 被同步工具/插件当成删除并传播出去。临时文件用 `.<文件名>.tmp` 前缀而非 `.tmp`
 /// 后缀，是为了让用户一眼看出这是工具临时文件、且在按扩展名过滤的工具里不会被当成
 /// 待导入的笔记。
-///
-/// # 参数
-/// * `path` - 目标文件
-/// * `content` - 完整内容
-///
-/// # 错误
-/// 父目录不可创建、临时文件不可写、rename 失败（失败时会清理临时文件，不留残骸）
 fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     let parent = path
         .parent()

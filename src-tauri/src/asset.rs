@@ -92,11 +92,6 @@ fn rel_of_uri(uri: &tauri::http::Uri) -> Option<String> {
     Some(decoded.replace('\\', "/"))
 }
 
-/// 读一张图片
-///
-/// # 返回值
-/// * `Ok((mime, bytes))` - 可以返回给 WebView
-/// * `Err(msg)` - 拒绝原因（写进响应体，方便排查，不泄露绝对路径）
 async fn read_asset(root: &Path, rel: &str) -> Result<(&'static str, Vec<u8>), String> {
     let abs = notes::safe_join(root, rel)?;
     let ext = abs

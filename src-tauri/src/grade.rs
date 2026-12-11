@@ -158,12 +158,6 @@ pub struct RuleHit {
 /// 只放四类信号，全是"一眼能确认"的：交易所/证监会域名、公告的固定开头、
 /// 转载的固定措辞、雪球这类 UGC 平台。**故意不做**的：按媒体名判断官方
 /// （财新是新闻还是评论，标题看不出来），按语气猜（"据传"可能是真的公告）。
-///
-/// # 参数
-/// * `link` - 文章链接
-/// * `title` - 标题
-/// * `source_name` - 来源名（手动收录 / 本机资料会带）
-/// * `body_head` - 正文前若干字（找公告开头与转载措辞）
 pub fn rule_grade(link: &str, title: &str, source_name: &str, body_head: &str) -> Option<RuleHit> {
     let link_l = link.to_ascii_lowercase();
     let title_t = title.trim();
@@ -254,17 +248,8 @@ pub fn rule_grade(link: &str, title: &str, source_name: &str, body_head: &str) -
 /// 都没有才落模型的判断。模型的判断走 [`set_ai`]，那条 SQL 自带
 /// `WHERE decided_by = 'ai'`，所以即使并发重抽也覆盖不掉人工的档。
 ///
-/// # 参数
-/// * `link` / `title` / `source_name` / `body_head` - 规则判定的输入（正文只取开头）
-/// * `ai_grade` - 模型给的档（`None` = 未判定）
-/// * `ai_reason` - 模型的理由（可空）
-/// * `model` - 抽取所用模型标识
-///
 /// # 返回
 /// 最终生效的档；未判定时返回 `None`
-///
-/// # 错误
-/// 数据库故障。调用方只记日志——档位写不进去不影响事件入库
 pub async fn judge_after_extract(
     pool: &SqlitePool,
     article_id: i64,

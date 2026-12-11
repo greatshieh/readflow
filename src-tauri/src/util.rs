@@ -8,12 +8,6 @@
 ///
 /// 覆盖 `< > & " '` 及控制字符（U+0000–U+001F，除合法空白外），
 /// 防止证据/来源文本中的标签或脚本片段破坏文档结构或被浏览器执行。
-///
-/// # 参数
-/// * `s` - 待转义的原始字符串
-///
-/// # 返回值
-/// 可安全嵌入 HTML 的文本
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -35,12 +29,6 @@ pub fn html_escape(s: &str) -> String {
 ///
 /// 来源链接来自 RSS 的 `link` 字段，可能是 `javascript:`、`data:` 等危险 scheme；
 /// 仅当以 `http://` 或 `https://` 开头时才原样返回，否则回退到 `#`（noop）。
-///
-/// # 参数
-/// * `url` - 原始 URL 字符串
-///
-/// # 返回值
-/// 安全 URL；不安全时返回 `"#"`
 pub fn sanitize_url(url: &str) -> String {
     let t = url.trim();
     if t.starts_with("http://") || t.starts_with("https://") {

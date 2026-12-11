@@ -47,18 +47,6 @@ const DEFAULT_EXPORT_FOLDER: &str = "ReadFlow";
 ///
 /// 流程：读文章 → 读来源名 → 读导出设置 → 转换原文（与可选译文）→ 拼装 Markdown
 /// （原文恒有、译文可选）→ 在 `Vault/导出目录` 下创建 `.md` 文件 → 返回成功消息。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-///
-/// # 返回值
-/// 成功时返回人类可读的提示（含相对路径）；失败返回错误字符串
-///
-/// # 错误
-/// 文章不存在、Vault 路径未配置或不存在、目录不可写、文件写入失败时返回错误信息；
-/// 目标位置已存在一篇**不是 Readflow 生成**的同名笔记（没有我们的标记块）时也会报错
-/// 并拒写——那种情况下覆盖等于删掉用户自己的笔记，宁可不导出。
 pub async fn export_to_vault(pool: &SqlitePool, article_id: i64) -> Result<String, String> {
     // 1. 读取文章本体（含正文 HTML 与 AI 产物）；缺失即视为非法 ID
     let article = Article::get_by_id(pool, article_id)
@@ -141,15 +129,6 @@ pub async fn export_to_vault(pool: &SqlitePool, article_id: i64) -> Result<Strin
 /// 存在性 + 内容是否为空），将来判断"要不要写"就容易读错一边。省略后如果用户后来
 /// 有了摘要，投影会把 `summary` 块追加到文件末尾——顺序上排在 `translation` 之后，
 /// 这是"追加到末尾"这条通用规则的可接受代价（已知，不值得为它开特例）。
-///
-/// # 参数
-/// * `article` - 文章数据
-/// * `source` - 来源名（已查得或回退值）
-/// * `orig_md` - 原文 Markdown（恒有，content 回退 summary 后得到）
-/// * `trans_md` - 译文 Markdown（可选：仅当开启译文开关且文章已有译文时传入）
-///
-/// # 返回值
-/// 完整的 `.md` 文件字符串（带标记，不是最终落盘字节——落盘要经投影合并）
 fn build_markdown(article: &Article, source: &str, orig_md: &str, trans_md: Option<&str>) -> String {
     let frontmatter = build_frontmatter(article, source);
     let blocks = build_blocks(article.ai_summary.as_deref(), orig_md, trans_md);
@@ -165,13 +144,6 @@ fn build_markdown(article: &Article, source: &str, orig_md: &str, trans_md: Opti
 /// 值统一用双引号包裹，规避标题/链接里的冒号、井号被误判为 YAML 语法。
 /// `readflow_id` 放首位：它是"这篇笔记对应数据库哪一行"的唯一锚点，投影与将来可能的
 /// 反向查找都靠它，**不靠文件名**（用户改名是日常操作）。
-///
-/// # 参数
-/// * `article` - 文章数据
-/// * `source` - 来源名（已查得或回退值）
-///
-/// # 返回值
-/// 可直接交给 [`projection::assemble`] 的 frontmatter 内文
 fn build_frontmatter(article: &Article, source: &str) -> String {
     let mut fm = String::new();
     fm.push_str(&format!("readflow_id: article:{}\n", article.id));
@@ -194,14 +166,6 @@ fn build_frontmatter(article: &Article, source: &str) -> String {
 }
 
 /// 文章的块清单（按文件内顺序）
-///
-/// # 参数
-/// * `ai_summary` - AI 摘要；空或 `None` 时**连 `summary` 块带标记一起省略**
-/// * `orig_md` - 原文 Markdown（恒有，`content` 块必出）
-/// * `trans_md` - 译文 Markdown（可选，非空时才出 `translation` 块）
-///
-/// # 返回值
-/// `(块名, 块内 Markdown)`；块名与顺序固定，缺的块直接不出现
 fn build_blocks(
     ai_summary: Option<&str>,
     orig_md: &str,
@@ -234,12 +198,6 @@ fn build_blocks(
 /// 把字符串转成 YAML 安全的双引号字面量
 ///
 /// 转义反斜杠与双引号（其余字符保留），再裹一层双引号，避免值里出现冒号/井号破坏 frontmatter。
-///
-/// # 参数
-/// * `s` - 原始值
-///
-/// # 返回值
-/// 包裹后的字面量，例如 `标题: "Hello: World"`
 fn yaml_str(s: &str) -> String {
     let escaped = s.replace('\\', "\\\\").replace('"', "'");
     format!("\"{}\"", escaped)
@@ -249,12 +207,6 @@ fn yaml_str(s: &str) -> String {
 ///
 /// 替换各平台文件系统禁止的字符（`/ \ : * ? " < > |`）为下划线，换行/制表转空格，
 /// 末尾去空白，超长截断到 120 字符；结果为空时回退为 `untitled`。
-///
-/// # 参数
-/// * `name` - 原始标题
-///
-/// # 返回值
-/// 可用的文件名主体（不含扩展名）
 fn sanitize_filename(name: &str) -> String {
     let replaced: String = name
         .chars()
@@ -279,12 +231,6 @@ fn sanitize_filename(name: &str) -> String {
 /// （`h1-6 / p / div / blockquote / ul / ol / li / pre / br / hr`）与行内标签
 /// （`a / img / strong / em / code / del`）做对应 Markdown 转换，其余标签递归其子节点、
 /// 丢弃标签本身只保留文本。转换后压缩多余空行，保证笔记可读。
-///
-/// # 参数
-/// * `html` - 后端清洗后的 HTML 正文片段
-///
-/// # 返回值
-/// 对应的 Markdown 文本（可能为空，调用方已做回退）
 pub fn html_to_markdown(html: &str) -> String {
     if html.trim().is_empty() {
         return String::new();
@@ -439,11 +385,6 @@ impl<'a> Parser<'a> {
     ///
     /// `ordered` 表示当前是否处于 `<ol>` 上下文，用于给 `li` 生成 `1.` 序号（否则 `-`）。
     /// 文本段先解码 HTML 实体再追加到 `out`。
-    ///
-    /// # 参数
-    /// * `out` - 输出缓冲
-    /// * `stop` - 遇到同名闭合标签即结束（当前元素的结束边界）
-    /// * `ordered` - 当前列表是否为有序列表
     fn parse_children(&mut self, out: &mut String, stop: Option<&str>, ordered: bool) {
         let mut li_index = 0usize;
         loop {
@@ -628,12 +569,6 @@ fn emit_void(name: &str, attrs: &HashMap<String, String>, out: &mut String) {
 ///
 /// 覆盖导出场景常见的 `&amp; &lt; &gt; &quot; &apos; &nbsp;` 以及 `&#NN;` / `&#xHH;` 数值实体；
 /// 无法识别的实体原样保留，避免把畸形转义吞掉。
-///
-/// # 参数
-/// * `s` - 含实体的文本段
-///
-/// # 返回值
-/// 解码后的文本
 fn decode_entities(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
@@ -682,9 +617,6 @@ fn map_entity(ent: &str) -> Option<String> {
 }
 
 /// 压缩 Markdown 中过多的连续空行（3 行及以上压成 2 行），并去除行尾空白
-///
-/// # 参数
-/// * `text` - 待清理文本（原地修改）
 fn clean_blank_lines(text: &mut String) {
     let mut result = String::with_capacity(text.len());
     let mut blank = 0usize;

@@ -221,10 +221,6 @@ fn row_to_thesis(r: &sqlx::sqlite::SqliteRow) -> Thesis {
 
 /// 列出论点
 ///
-/// # 参数
-/// - `status`：按状态筛选，`None`/`"all"` 表示不过滤（归档态默认隐藏，除非显式要归档）
-/// - `entity_id`：按标的筛选
-///
 /// # 排序
 /// 观察中的在前（它们需要持续跟进），其次按更新时间倒序。
 /// 已归档的永远排最后——归档的语义就是"暂时不用看"。
@@ -367,13 +363,6 @@ pub async fn get_detail(pool: &SqlitePool, id: i64) -> Result<ThesisDetail, Stri
 }
 
 /// 把一条论点组装成一页 markdown（「组装」出口的取数端）
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `id` - 论点 ID
-///
-/// # 返回值
-/// 一段可直接粘进 Obsidian / Word 的 markdown 原文；论点不存在时返回错误
 ///
 /// # 为什么拼接放在后端
 /// 章节顺序、引用写法、日期截断都是**内容格式**，不是渲染。前端的
@@ -645,9 +634,6 @@ pub async fn create(pool: &SqlitePool, input: NewThesis) -> Result<i64, String> 
 /// 只对**真正变化的字段**写变更记录。全量写会让历史里塞满"3 → 3"的噪声，
 /// 把真正的判断变化淹掉。
 ///
-/// # 参数
-/// - `patch`：各字段 `None` 表示不改
-///
 /// # 返回
 /// 无（成功即返回）。论点不存在时报错。
 pub async fn update(pool: &SqlitePool, id: i64, patch: ThesisPatch) -> Result<(), String> {
@@ -918,15 +904,9 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
 /// 用 `NULLIF(...,'')` 而不是裸 `COALESCE`：空串也该跳到下一档（`feeds.name` 为空的
 /// 脏数据是存在的）。`LEFT JOIN feeds` 是为了"文章还在但 feed 行缺失"时不报错。
 ///
-/// # 参数
-/// * `article_id` - 文章 ID
-///
 /// # 返回
 /// `Some((来源名, 发布日期))`；文章已不存在时 `None`。
 /// `published_at` 为空串表示该文章没有发布时间（这类文章在清理时天然被保留）。
-///
-/// # 错误
-/// 查询失败时返回错误信息
 async fn load_source_identity(
     pool: &SqlitePool,
     article_id: i64,
@@ -958,15 +938,6 @@ async fn load_source_identity(
 /// 文章查不到时（`identity` 为 `None`）仍要写行，只是 `article_id` 写 NULL、
 /// 两个文本列写空串（状态②）。**不能跳过**：跳过会让它永远停在"待回填"，
 /// 每次启动都白扫一遍，且无法区分"没跑过"与"跑过但当时就丢了"。
-///
-/// # 参数
-/// * `evidence_id` - 证据行 ID
-/// * `article_id` - `load_snapshot` 给出的文章 ID（可空）
-/// * `identity` - `load_source_identity` 的结果
-///
-/// # 错误
-/// 写入失败时返回错误信息——**不吞**。吞掉错误的后果是"表建了但一直是空的"，
-/// 而表面上一切正常。
 async fn write_source_identity(
     pool: &SqlitePool,
     evidence_id: i64,

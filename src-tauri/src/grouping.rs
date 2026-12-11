@@ -62,14 +62,6 @@ struct FeedRow {
 
 /// 从订阅源 URL 推断「来源标识」
 ///
-/// # 参数
-/// * `url` - 订阅源 URL，支持四种形态：`rsshub://` 路由、配置实例下的地址、
-///   任意 RSSHub 实例地址、普通 http(s) 地址
-/// * `rsshub_base` - 设置项 `rsshub_base_url` 的值（未配置时传空串）
-///
-/// # 返回值
-/// 小写的来源标识（域名 / RSSHub 平台名）；无法解析时返回 `None`
-///
 /// # 判定顺序
 /// 1. `rsshub://<路由>` —— 取路由第一段；
 /// 2. 以配置的实例地址开头 —— 剥掉实例前缀后取路由第一段（兼容实例带路径前缀的情形）；
@@ -118,10 +110,6 @@ pub fn source_key(url: &str, rsshub_base: &str) -> Option<String> {
     }
 }
 
-/// 取路径的第一段并转小写，空串返回 `None`
-///
-/// # 参数
-/// * `rest` - 待切分的路径片段（首位斜杠可有可无）
 fn first_segment(rest: &str) -> Option<String> {
     let segment = rest.trim_start_matches('/').split('/').next().unwrap_or("").trim();
     if segment.is_empty() {
@@ -135,9 +123,6 @@ fn first_segment(rest: &str) -> Option<String> {
 ///
 /// 以空白与常见分隔符切分（`WIRED - AI` → `["WIRED", "AI"]`），
 /// 空词直接丢弃，避免连续分隔符产生的前缀误判。
-///
-/// # 参数
-/// * `name` - 订阅源名称
 fn tokenize(name: &str) -> Vec<String> {
     name.split(|c: char| c.is_whitespace() || c == '-' || c == '·' || c == '|' || c == '—')
         .filter(|t| !t.is_empty())
@@ -146,13 +131,6 @@ fn tokenize(name: &str) -> Vec<String> {
 }
 
 /// 计算分组名：组内源名的公共前缀优先，取不到则退回来源 key
-///
-/// # 参数
-/// * `members` - 同属一个来源的全部订阅源（顺序需稳定，调用方按 id 升序给出）
-/// * `key` - 该来源的来源标识，作为兜底名称
-///
-/// # 返回值
-/// 分组名。公共前缀不足 3 个字符时同样退回 `key`，避免产出 `a`、`AI` 之类的碎片名
 ///
 /// # 为什么按"词"而不是按"字符"取前缀
 /// 按字符取会把 `WIRED - AI` 与 `Wired` 的共同前缀算成 `WIRE` 这类半截词；
@@ -206,9 +184,6 @@ fn group_name(members: &[FeedRow], key: &str) -> String {
 }
 
 /// 读取全部订阅源（按 id 升序，保证分组命名可复现）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 async fn load_feeds(pool: &SqlitePool) -> Result<Vec<FeedRow>, String> {
     sqlx::query_as::<_, FeedRow>("SELECT id, name, url, folder_id FROM feeds ORDER BY id ASC")
         .fetch_all(pool)
@@ -217,9 +192,6 @@ async fn load_feeds(pool: &SqlitePool) -> Result<Vec<FeedRow>, String> {
 }
 
 /// 取下一个可用的文件夹排序位（当前最大 position + 1）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 async fn next_position(pool: &SqlitePool) -> Result<i64, String> {
     sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(position), -1) + 1 FROM folders")
         .fetch_one(pool)
@@ -231,15 +203,6 @@ async fn next_position(pool: &SqlitePool) -> Result<i64, String> {
 ///
 /// 复用同名文件夹是"自动分组不与用户手工分组打架"的关键：
 /// 用户若已手工建了名为「WIRED」的分组，自动分组会直接归入它，而不是再建一个同名组。
-///
-/// # 参数
-/// * `name` - 目标分组名
-///
-/// # 返回值
-/// 文件夹 ID（已存在时为既有 ID）
-///
-/// # 错误
-/// 查询或写入失败时返回错误信息
 async fn find_or_create_folder(pool: &SqlitePool, name: &str) -> Result<i64, String> {
     let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM folders WHERE name = ? LIMIT 1")
         .bind(name)
@@ -257,17 +220,6 @@ async fn find_or_create_folder(pool: &SqlitePool, name: &str) -> Result<i64, Str
 ///
 /// 在 [`crate::feeds_add`] 把新源落库之后调用：若该来源在库中已有其它源
 /// （即达到 [`MIN_FEEDS_PER_GROUP`]），就把新源归入对应的分组文件夹。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `feed_id` - 刚入库的订阅源 ID
-/// * `url` - 该订阅源的 URL
-///
-/// # 返回值
-/// 归组成功时返回分组名；未达阈值或无法判定来源时返回 `None`
-///
-/// # 错误
-/// 读取设置、查询或写入失败时返回错误信息
 pub async fn assign_source_group(
     pool: &SqlitePool,
     feed_id: i64,
@@ -297,19 +249,10 @@ pub async fn assign_source_group(
 
 /// 一键整理存量订阅源：把同来源且尚未分组的源归入自动分组
 ///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 新建分组数、归入的源数与涉及的分组名
-///
 /// # 行为约定
 /// - 只处理 `folder_id = 0`（未分类）的源，**不动**用户已手工归类到任何文件夹的源；
 /// - 分组名已存在时复用，不重复创建；
 /// - 组内若没有任何"未分类"的源，则连分组都不创建，避免留下空分组。
-///
-/// # 错误
-/// 读取设置、查询或写入失败时返回错误信息
 pub async fn auto_group(pool: &SqlitePool) -> Result<GroupResult, String> {
     let base = Setting::get(pool, "rsshub_base_url").await?.unwrap_or_default();
 

@@ -27,12 +27,6 @@ pub fn status_from_stop(stop: &str) -> &'static str {
     }
 }
 
-/// 开始一次 trace
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `trace_id` - 本次运行的唯一标识（UUID）
-/// * `question` - 用户问题原文
 pub async fn start(pool: &SqlitePool, trace_id: &str, question: &str) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO agent_traces (trace_id, status, question) VALUES (?, 'running', ?)",
@@ -88,14 +82,6 @@ pub async fn record_step(pool: &SqlitePool, rec: StepRecord<'_>) -> Result<(), S
     Ok(())
 }
 
-/// 结束一次 trace，写入终态与总量
-///
-/// # 参数
-/// * `trace_id` - 本次运行标识
-/// * `status` - 终态字符串（由 [`status_from_stop`] 归一）
-/// * `steps` - 循环实际执行步数
-/// * `usage` - 累计用量
-/// * `error` - 失败原因；成功时为 `None`
 pub async fn finish(
     pool: &SqlitePool,
     trace_id: &str,

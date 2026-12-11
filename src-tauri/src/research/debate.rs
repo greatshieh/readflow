@@ -672,17 +672,6 @@ fn verdict_line(j: &Judgement) -> String {
     format!("{} 条假设剩 {} 条站着", j.legs_total, j.legs_left)
 }
 
-/// 执行一次三席审查
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `provider` - 已装配的 AI 提供商
-/// * `thesis_id` - 论点 ID
-///
-/// # 错误
-/// 论点不存在、素材为空、任一席模型调用失败或输出无法解析。
-/// **任一席失败都不返回半成品**：只有裁决没有立论，或只有立论没有裁决，
-/// 都不是"审查结果"，当结论给用户会被误读成"审过了"。
 pub async fn run(
     pool: &SqlitePool,
     provider: &AIProvider,

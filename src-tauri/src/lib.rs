@@ -564,13 +564,6 @@ pub fn run() {
 
 // ─── Feed Commands ─────────────────────────────────────────────────────────────
 
-/// 获取所有订阅源列表
-///
-/// # 返回值
-/// 全部订阅源（按名称排序，不含分页）
-///
-/// # 错误
-/// 数据库连接失败或查询失败时返回错误信息
 #[tauri::command]
 async fn feeds_list() -> Result<Vec<Feed>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -591,20 +584,6 @@ async fn feeds_list() -> Result<Vec<Feed>, String> {
 /// 之所以不在命令内同步等待抓取：一次 `fetch_feed` 最坏要耗尽 30 秒超时，
 /// 期间前端列表既没有新条目也没有任何反馈，用户会误以为添加失败
 /// （只有等下一次手动刷新 `loadFeeds()` 才看得到）。先落库能让新源即时可见。
-///
-/// # 参数
-/// * `name` - 订阅源名称（可为空，此时自动抓取）
-/// * `url` - RSS/Atom URL，或 RSSHub 路由
-/// * `folder_id` - 所属文件夹 ID（0 表示未分类）
-///
-/// # 返回值
-/// 新订阅源的 ID
-///
-/// # 错误
-/// URL 为空、与已有订阅源重复（违反 UNIQUE 约束）或数据库写入失败时返回错误信息
-///
-/// # 副作用
-/// 传入裸路由时会探测 RSSHub 实例（可能在数秒内返回），并可能把选中的实例写回设置。
 ///
 /// # 注意
 /// 图标（`icon`）在添加时先落一个兜底值（源站点根路径的 `/favicon.ico`，见
@@ -692,12 +671,6 @@ async fn feeds_add(
 /// 切分规则**复用 [`crate::rsshub::split_host_path`]**（同一套"去协议 / userinfo /
 /// 端口 / `www.`"逻辑，主机名按规范转小写），避免分组模块与本模块各维护一份、
 /// 将来对畸形 URL 的判定口径漂移。
-///
-/// # 参数
-/// * `url` - 订阅源完整 URL
-///
-/// # 返回值
-/// 形如 `example.com` 的短名称；解析失败时返回原 URL
 fn domain_fallback_name(url: &str) -> String {
     crate::rsshub::host_of(url).unwrap_or_else(|| url.to_string())
 }
@@ -705,12 +678,6 @@ fn domain_fallback_name(url: &str) -> String {
 /// 删除订阅源
 ///
 /// 级联删除该源下的所有文章（依赖 `feeds` → `articles` 的外键 ON DELETE CASCADE）
-///
-/// # 参数
-/// * `id` - 订阅源 ID
-///
-/// # 错误
-/// 数据库删除失败时返回错误信息
 #[tauri::command]
 async fn feeds_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -720,15 +687,6 @@ async fn feeds_delete(id: i64) -> Result<(), String> {
 /// 批量删除订阅源（订阅栏多选模式）
 ///
 /// 单事务执行：要么全部删除，要么一条都不动。级联清理与 [`feeds_delete`] 一致。
-///
-/// # 参数
-/// * `ids` - 订阅源 ID 列表
-///
-/// # 返回值
-/// 实际删除的条数（不存在的 ID 不计入）
-///
-/// # 错误
-/// 任一删除失败时整体回滚并返回错误信息
 #[tauri::command]
 async fn feeds_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -736,16 +694,6 @@ async fn feeds_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
 }
 
 /// 批量把订阅源移动到指定文件夹（订阅栏多选模式）
-///
-/// # 参数
-/// * `ids` - 订阅源 ID 列表
-/// * `folder_id` - 目标文件夹 ID（0 表示移出、归入"未分类"）
-///
-/// # 返回值
-/// 实际更新的条数
-///
-/// # 错误
-/// 任一写入失败时整体回滚并返回错误信息
 #[tauri::command]
 async fn feeds_batch_set_folder(ids: Vec<i64>, folder_id: i64) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -756,17 +704,6 @@ async fn feeds_batch_set_folder(ids: Vec<i64>, folder_id: i64) -> Result<i64, St
 ///
 /// 链接变更时会解锁一次后台抓取，把新地址的真实标题、图标与文章拉回来；
 /// 链接未变则只落库，不制造无谓的网络往返。
-///
-/// # 参数
-/// * `app` - AppHandle，供后台抓取完成后广播 `feed-updated`
-/// * `id` - 订阅源 ID
-/// * `url` - 订阅源链接（支持裸 RSSHub 路由，见 [`normalize_feed_url`]）
-/// * `name` - 新的名称；留空表示保持原名
-/// * `folder_id` - 新的所属文件夹 ID（0 表示移出文件夹、归入"未分类"）
-///
-/// # 错误
-/// - 链接为空
-/// - 链接与其它订阅源重复（由 [`Feed::update`] 翻译成可读提示）
 ///
 /// # 已抓取文章
 /// 保留不变：旧文章按 `UNIQUE(feed_id, guid)` 留在原源下，新地址的文章去重追加，
@@ -821,27 +758,6 @@ async fn feeds_update(
 ///   按候选清单探测出可用实例，再拼成完整 URL。
 ///
 /// 新增订阅与修改链接共用本函数，保证同一输入在两处的落库结果一致。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（读写设置项 `rsshub_base_url`）
-/// * `url` - 用户输入的原始地址或路由
-///
-/// # 返回值
-/// 规范化后的完整 URL
-///
-/// # 副作用
-/// - 完整 URL 且落在已知 RSSHub 实例上时，发起一次路由探测；
-/// - 裸路由场景下会发起实例探测请求（带进程内缓存，通常只探测一次），
-///   并在选中实例与当前设置不同时把结果写回 `rsshub_base_url`——
-///   这样「设置 → 常规」里显示的实例就是实际在用的那个，不必让用户自己排查。
-///
-/// # 错误
-/// - 输入为空；
-/// - **路由本身跑不了**：实例明确回答"这条路由不可用"
-///   （需要浏览器渲染 / 路由不存在）。这类问题换实例也一样，
-///   让订阅落库只会变成一个永远抓不到内容的空源，所以当场拒绝并给出原因。
-///   注意：**"未配置实例地址"不是错误**，缺省时会回退到官方实例 `rsshub.app`；
-///   **"实例探测不通"也不是错误**——那往往只是本地断网，拒绝添加反而挡住用户。
 async fn normalize_feed_url(pool: &sqlx::SqlitePool, url: &str) -> Result<String, String> {
     let url = url.trim();
     if url.is_empty() {
@@ -884,19 +800,6 @@ async fn normalize_feed_url(pool: &sqlx::SqlitePool, url: &str) -> Result<String
 /// 「新增订阅」与「修改链接」共用这一条链路——两者都是"地址已落库、需要把该地址的
 /// 真实信息拉回来"的场景。刻意用 `tokio::spawn` 而非 `await`：命令必须立即返回，
 /// 网络结果异步回填（同步等待会让 UI 卡满整个 30s 超时）。
-///
-/// # 参数
-/// * `app` - AppHandle，用于广播 `feed-updated`
-/// * `pool` - 数据库连接池
-/// * `id` - 订阅源 ID
-/// * `url` - 待抓取的订阅源地址
-/// * `name` - 落库时的名称（同时作为文章所属源名写入）
-/// * `resolve_name` - 是否允许用抓回的真实标题覆盖名称（用户手填过名称时为 `false`）
-///
-/// # 副作用
-/// - 成功：回写名称 / 图标 / 文章 / 未读数，并广播 `feed-updated`
-/// - 失败：广播带 `error` 的 `feed-updated`，让前端提示"链接可能填错了"——
-///   这是修改链接场景下用户唯一可见的反馈
 fn spawn_feed_backfill(
     app: tauri::AppHandle,
     pool: sqlx::SqlitePool,
@@ -1004,13 +907,6 @@ fn spawn_feed_backfill(
 }
 
 /// 把订阅源移动到指定文件夹（folder_id=0 表示移出、归入"未分类"）
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID
-/// * `folder_id` - 目标文件夹 ID
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_set_folder(feed_id: i64, folder_id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1018,35 +914,18 @@ async fn feeds_set_folder(feed_id: i64, folder_id: i64) -> Result<(), String> {
 }
 
 /// 列出全部文件夹（侧边栏分组用）
-///
-/// # 返回值
-/// 文件夹列表（按 position、id 升序）
 #[tauri::command]
 async fn folders_list() -> Result<Vec<Folder>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Folder::list_all(&pool).await
 }
 
-/// 新建文件夹
-///
-/// # 参数
-/// * `name` - 文件夹名称
-/// * `position` - 显示顺序
-///
-/// # 返回值
-/// 新文件夹 ID
 #[tauri::command]
 async fn folders_create(name: String, position: i64) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Folder::create(&pool, &name, position).await
 }
 
-/// 重命名 / 调整文件夹顺序
-///
-/// # 参数
-/// * `id` - 文件夹 ID
-/// * `name` - 新名称
-/// * `position` - 新顺序
 #[tauri::command]
 async fn folders_update(id: i64, name: String, position: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1054,9 +933,6 @@ async fn folders_update(id: i64, name: String, position: i64) -> Result<(), Stri
 }
 
 /// 删除文件夹（其下订阅源自动移回"未分类"）
-///
-/// # 参数
-/// * `id` - 文件夹 ID
 #[tauri::command]
 async fn folders_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1067,12 +943,6 @@ async fn folders_delete(id: i64) -> Result<(), String> {
 ///
 /// 把 URL 指向同一来源（域名 / RSSHub 平台）且达到 2 个的未分类订阅源
 /// 归入以该来源命名的分组；已手工归类到文件夹的源不受影响。详见 [`grouping`]。
-///
-/// # 返回值
-/// 新建分组数、归入的源数与涉及的分组名，供前端提示"整理了几个分组"。
-///
-/// # 错误
-/// 读取设置 / 查询 / 写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_auto_group() -> Result<grouping::GroupResult, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1081,10 +951,6 @@ async fn feeds_auto_group() -> Result<grouping::GroupResult, String> {
 
 // ─── Feed AI 配置命令（配方系统）────────────────────────────────────────────────
 
-/// 列出全部订阅源的 AI 配置
-///
-/// # 返回值
-/// 配置列表，按 feed_id 升序排列
 #[tauri::command]
 async fn feed_ai_configs_list() -> Result<Vec<db::FeedAiConfig>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1094,12 +960,6 @@ async fn feed_ai_configs_list() -> Result<Vec<db::FeedAiConfig>, String> {
 /// 获取单个订阅源的 AI 配置
 ///
 /// 若该源尚未配置，返回空默认值（所有 prompt 字段为空串，language 为 "auto"）。
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID
-///
-/// # 返回值
-/// 配置对象
 #[tauri::command]
 async fn feed_ai_config_get(feed_id: i64) -> Result<db::FeedAiConfig, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1109,12 +969,6 @@ async fn feed_ai_config_get(feed_id: i64) -> Result<db::FeedAiConfig, String> {
 /// 保存（或新建）订阅源的 AI 配置
 ///
 /// 采用 UPSERT 语义：已存在则更新，不存在则插入新行。
-///
-/// # 参数
-/// * `config` - 完整配置对象（`id` 可传 0 表示新建）
-///
-/// # 返回值
-/// 写入后的行 ID
 #[tauri::command]
 async fn feed_ai_config_save(config: db::FeedAiConfig) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1124,9 +978,6 @@ async fn feed_ai_config_save(config: db::FeedAiConfig) -> Result<i64, String> {
 /// 删除订阅源的 AI 配置（恢复到全局默认）
 ///
 /// 行不存在时静默成功（幂等）。
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID
 #[tauri::command]
 async fn feed_ai_config_delete(feed_id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1136,24 +987,12 @@ async fn feed_ai_config_delete(feed_id: i64) -> Result<(), String> {
 // ─── Filter Commands ────────────────────────────────────────────────────────────
 
 /// 列出全部过滤规则（设置页管理用）
-///
-/// # 返回值
-/// 规则列表（按优先级、id 升序）
 #[tauri::command]
 async fn filters_list() -> Result<Vec<FilterRule>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     FilterRule::list_all(&pool).await
 }
 
-/// 新建过滤规则
-///
-/// # 参数
-/// * `name` / `scope` / `scope_id` / `field` / `op` / `value` / `action` / `action_arg`
-///   / `enabled` / `priority`
-/// * `action_arg` - 动作参数，仅 `action = "tag"`（自动打标签）时有意义，存标签名
-///
-/// # 返回值
-/// 新规则 ID
 #[tauri::command]
 async fn filters_create(
     name: String,
@@ -1190,36 +1029,18 @@ async fn filters_update(
     FilterRule::update(&pool, id, &name, &scope, scope_id, &field, &op, &value, &action, &action_arg, enabled, priority).await
 }
 
-/// 删除过滤规则
-///
-/// # 参数
-/// * `id` - 规则 ID
 #[tauri::command]
 async fn filters_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     FilterRule::delete(&pool, id).await
 }
 
-/// 列出某文章的全部高亮片段
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-///
-/// # 返回值
-/// 高亮列表（按起点偏移升序）
 #[tauri::command]
 async fn highlights_list(article_id: i64) -> Result<Vec<Highlight>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Highlight::list_by_article(&pool, article_id).await
 }
 
-/// 新建高亮片段
-///
-/// # 参数
-/// * `article_id` / `text` / `note` / `color` / `start_offset` / `end_offset`
-///
-/// # 返回值
-/// 新高亮 ID
 #[tauri::command]
 async fn highlights_create(
     article_id: i64,
@@ -1233,21 +1054,12 @@ async fn highlights_create(
     Highlight::create(&pool, article_id, &text, &note, &color, start_offset, end_offset).await
 }
 
-/// 更新一条高亮的批注文本
-///
-/// # 参数
-/// * `id` - 高亮 ID
-/// * `note` - 批注正文（空串 = 清空批注，高亮保留）
 #[tauri::command]
 async fn highlights_update_note(id: i64, note: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Highlight::update_note(&pool, id, &note).await
 }
 
-/// 删除高亮片段
-///
-/// # 参数
-/// * `id` - 高亮 ID
 #[tauri::command]
 async fn highlights_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1255,12 +1067,6 @@ async fn highlights_delete(id: i64) -> Result<(), String> {
 }
 
 /// 有批注的文章列表（资料库 → 批注档）
-///
-/// # 参数
-/// * `limit` - 最多返回多少篇；缺省 200（左栏是窄栏，再多也滚不过来）
-///
-/// # 返回值
-/// 按最近一条批注时间倒序的文章摘要（标题 / 来源 / 高亮数 / 带批注数）
 #[tauri::command]
 async fn highlights_annotated_articles(limit: Option<i64>) -> Result<Vec<db::AnnotatedArticle>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1268,9 +1074,6 @@ async fn highlights_annotated_articles(limit: Option<i64>) -> Result<Vec<db::Ann
 }
 
 /// 列出全部标签（含各自文章数）
-///
-/// # 返回值
-/// 标签列表，按名称升序；`article_count` 为该标签下的文章数
 #[tauri::command]
 async fn tags_list() -> Result<Vec<Tag>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1278,13 +1081,6 @@ async fn tags_list() -> Result<Vec<Tag>, String> {
 }
 
 /// 新建标签（同名标签已存在时复用，不报错）
-///
-/// # 参数
-/// * `name` - 标签名（会 trim；空名报错）
-/// * `color` - 颜色（仅新建时生效）
-///
-/// # 返回值
-/// 标签 ID（新建的或既有的）
 #[tauri::command]
 async fn tags_create(name: String, color: String) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1294,11 +1090,6 @@ async fn tags_create(name: String, color: String) -> Result<i64, String> {
 /// 重命名 / 修改标签颜色
 ///
 /// 重命名会同步把引用旧名的过滤规则改指新名（见 [`db::Tag::update`]）。
-///
-/// # 参数
-/// * `id` - 标签 ID
-/// * `name` - 新名称
-/// * `color` - 新颜色
 #[tauri::command]
 async fn tags_update(id: i64, name: String, color: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1308,9 +1099,6 @@ async fn tags_update(id: i64, name: String, color: String) -> Result<(), String>
 /// 删除标签
 ///
 /// 关联行由外键级联删除；引用该标签名的规则会被清空动作参数（规则本身保留）。
-///
-/// # 参数
-/// * `id` - 标签 ID
 #[tauri::command]
 async fn tags_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1318,10 +1106,6 @@ async fn tags_delete(id: i64) -> Result<(), String> {
 }
 
 /// 整组覆盖某篇文章的标签（打标面板提交入口）
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `tag_ids` - 该文章最终应有的标签 ID 集合；传空数组表示清空全部标签
 #[tauri::command]
 async fn article_tags_set(article_id: i64, tag_ids: Vec<i64>) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1329,13 +1113,6 @@ async fn article_tags_set(article_id: i64, tag_ids: Vec<i64>) -> Result<(), Stri
 }
 
 /// 全文搜索文章（标题 / 正文 / 摘要子串匹配，含中文）
-///
-/// # 参数
-/// * `query` - 搜索词
-/// * `limit` - 返回上限
-///
-/// # 返回值
-/// 命中的文章列表（按相关度排序）
 #[tauri::command]
 async fn articles_search(query: String, limit: i64) -> Result<Vec<Article>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1350,19 +1127,6 @@ async fn articles_search(query: String, limit: i64) -> Result<Vec<Article>, Stri
 /// 刻意**不**跑过滤规则（`FilterRule`）：规则的语义是"自动进来的一堆内容里，
 /// 哪些我暂时不想看"（按源、按关键词、按分组自动隐藏）。手动收录是用户主动、
 /// 单条、有意识地把一份材料放进来，再让规则把它藏掉属于净损失。
-///
-/// # 参数
-/// * `title` - 标题（必填）
-/// * `body` - 正文纯文本（必填）
-/// * `link` - 原文链接（可选，不抓取）
-/// * `source_name` - 来源名（可选）
-///
-/// # 返回值
-/// 文章 ID（同内容重复收录时返回既有 ID）
-///
-/// # 错误
-/// 标题 / 正文为空或超长、数据库写入失败时返回错误信息
-/// （评分失败不算错误：文章已经存下，评分是后台可重算的派生数据）
 #[tauri::command]
 async fn articles_create_manual(
     title: String,
@@ -1392,12 +1156,6 @@ async fn articles_create_manual(
 /// 历史数据的 `icon` 列为空（旧版本添加时尚未落图标），在应用启动时由前端调用一次：
 /// 逐个为空图标源推导站点 `/favicon.ico` 地址并写库。只补空值、不覆盖已有图标，
 /// channel 自带的更优图标仍由刷新流程负责。该操作纯本地推导，不发起任何网络请求。
-///
-/// # 返回值
-/// 本次实际回填的订阅源数量
-///
-/// # 错误
-/// 数据库连接、查询或写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_backfill_icons() -> Result<usize, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1427,13 +1185,6 @@ async fn feeds_backfill_icons() -> Result<usize, String> {
 /// **文件的选择与读取都在后端**：先弹系统「打开文件」对话框，用户取消则直接返回；
 /// 选中后由 Rust 读盘、解析并入库。前端不做任何文件操作 —— 与 [`feeds_export_opml`] 对称，
 /// 也免去了把文件内容经 IPC 传一遍的开销。
-///
-/// # 返回值
-/// * `Ok(Some(ids))` - 新插入订阅源的 ID 列表；已存在（URL 重复）的源被自动忽略，不计入
-/// * `Ok(None)` - 用户取消，未做任何改动
-///
-/// # 错误
-/// 读取文件失败、OPML 格式损坏无法解析、或数据库写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_import_opml(app: tauri::AppHandle) -> Result<Option<Vec<i64>>, String> {
     let Some(src) = pick_open_path(&app, "OPML 文件", &["opml", "xml"]).await? else {
@@ -1482,19 +1233,6 @@ const DEFAULT_OPML_FILENAME: &str = "readflow-subscriptions.opml";
 /// 用 [`tokio::sync::oneshot`] 等待对话框的回调结果，而**不用** `blocking_save_file()`：
 /// 命令跑在 tokio 工作线程上，阻塞该线程会挤占异步运行时。回调形式天然非阻塞，
 /// 等待期间运行时仍能调度其它任务。
-///
-/// # 参数
-/// * `app` - 应用句柄，用于取得对话框实例
-/// * `default_name` - 对话框中预填的文件名（用户可改）
-/// * `filter_name` - 文件类型过滤器的显示名（如「OPML 文件」）
-/// * `extensions` - 允许的扩展名，不含点（如 `&["opml"]`）
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 用户选定的绝对路径
-/// * `Ok(None)` - 用户取消；调用方应视为"什么都没发生"，不写盘也不报错
-///
-/// # 错误
-/// 对话框异常关闭（回调未触发即断开），或所选路径无法解析为本地路径时返回错误信息
 async fn pick_save_path(
     app: &tauri::AppHandle,
     default_name: &str,
@@ -1527,18 +1265,6 @@ async fn pick_save_path(
 /// 而**不用** `blocking_pick_file()` —— 命令跑在 tokio 工作线程上，阻塞它会挤占异步运行时。
 ///
 /// 与「另存为」的唯一差别是不设置初始文件名（打开语义下无意义），只挂文件类型过滤器。
-///
-/// # 参数
-/// * `app` - 应用句柄，用于取得对话框实例
-/// * `filter_name` - 文件类型过滤器的显示名（如「SQLite 数据库」）
-/// * `extensions` - 允许的扩展名，不含点（如 `&["db"]`）
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 用户选定的绝对路径
-/// * `Ok(None)` - 用户取消；调用方应视为"什么都没发生"，不读文件也不报错
-///
-/// # 错误
-/// 对话框异常关闭（回调未触发即断开），或所选路径无法解析为本地路径时返回错误信息
 async fn pick_open_path(
     app: &tauri::AppHandle,
     filter_name: &str,
@@ -1607,13 +1333,6 @@ async fn pick_open_paths(
 ///
 /// OPML 的 `category` 属性由**文件夹名**填充（文件夹是本应用唯一的分组语义），
 /// 未归入文件夹的源不写该属性。
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 已写入文件的绝对路径（前端据此提示"已导出到 …"）
-/// * `Ok(None)` - 用户取消，未写任何文件
-///
-/// # 错误
-/// 数据库连接或查询失败、文件写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_export_opml(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let Some(dest) =
@@ -1643,20 +1362,6 @@ async fn feeds_export_opml(app: tauri::AppHandle) -> Result<Option<String>, Stri
 ///
 /// 与 [`feeds_export_opml`] 是同一条通道、同一套语义，只是内容由调用方给定。
 /// 典型用途：导出文章问答的对话记录为 Markdown。
-///
-/// # 参数
-/// * `app` - 应用句柄，用于弹出系统保存对话框
-/// * `default_name` - 对话框中预填的文件名（用户可改）
-/// * `filter_name` - 文件类型过滤器的显示名（如「Markdown 文件」）
-/// * `extensions` - 允许的扩展名，不含点（如 `&["md"]`）
-/// * `content` - 待写入的完整文本
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 已写入文件的绝对路径（前端据此提示"已导出到 …"）
-/// * `Ok(None)` - 用户取消，未写任何文件
-///
-/// # 错误
-/// 对话框异常关闭、路径无法解析或文件写入失败时返回错误信息
 #[tauri::command]
 async fn save_text_file(
     app: tauri::AppHandle,
@@ -1682,13 +1387,6 @@ async fn save_text_file(
 /// 优先复用全局刷新管理器（它持有调度所需的频率与时间戳状态），
 /// 若管理器尚未就绪则退化为一次性直连刷新。
 ///
-/// # 返回值
-/// 本次刷新新增的文章数量
-///
-/// # 错误
-/// 管理器可用时：返回管理器的刷新结果；
-/// 降级路径下：数据库连接失败或源列表读取失败时返回错误信息
-///
 /// # 注意
 /// 无论走哪条路径，刷新过程都会逐源广播 `refresh-progress` 事件，
 /// 前端据此实时更新侧边栏未读数与 n/m 进度；单个源抓取或入库失败只打印日志并继续，
@@ -1713,25 +1411,6 @@ async fn feeds_refresh(app: tauri::AppHandle) -> Result<i64, String> {
 // ─── Article Commands ──────────────────────────────────────────────────────────
 
 /// 获取指定订阅源的文章列表（分页 + 排序）
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID；`null` 表示全部订阅源（统一时间线）
-/// * `tag_id` - 标签 ID；`null` 表示不按标签筛选（可与 `feed_id` 叠加）
-/// * `bookmarked` - `true` 时只返回已收藏的文章（书签视图）；`null` / `false` 均不筛选。
-///   该范围必须在后端过滤——前端每页只有 50 条，收藏散落在上千条历史里时
-///   靠「加载更多」逐步露出既慢又会让 `hasMore` 失真
-/// * `unread` - `true` 时只返回未读的文章（未读视图）；`null` / `false` 均不筛选。
-///   理由同 `bookmarked`：未读同样会散落在上千条历史里
-/// * `sort` - 排序方式：`latest`（默认，最新）/ `score`（重要，按实体评分）/ `title`（名称）；
-///   无法识别的值回退 `latest`，前端无需先做白名单校验
-/// * `limit` - 每页数量
-/// * `offset` - 偏移量
-///
-/// # 返回值
-/// 文章列表，按 `sort` 指定的顺序排列（缺少排序字段的条目排在末尾）；每篇的 `tags` 已挂载
-///
-/// # 错误
-/// 数据库连接或查询失败时返回错误信息
 #[tauri::command]
 async fn articles_list(
     feed_id: Option<i64>,
@@ -1748,17 +1427,6 @@ async fn articles_list(
     Article::list_by_feed(&pool, feed_id, tag_id, bookmarked, unread, sort, limit, offset, user_preference.as_deref()).await
 }
 
-/// 获取文章详情
-///
-/// # 参数
-/// * `id` - 文章 ID
-///
-/// # 返回值
-/// 文章存在时 `Some(article)`；不存在时 `None`（**不视为错误**，
-/// 前端据此渲染空态，而非弹出错误提示）
-///
-/// # 错误
-/// 数据库连接或查询失败时返回错误信息
 #[tauri::command]
 async fn article_get(id: i64) -> Result<Option<Article>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1767,31 +1435,15 @@ async fn article_get(id: i64) -> Result<Option<Article>, String> {
 
 /// 标记文章为已读
 ///
-/// # 参数
-/// * `id` - 文章 ID
-///
 /// # 注意
 /// 此处不同步 `feeds.unread_count`，未读计数由刷新流程末尾的批量重算负责；
 /// 前端的侧边栏数字因此可能存在短暂滞后，直到下次刷新。
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 #[tauri::command]
 async fn article_read(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     Article::mark_as_read(&pool, id).await
 }
 
-/// 切换文章收藏状态
-///
-/// # 参数
-/// * `id` - 文章 ID
-///
-/// # 返回值
-/// 收藏后的状态（true=已收藏，false=已取消）
-///
-/// # 错误
-/// 文章不存在或数据库写入失败时返回错误信息
 #[tauri::command]
 async fn article_bookmark(id: i64) -> Result<bool, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1803,13 +1455,6 @@ async fn article_bookmark(id: i64) -> Result<bool, String> {
 /// 用户点击文章列表中的 👍/👎 按钮时触发，后端将结果写入 `articles.user_preference`。
 /// 该字段参与列表过滤（`user_preference: Option<&str>`），`like` 文章会被**提升排序权重**，
 /// `skip` 文章会被**降权或隐藏**，具体由前端 `viewFilter` 决定展示逻辑。
-///
-/// # 参数
-/// * `id` - 文章 ID
-/// * `preference` - `"like"`（喜欢）/ `"skip"`（跳过）/ `""`（取消标记）
-///
-/// # 错误
-/// 文章不存在、数据库写入失败、或 preference 非法时返回错误信息
 #[tauri::command]
 async fn article_preference_set(id: i64, preference: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1821,16 +1466,6 @@ async fn article_preference_set(id: i64, preference: String) -> Result<(), Strin
 /// 供列表栏顶部「全部已读」按钮使用：单源 / 全部视图的未读数能从前端已有的
 /// `feeds.unread_count` 直接拿到，但**标签视图没有预存数字**（标签横跨所有源），
 /// 只能回后端数一次，否则按钮的计数会退化成"已加载那几页里的未读"。
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID；`null` 表示不限源
-/// * `tag_id` - 标签 ID；`null` 表示不限标签（两者可叠加）
-///
-/// # 返回值
-/// 满足范围的未读文章条数
-///
-/// # 错误
-/// 数据库连接或查询失败时返回错误信息
 #[tauri::command]
 async fn articles_unread_count(feed_id: Option<i64>, tag_id: Option<i64>) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1844,15 +1479,6 @@ async fn articles_unread_count(feed_id: Option<i64>, tag_id: Option<i64>) -> Res
 ///
 /// 详细的导出策略（Vault 路径 / 导出目录 / 译文优先 / frontmatter 结构）见
 /// [`obsidian::export_to_vault`] 文档。
-///
-/// # 参数
-/// * `article_id` - 待导出的文章 ID
-///
-/// # 返回值
-/// 成功时返回人类可读的提示（含相对路径），如 `已导出到 ReadFlow/标题.md`
-///
-/// # 错误
-/// 文章不存在、Vault 路径未配置、目录不可写或写入失败时返回错误信息（字符串）
 #[tauri::command]
 async fn article_export_obsidian(article_id: i64) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1985,13 +1611,6 @@ async fn notes_create(
 ///
 /// 为什么不让前端传整篇内容：`readflow_id` 是笔记索引与批注的稳定身份，
 /// 由前端自己编会让两边各自发明 ID 格式，日后改名 / 移动就对不上。
-///
-/// # 参数
-/// * `title` - 笔记标题（前端默认取问题前 40 字，用户可改）
-/// * `body` - Markdown 正文（问题 / 结论 / 引用）
-///
-/// # 返回值
-/// 新笔记的相对路径
 #[tauri::command]
 async fn notes_save_digest(title: String, body: String) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2002,9 +1621,6 @@ async fn notes_save_digest(title: String, body: String) -> Result<String, String
 ///
 /// 三处必须同步：只改文件名，Obsidian 里的标题还是旧的；只改 H1，列表排序不变。
 /// 索引只改 `rel_path`，行 id 不变——批注与双链都挂在 id 上，删旧建新会断。
-///
-/// # 返回值
-/// 新的相对路径（标题没变时与入参相同）
 #[tauri::command]
 async fn notes_rename(rel_path: String, new_title: String) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2020,15 +1636,6 @@ async fn notes_suggest_title(content: String) -> Result<String, String> {
     notes::suggest_title(&pool, &content).await
 }
 
-/// 保存粘贴 / 拖入的图片到笔记的附件目录
-///
-/// # 参数
-/// * `rel_path` - 当前笔记的相对路径（用来给附件起名，同时确定笔记根目录）
-/// * `file_name` - 原始文件名（只用扩展名，主名由笔记名 + 时间戳生成）
-/// * `data` - 图片字节。走字节而不是路径：剪贴板里的图片没有路径
-///
-/// # 返回值
-/// 附件在笔记根目录下的相对路径（`附件/xxx.png`），前端拼进 `![](<路径>)`
 #[tauri::command]
 async fn notes_save_attachment(
     rel_path: String,
@@ -2100,11 +1707,6 @@ fn is_markdown(path: &std::path::Path) -> bool {
 /// 对话框在 Rust 侧弹出（与 [`pick_open_paths`] 同一条通道）：WebView 弹文件框
 /// 需要 capabilities 授权，而本项目约定对话框类能力只在 Rust 侧调用、不给
 /// WebView 授权。用户取消（未选任何文件）返回空列表。
-///
-/// # 返回值
-/// 逐条导入结果，顺序与所选文件一致（成功带元数据或笔记路径、失败带原因）。
-/// 单文件失败不影响其余文件——没配置笔记目录时 Markdown 逐个报错，同批的
-/// PDF 照常入库。
 #[tauri::command]
 async fn documents_import(app: tauri::AppHandle) -> Result<Vec<documents::ImportResult>, String> {
     let Some(paths) = pick_open_paths(&app, "资料（文档、图片或 Markdown）", IMPORT_EXTS).await?
@@ -2264,13 +1866,6 @@ async fn doc_annotation_delete(id: i64) -> Result<(), String> {
 ///
 /// 见 [`db::Article::set_read`]：写入状态并同步所属订阅源的 `unread_count`，
 /// 使正文工具条的"标记为已读/未读"按钮可以双向切换，且侧边栏未读角标即时更新。
-///
-/// # 参数
-/// * `id` - 文章 ID
-/// * `is_read` - true=标记为已读，false=标记为未读
-///
-/// # 错误
-/// 数据库写入失败或所属源未读数重算失败时返回错误信息
 #[tauri::command]
 async fn article_set_read(id: i64, is_read: bool) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2284,13 +1879,6 @@ async fn article_set_read(id: i64, is_read: bool) -> Result<(), String> {
 ///
 /// **刻意不做参数校验、也不返回内容**：进度不是关键路径，前端静默失败即可；
 /// 越界与非有限值统一由 `set_progress` 内部 clamp，避免边界逻辑在两处各写一遍。
-///
-/// # 参数
-/// * `id` - 文章 ID
-/// * `progress` - 滚动比例，0.0 = 顶部，1.0 = 底部
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息（前端忽略，不打断阅读）
 #[tauri::command]
 async fn article_set_progress(id: i64, progress: f64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2301,17 +1889,6 @@ async fn article_set_progress(id: i64, progress: f64) -> Result<(), String> {
 ///
 /// 见 [`db::Article::mark_all_read`]：按 `feed_id` / `tag_id` 范围一次性置已读，
 /// 并统一重算所有订阅源的未读数，保证批量操作后侧边栏数字立即归零。
-///
-/// # 参数
-/// * `feed_id` - 订阅源 ID；`null` 表示不按源限定
-/// * `tag_id` - 标签 ID；`null` 表示不按标签限定。标签视图下必须传入，
-///   否则"全部已读"会越界清空全库未读
-///
-/// # 返回值
-/// 实际被更新的文章行数（已读的不重复计入）
-///
-/// # 错误
-/// 数据库写入或重算未读数失败时返回错误信息
 #[tauri::command]
 async fn articles_mark_all_read(
     feed_id: Option<i64>,
@@ -2327,16 +1904,6 @@ async fn articles_mark_all_read(
 /// 适合"当前列表明明有新内容却没显示"时的局部重试，避免把时间花在无关的源上。
 /// 流程与全量刷新一致：抓取 → 入库（去重更新）→ 同步图标 → 更新 last_fetch_at → 重算该源未读数，
 /// 并广播一次 `refresh-progress` 事件（done=1/total=1），驱动前端未读数即时更新。
-///
-/// # 参数
-/// * `feed_id` - 待刷新的订阅源 ID
-/// * `app` - 发起本次刷新的应用句柄（透传给进度事件广播）
-///
-/// # 返回值
-/// 本次新增的文章条数
-///
-/// # 错误
-/// 源不存在、抓取失败或写入失败时返回错误信息
 #[tauri::command]
 async fn feeds_refresh_one(feed_id: i64, app: tauri::AppHandle) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2438,13 +2005,6 @@ async fn feeds_refresh_one(feed_id: i64, app: tauri::AppHandle) -> Result<i64, S
 
 // ─── Settings Commands ─────────────────────────────────────────────────────────
 
-/// 获取所有设置
-///
-/// # 返回值
-/// 全部 key-value 条目（`settings` 表的全量快照）
-///
-/// # 错误
-/// 数据库连接或查询失败时返回错误信息
 #[tauri::command]
 async fn settings_get_all() -> Result<Vec<Setting>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2452,18 +2012,6 @@ async fn settings_get_all() -> Result<Vec<Setting>, String> {
 }
 
 /// 设置或更新一个配置项
-///
-/// # 参数
-/// * `key` - 设置键
-/// * `value` - 设置值（原始字符串；复杂结构请由前端先序列化为 JSON 文本）
-///
-/// # 返回值
-/// 实际落库的值。绝大多数情况与入参相同，但 `proxy_url` 会被归一化
-/// （补全协议前缀），调用方应当用这个返回值回填本地缓存，否则界面显示的
-/// 和库里存的是两份不一致的字符串，下次重启会"自己变了"。
-///
-/// # 错误
-/// 数据库写入失败、或 `proxy_url` 格式不合法时返回错误信息
 ///
 /// # 注意
 /// 底层走 UPSERT，同一 key 重复写入是幂等的更新而非插入。
@@ -2493,12 +2041,6 @@ async fn settings_set(key: String, value: String) -> Result<String, String> {
 ///
 /// 委托 `db::get_stats` 一次性汇总订阅源数、文章总数、已读/未读/收藏分布，
 /// 供前端"数据"标签页展示。结果只读、无副作用。
-///
-/// # 返回值
-/// 包含各项计数的 [`db::Stats`] 快照
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 #[tauri::command]
 async fn db_stats() -> Result<db::Stats, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2514,13 +2056,6 @@ async fn db_stats() -> Result<db::Stats, String> {
 /// 直接复制主库文件成立的前提是**未启用 WAL**（本项目使用 SQLite 默认的 journal
 /// 模式，所有数据都在主库文件内）；若将来改用 WAL，这里必须先做一次 checkpoint，
 /// 否则会漏掉尚在 `-wal` 文件里的已提交数据。
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 已写入的备份文件绝对路径
-/// * `Ok(None)` - 用户取消，未写任何文件
-///
-/// # 错误
-/// 数据库文件读取或复制失败时返回错误信息
 #[tauri::command]
 async fn db_backup(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let Some(dest) =
@@ -2541,13 +2076,6 @@ async fn db_backup(app: tauri::AppHandle) -> Result<Option<String>, String> {
 ///
 /// 覆盖后已建立的连接池仍指向旧库，**必须重启应用**才能真正加载新数据；
 /// 前端在展示完"已恢复"提示后调用 [`app_restart`] 完成重启。
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 实际用于恢复的备份文件绝对路径
-/// * `Ok(None)` - 用户取消，未做任何改动
-///
-/// # 错误
-/// 所选文件不是有效的 SQLite 数据库、所选文件就是当前库、留底或覆盖失败时返回错误信息
 #[tauri::command]
 async fn db_restore(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let Some(src) = pick_open_path(&app, "SQLite 数据库", &["db"]).await? else {
@@ -2576,16 +2104,6 @@ fn app_restart(app: tauri::AppHandle) {
 ///
 /// 前端把「已读保留天数 / 未读保留天数」传进来，与后台自动清理共用
 /// [`db::cleanup_articles`] 的同一套判据。「被引用豁免」恒为开启（见 [`db::RetentionPolicy`]）。
-///
-/// # 参数
-/// * `read_days` - 已读文章保留天数；`0` 表示不清理已读文章
-/// * `unread_days` - 未读文章保留天数；`0` 表示未读永久保留
-///
-/// # 返回值
-/// 被删除的文章条数（前端据此提示"已清理 N 篇"）
-///
-/// # 错误
-/// 数据库删除或重算未读计数失败时返回错误信息
 #[tauri::command]
 async fn db_cleanup(read_days: i64, unread_days: i64) -> Result<u64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2604,12 +2122,6 @@ async fn db_cleanup(read_days: i64, unread_days: i64) -> Result<u64, String> {
 ///
 /// 走与批量清理相同的两阶段流程：先把引用表的 `article_id` 置空（保留标题 / 来源等
 /// 快照），再删文章行。区别只在范围——用户明确要删的那一篇不必等保留策略到期。
-///
-/// # 参数
-/// * `article_id` - 待删文章 id
-///
-/// # 错误
-/// 文章不存在（可能已被清理）、脱钩或删除失败时返回错误
 #[tauri::command]
 async fn article_delete(article_id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2632,9 +2144,6 @@ async fn db_disk_usage(app: tauri::AppHandle) -> Result<db::DiskUsage, String> {
 /// 因此只作为用户主动点击的按钮，不放进自动清理流程。返回压缩前后的字节数，
 /// 前端据此提示「已释放 141 MB」。FTS 索引段合并由 [`db::vacuum`] 内部完成
 /// （合并失败不阻断压缩，原因随报告返回）。
-///
-/// # 错误
-/// 备份失败、完整性检查未通过、数据库正忙时返回错误
 #[tauri::command]
 async fn db_vacuum(app: tauri::AppHandle) -> Result<db::VacuumReport, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2717,13 +2226,6 @@ pub(crate) fn spawn_system_open(target: &str) -> Result<(), String> {
 /// 出于安全考虑，应用内的 WebView 不应直接导航到外部站点（会污染应用上下文、
 /// 可能绕过 CSP 并把用户带到不可控页面）。这里使用系统命令直接在独立浏览器进程中打开链接。
 ///
-/// # 参数
-/// * `url` - 待打开的外部链接，必须是 `http://` 或 `https://`
-///
-/// # 错误
-/// - URL 协议不在白名单内（非 http/https）：返回 `只支持 http/https 链接`
-/// - 系统命令执行失败（例如无默认浏览器）：返回底层错误信息
-///
 /// # 注意
 /// 协议白名单是关键安全边界：只放行 http/https，可杜绝把 `javascript:`、
 /// `file:` 等伪协议直接交给系统打开器执行的风险。
@@ -2763,15 +2265,6 @@ struct AiStreamPayload<'a> {
 /// 只有 `kind` 不同，集中一处也便于统一"发送失败不致命"的处置。
 /// 事件发送失败只记日志——界面拿不到增量最多是少了个逐字效果，
 /// 而 `invoke` 的返回值里仍有完整文本，不该因此让整个生成流程失败。
-///
-/// # 参数
-/// * `app_handle` - 应用句柄（Tauri 自动注入，不经 IPC 权限检查）
-/// * `request_id` - 前端传来的请求标识，原样回传
-/// * `kind` - 产物类型（`summary` / `translate`）
-/// * `article_id` - 文章 ID
-///
-/// # 返回值
-/// 可直接传给 [`ai::generate_summary_custom`] / [`ai::translate_article`] 的增量回调
 fn delta_sink(
     app_handle: AppHandle,
     request_id: String,
@@ -2796,20 +2289,6 @@ fn delta_sink(
 /// 依据 `provider_id` 从 settings 表读取该供应商的 url / key / model，
 /// 组装 [`ai::AIProvider`] 后调用 [`ai::generate_summary_custom`]。
 /// 生成过程中模型吐出的每一批增量都会以 `ai-stream` 事件推给前端。
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `provider_id` - AI 提供商标识，用于拼出三个配置键：
-///   `ai_{provider_id}_url`、`ai_{provider_id}_key`、`ai_{provider_id}_model`
-/// * `request_id` - 前端生成的请求标识，随每个流式事件回传
-/// * `app_handle` - 应用句柄，用于发射流式事件
-///
-/// # 返回值
-/// 生成的摘要文本（已同步写入 `articles.ai_summary`）
-///
-/// # 错误
-/// - 任一项配置缺失：`AI provider URL/API key/model not configured`
-/// - 下游 [`ai::generate_summary_custom`] 的各类错误（文章不存在、网络失败、落库失败）
 #[tauri::command]
 async fn ai_generate_summary(
     article_id: i64,
@@ -2898,20 +2377,6 @@ async fn ai_generate_summary(
 ///
 /// 与 [`ai_generate_summary`] 共用同一套"读配置 → 组装 provider → 调用 `ai` 层"的流程，
 /// 也同样把生成过程中的增量以 `ai-stream` 事件推出（译文更长，逐字效果的价值更大）。
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `provider_id` - AI 提供商配置键（拼键规则同 [`ai_generate_summary`]）
-/// * `target_language` - 目标语言，以自然语言串原样填入 prompt（例如 "中文"）
-/// * `request_id` - 前端生成的请求标识，随每个流式事件回传
-/// * `app_handle` - 应用句柄，用于发射流式事件
-///
-/// # 返回值
-/// 生成的译文（已同步写入 `articles.ai_translation`）
-///
-/// # 错误
-/// 配置缺失时返回 `AI provider URL/API key/model not configured`；
-/// 其余错误由下游 [`ai::translate_article`] 透传
 #[tauri::command]
 async fn ai_translate_article(
     article_id: i64,
@@ -2958,12 +2423,6 @@ async fn ai_translate_article(
 /// 聚合指定时间窗口内（`days` 天）未读文章，按标题+摘要拼成 prompt 交给大模型生成要点概览，
 /// 结果写回 `settings.ai_daily_brief_last`（避免短时间内重复生成）。
 /// 调用方可选择立即返回文本（同步模式）或后台异步生成（返回任务 ID，前端轮询结果）。
-///
-/// # 参数
-/// * `days` - 回溯天数（默认 1）
-///
-/// # 返回值
-/// 生成的简报文本（同步模式），失败时返回错误信息
 #[tauri::command]
 async fn ai_daily_brief(days: i64) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3180,22 +2639,6 @@ struct ChatTurn {
 /// 摘要 / 翻译是**可复用产物**（生成一次就应长期复用），故落库缓存；追问的会话是
 /// **私有草稿**，是否留痕应由用户决定——前端持有会话、按需导出 Markdown。
 /// 因此本命令对数据库是只读的，没有任何副作用。
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `history` - 历史轮次（含本轮提问，末条应为 `user`）；仅取最近
-///   [`ARTICLE_CHAT_MAX_HISTORY`] 条
-/// * `provider_id` - AI 提供商标识（拼键规则同 [`ai_generate_summary`]）
-/// * `request_id` - 前端生成的请求标识，随每个流式事件回传（`kind` 为 `chat`）
-/// * `app_handle` - 应用句柄，用于发射流式事件
-///
-/// # 返回值
-/// 模型生成的回答文本
-///
-/// # 错误
-/// - 文章不存在：`Article not found`
-/// - AI 配置缺失：`AI provider URL/API key/model not configured`
-/// - 网络失败 / HTTP 非 2xx / 响应结构异常 / 空结果（由 [`ai::chat_with_messages`] 透传）
 #[tauri::command]
 async fn ai_article_chat(
     article_id: i64,
@@ -3291,9 +2734,6 @@ async fn ai_article_chat(
 /// [`ai::CANCELLED_MSG`] 错误——服务端随即停止生成，真正省下未完成的 token。
 /// 目前仅「文章追问」（[`ai_article_chat`]）接入了循环检查；对单轮链路
 /// （摘要 / 翻译 / 简报 / 提取）登记标记无副作用，但也不会生效。
-///
-/// # 参数
-/// * `request_id` - 要取消的请求 ID（发起追问时由前端 `newRequestId()` 生成）
 #[tauri::command]
 fn ai_cancel(request_id: String) {
     ai::cancel_request(&request_id);
@@ -3302,12 +2742,6 @@ fn ai_cancel(request_id: String) {
 /// 统计每日已读（用于阅读洞察）
 ///
 /// 返回最近 N 天（默认 7 天）每天的已读数，供前端渲染折线图。
-///
-/// # 参数
-/// * `days` - 天数（默认 7）
-///
-/// # 返回值
-/// 每日已读数组，每项包含日期与数量
 #[tauri::command]
 async fn stats_daily_read(days: i64) -> Result<Vec<(String, i64)>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3345,9 +2779,6 @@ const DEFAULT_MAX_GRAPH_EDGES: i64 = 300;
 /// 再也没法启用回来——一个看起来可逆的开关实际不可逆。而它在数据层仍然存在
 /// （归一化用的 `list_all` 里还有它，所以 AI 不会重建），只是界面上看不见了。
 /// 列表必须给全部实体，由前端把禁用的灰显并保留"启用"入口。
-///
-/// # 返回值
-/// 实体列表，按创建时间升序；`enabled` 字段区分启用/禁用
 #[tauri::command]
 async fn entities_list() -> Result<Vec<db::Entity>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3368,13 +2799,6 @@ async fn entities_list() -> Result<Vec<db::Entity>, String> {
 ///
 /// 三种结局由返回值的 `created` / `merged_into` 区分，界面必须据此提示——
 /// 否则用户点完「添加」发现列表没多出一行，会以为没生效。
-///
-/// # 参数
-/// * `name` - 实体名称（如 "腾讯"、"Google"）
-/// * `entity_type` - 实体类型（company/person/product/industry/other）
-///
-/// # 返回值
-/// 命中或新建的实体 ID、是否新建、并入的目标名、完整别名表
 #[tauri::command]
 async fn entities_create(name: String, entity_type: String) -> Result<db::EntityCreateOutcome, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3466,13 +2890,6 @@ async fn entities_create(name: String, entity_type: String) -> Result<db::Entity
 ///
 /// 归属只影响展示与聚合（列表分组、时间线的「属于 X」、仪表盘的旗下清单），
 /// **不改变**评分、归一化与事件归属——产品的事件仍记在产品名下。
-///
-/// # 参数
-/// * `entity_id` - 被设置的实体
-/// * `parent_id` - 上级公司 ID；`None` 表示取消归属
-///
-/// # 错误
-/// 实体不存在、挂到自己、上级不是公司、或形成环时返回错误信息
 #[tauri::command]
 async fn entities_set_parent(entity_id: i64, parent_id: Option<i64>) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3484,13 +2901,6 @@ async fn entities_set_parent(entity_id: i64, parent_id: Option<i64>) -> Result<(
 /// 调用方必须先让用户看到影响面（两侧的 [`entities_impact`]）并确认：
 /// 合并会搬七张表的引用，撞唯一约束的部分会被丢弃。
 /// 规则与理由见 [`db::Entity::merge`]。
-///
-/// # 参数
-/// * `keep_id` - 保留方实体 ID
-/// * `merge_id` - 并入方实体 ID（完成后该行被删除，名字成为保留方的别名）
-///
-/// # 返回值
-/// 搬家与丢弃的明细
 #[tauri::command]
 async fn entities_merge(keep_id: i64, merge_id: i64) -> Result<db::MergeReport, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3501,13 +2911,6 @@ async fn entities_merge(keep_id: i64, merge_id: i64) -> Result<db::MergeReport, 
 ///
 /// 与自动路径不同，这里**不做占用检查**：用户明确写下的别名就是他要的，
 /// 静默丢一条比留着一条更让人困惑。
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-/// * `aliases` - 完整别名表（函数内部去空、去重、去掉与主名重复的项）
-///
-/// # 返回值
-/// 实际写入的别名表
 #[tauri::command]
 async fn entities_set_aliases(entity_id: i64, aliases: Vec<String>) -> Result<Vec<String>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3518,16 +2921,6 @@ async fn entities_set_aliases(entity_id: i64, aliases: Vec<String>) -> Result<Ve
 ///
 /// 旧主名会自动留成别名，所以文章里继续出现旧写法仍会命中这一行；
 /// 事件、论点、覆盖、财务全按 `entity_id` 关联，一条都不会搬。
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-/// * `name` - 新主名；为空、或已被其他实体（主名/别名）占用时被拒绝
-///
-/// # 返回值
-/// 改名后的实体行
-///
-/// # 错误
-/// 实体不存在、新名为空、新名撞别人的写法、写库失败
 #[tauri::command]
 async fn entity_rename(entity_id: i64, name: String) -> Result<db::Entity, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3537,15 +2930,6 @@ async fn entity_rename(entity_id: i64, name: String) -> Result<db::Entity, Strin
 /// 让模型为某个实体补全别名（界面上「AI 补全」按钮）
 ///
 /// 只返回建议，由用户点保存才落库——手动路径必须看得见再决定。
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 建议新增的别名（已剔除与主名、现有别名重复的项）
-///
-/// # 错误
-/// 实体不存在、AI 未配置或请求失败时返回错误信息
 #[tauri::command]
 async fn entities_suggest_aliases(entity_id: i64) -> Result<Vec<String>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3563,12 +2947,6 @@ async fn entities_suggest_aliases(entity_id: i64) -> Result<Vec<String>, String>
 ///
 /// 命中的组会带上实体 ID 与规范名，界面据此逐组显示影响面。
 /// 合并不在这一步发生——见 [`entities_merge`]。
-///
-/// # 返回值
-/// 候选组（每组至少两个实体）；没有可疑项时为空数组
-///
-/// # 错误
-/// AI 未配置或请求失败时返回错误信息
 #[tauri::command]
 async fn entities_suggest_merges() -> Result<Vec<research::aliases::MergeCandidate>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3588,9 +2966,6 @@ async fn entities_suggest_merges() -> Result<Vec<research::aliases::MergeCandida
 ///
 /// 名字进屏蔽表后，归一化不再为它自动创建实体，所以删除是**持久**的，
 /// 不会像以前那样在下一轮 AI 提取后"长回来"。
-///
-/// # 参数
-/// * `id` - 实体 ID
 #[tauri::command]
 async fn entities_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3598,12 +2973,6 @@ async fn entities_delete(id: i64) -> Result<(), String> {
 }
 
 /// 统计删除某实体会连带清掉多少数据（删除确认框用）
-///
-/// # 参数
-/// * `id` - 实体 ID
-///
-/// # 返回值
-/// 各关联表的条数；实体不存在时全为 0
 #[tauri::command]
 async fn entities_impact(id: i64) -> Result<db::EntityImpact, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3611,9 +2980,6 @@ async fn entities_impact(id: i64) -> Result<db::EntityImpact, String> {
 }
 
 /// 列出被删除（屏蔽）的实体名
-///
-/// # 返回值
-/// 按屏蔽时间倒序；空数组表示没删过任何实体
 #[tauri::command]
 async fn entities_blocked() -> Result<Vec<db::EntityBlock>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3621,22 +2987,12 @@ async fn entities_blocked() -> Result<Vec<db::EntityBlock>, String> {
 }
 
 /// 解除屏蔽（只取消拦截，不代为重建实体）
-///
-/// # 参数
-/// * `name` - 实体名（后端归一化后匹配）
 #[tauri::command]
 async fn entities_unblock(name: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::Entity::unblock(&pool, &name).await
 }
 
-/// 切换实体启用状态
-///
-/// # 参数
-/// * `id` - 实体 ID
-///
-/// # 返回值
-/// 切换后的启用状态（true = 已启用）
 #[tauri::command]
 async fn entities_toggle(id: i64) -> Result<bool, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3647,16 +3003,6 @@ async fn entities_toggle(id: i64) -> Result<bool, String> {
 ///
 /// 与 [`entities_toggle`] 的区别：这里设的是**目标状态**，不是逐条取反。
 /// 混选时逐条 toggle 会让一半开一半关，与用户点的"启用"无关。
-///
-/// # 参数
-/// * `ids` - 实体 ID 列表
-/// * `enabled` - 目标状态（true = 启用）
-///
-/// # 返回值
-/// 实际更新的条数
-///
-/// # 错误
-/// 任一写入失败时整体回滚并返回错误信息
 #[tauri::command]
 async fn entities_batch_set_enabled(ids: Vec<i64>, enabled: bool) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3668,15 +3014,6 @@ async fn entities_batch_set_enabled(ids: Vec<i64>, enabled: bool) -> Result<i64,
 /// 语义与 [`entities_delete`] 相同：删行 + 名字进屏蔽表 + 下级归属置空，
 /// 连带清除同样靠各表 `ON DELETE CASCADE`；区别只是整体一个事务。
 /// 调用方应先弹确认框说明代价——这是不可逆操作。
-///
-/// # 参数
-/// * `ids` - 实体 ID 列表
-///
-/// # 返回值
-/// 实际删除的条数
-///
-/// # 错误
-/// 任一环节失败时整体回滚并返回错误信息
 #[tauri::command]
 async fn entities_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3684,12 +3021,6 @@ async fn entities_batch_delete(ids: Vec<i64>) -> Result<i64, String> {
 }
 
 /// 读取实体的告警规则 JSON（供实体管理页签的「告警规则」弹窗回显）
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// `alert_rules` 列的 JSON 字符串（无规则时返回 `None`）
 #[tauri::command]
 async fn entities_get_alert_rules(entity_id: i64) -> Result<Option<String>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3697,10 +3028,6 @@ async fn entities_get_alert_rules(entity_id: i64) -> Result<Option<String>, Stri
 }
 
 /// 写入实体的告警规则 JSON（保存实体管理页签「告警规则」弹窗的编辑结果）
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-/// * `rules_json` - 规则 JSON 字符串（前端已校验结构，空串表示清空规则）
 #[tauri::command]
 async fn entities_set_alert_rules(entity_id: i64, rules_json: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3712,18 +3039,6 @@ async fn entities_set_alert_rules(entity_id: i64, rules_json: String) -> Result<
 /// 见 [`db::Entity::graph`]：两个实体同时出现在同一篇文章的标题或摘要中即连边，
 /// 权重为共现文章数。判定口径与 [`score_articles`]、智能摘要分组完全一致。
 /// 纯内存计算、零 AI 依赖、不读写任何新表。
-///
-/// # 参数
-/// * `days` - 时间窗（只看最近多少天的文章）；`null` 或 `<= 0` 表示不限时间
-/// * `min_weight` - 最小共现数；`null` 取 1（保留全部共现关系）
-/// * `max_edges` - 边数上限；`null` 取 300。超出时按权重降序截断，
-///   返回体的 `truncated` 会置位，界面据此提示"仅显示最重要的 N 条关系"
-///
-/// # 返回值
-/// [`db::EntityGraph`]：节点（含命中文章数）+ 边（按权重降序）+ 参与扫描的文章数
-///
-/// # 错误
-/// 实体查询或文章查询失败时返回错误信息
 #[tauri::command]
 async fn entity_graph(
     days: Option<i64>,
@@ -3745,12 +3060,6 @@ async fn entity_graph(
 /// 映射到 0-100 分后写入 `entity_score`。
 /// **按当前启用实体全量重算**：实体的增删改都会改变命中集合，若只补算未评分的文章，
 /// 被删除/停用实体留下的旧分数会永久残留（详见 `db::batch_score_entities`）。
-///
-/// # 参数
-/// * `article_ids` - 指定文章 ID 列表；为空时全库评分
-///
-/// # 返回值
-/// 实际发生变化的文章条数（分数未变的文章不写库、不计入）
 #[tauri::command]
 async fn score_articles(article_ids: Option<Vec<i64>>) -> Result<u64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3762,16 +3071,6 @@ async fn score_articles(article_ids: Option<Vec<i64>>) -> Result<u64, String> {
 ///
 /// 分组在 Rust 侧完成：命中的判定规则与评分完全一致（实体名出现在标题或摘要中），
 /// 前端拿到的就是可直接渲染的分组列表，无需再猜"这篇文章命中了谁"。
-///
-/// # 参数
-/// * `days` - 回溯天数（默认 7）
-/// * `threshold` - 最低评分阈值（默认 60）
-///
-/// # 返回值
-/// 按文章数倒序排列的实体分组；没有已启用实体时返回空集合（前端显示引导语）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 #[tauri::command]
 async fn high_score_articles(
     days: i64,
@@ -3787,17 +3086,6 @@ async fn high_score_articles(
 /// 收进后端：评分半途失败时旧版前端仍会拿旧分继续查询，两步之间没有一致性
 /// 保证；且"先算分再筛选"是业务编排，不该泄漏到展示层。合并后前端一次 IPC
 /// 即得可直接渲染的分组列表。
-///
-/// # 参数
-/// * `days` - 回溯天数
-/// * `threshold` - 最低评分阈值
-///
-/// # 返回值
-/// 按文章数倒序的实体分组；组内文章已按 `entity_score DESC, published_at DESC`
-/// 排序（SQL 保证，前端无需兜底重排）
-///
-/// # 错误
-/// 评分或分组查询失败时返回错误信息（两者任一失败都整单失败，不做部分成功）
 #[tauri::command]
 async fn recommend_feed(days: i64, threshold: i64) -> Result<Vec<db::EntityArticleGroup>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3810,11 +3098,6 @@ async fn recommend_feed(days: i64, threshold: i64) -> Result<Vec<db::EntityArtic
 ///
 /// 口径与前端此前的 JS 计算一致，但切窗在 SQL 完成（`date(published_at,
 /// 'localtime') = date('now', 'localtime')`），不再依赖前端拉文章快照截断计数。
-///
-/// # 返回值
-/// [`db::TodayStats`]：unreadTotal（全库待读）/ todayNew（今日新文）/
-/// unreadToday（今日新文中未读）；"今日已读"由前端做 todayNew − unreadToday
-/// 的一行减法，不值得单独一条查询。
 #[tauri::command]
 async fn today_stats() -> Result<db::TodayStats, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3822,13 +3105,6 @@ async fn today_stats() -> Result<db::TodayStats, String> {
 }
 
 /// 最近 N 天每日新增文章数（今日页 7 日迷你柱）
-///
-/// # 参数
-/// * `days` - 天数，后端钳制到 1..=90
-///
-/// # 返回值
-/// [`db::DailyCount`] 数组，升序、长度恒为 `days`（无文章的日期补 0）。
-/// 补零在 SQL 的递归 CTE 里完成，前端不再自行拼日期。
 #[tauri::command]
 async fn daily_counts(days: i64) -> Result<Vec<db::DailyCount>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3836,14 +3112,6 @@ async fn daily_counts(days: i64) -> Result<Vec<db::DailyCount>, String> {
 }
 
 /// 今日要闻 + 来源分布（今日页首屏）
-///
-/// # 参数
-/// * `limit` - 要闻条数，缺省 6（首页一屏放得下、不需要滚动的量）
-/// * `per_feed` - 单个来源最多几条，缺省 2（防止一个综合媒体占满首屏）
-///
-/// # 返回值
-/// [`db::TodayHighlights`]：`items`（已排序、同源已去重）、`sources`（今日各源
-/// 产出量）、`total`（今日文章总数，与 `today_stats.today_new` 同口径）。
 ///
 /// # 为什么不在这里调模型
 /// 首页是启动第一站。要闻只需"哪几篇最相关"，`entity_score` 已经算过；
@@ -3858,10 +3126,6 @@ async fn today_highlights(
 }
 
 // ─── 窗口控制命令 ─────────────────────────────────────────────────────────────
-/// 最小化当前窗口
-///
-/// # 参数
-/// * `_app` - Tauri 应用句柄（保留参数，便于后续扩展）
 #[tauri::command]
 async fn win_minimize(_app: tauri::AppHandle) -> Result<(), String> {
     let window = _app.get_webview_window("main").ok_or("主窗口未找到")?;
@@ -3889,9 +3153,6 @@ async fn win_toggle_maximize(_app: tauri::AppHandle) -> Result<bool, String> {
 /// 读设置项 `close_to_tray`，语义与 `notify_enabled` / `auto_group_by_source` 一致：
 /// 「不等于 "0" 才算开」，键缺失或读取失败都按默认开启处理——RSS 阅读器的价值
 /// 就在后台刷新，缺省宁可多隐藏一次，也不要在用户已选择后台运行时直接退出。
-///
-/// # 返回值
-/// `true` 表示关闭按钮应隐藏到托盘，`false` 表示应真正退出。
 async fn should_close_to_tray() -> bool {
     let pool = match db_pool().await {
         Ok(pool) => pool,
@@ -3924,10 +3185,6 @@ async fn win_close(_app: tauri::AppHandle) -> Result<(), String> {
 ///
 /// 在初始化完成后返回连接池；如果尚未就绪（如首次启动期间有命令抢先到达），
 /// 则返回一个友好的错误提示，让前端稍后重试即可。
-///
-/// # 返回值
-/// * `Ok(pool)` - 可用的连接池
-/// * `Err(msg)` - 连接池尚未就绪
 async fn db_pool() -> Result<sqlx::SqlitePool, String> {
     let guard = DB_POOL.lock().await;
     guard
@@ -3943,19 +3200,6 @@ async fn db_pool() -> Result<sqlx::SqlitePool, String> {
 /// 它可以先用 `list_recent_articles` 看最近有什么，再用 `list_events` 查某个标的，
 /// 然后基于查到的证据作答。循环的步数、token、墙钟都有硬上限，触顶时返回部分结论
 /// 而不是报错（见 `agent::runner`）。
-///
-/// # 参数
-/// * `question` - 用户问题（去空白后不能为空，上限 2000 字）
-/// * `provider_id` - AI 提供商标识；缺省用 `agnes`
-///
-/// # 返回值
-/// 运行报告：答案、步数、token、停止原因、trace_id
-///
-/// # 错误
-/// 问题为空 / 过长、提供商未配置、模型服务重试后仍不可用时返回错误信息
-///
-/// # 副作用
-/// 只读本地库；写入一张 trace 记录（失败不影响结果返回）。
 #[tauri::command]
 async fn agent_ask(
     question: String,
@@ -3998,31 +3242,12 @@ async fn agent_ask(
 ///
 /// 只给界面看，不参与决策。落库是尽力而为的（见 `agent::trace` 模块头），
 /// 所以这张表可能少记录，但不会出现"记了一半"的脏行——终态由一次 UPDATE 写入。
-///
-/// # 参数
-/// * `limit` - 条数上限；缺省 30，内部夹到 1..=200
-///
-/// # 返回值
-/// 按开始时间倒序的概要列表
-///
-/// # 错误
-/// 数据库未初始化或查询失败时返回错误信息
 #[tauri::command]
 async fn agent_trace_list(limit: Option<u32>) -> Result<Vec<agent::history::TraceSummary>, String> {
     let pool = db_pool().await?;
     agent::history::list(&pool, limit.unwrap_or(30)).await
 }
 
-/// 读取一次 Agent 运行的完整轨迹
-///
-/// # 参数
-/// * `trace_id` - 运行标识（`agent_ask` 返回值里的 `traceId`）
-///
-/// # 返回值
-/// 概要 + 按步序排列的工具调用记录
-///
-/// # 错误
-/// 记录不存在或查询失败时返回错误信息
 #[tauri::command]
 async fn agent_trace_detail(
     trace_id: String,
@@ -4035,15 +3260,6 @@ async fn agent_trace_detail(
 ///
 /// 顺带把超过 14 天仍未处理的提案置为 `expired`——过期只改状态，**不代用户落库**。
 /// 清理放在读路径而不是启动钩子：用户打开面板的时刻才是需要列表干净的时刻。
-///
-/// # 参数
-/// * `limit` - 最多返回条数，缺省 50（内部夹到 1–100）
-///
-/// # 返回值
-/// 待确认提案，时间倒序
-///
-/// # 错误
-/// 数据库查询失败
 #[tauri::command]
 async fn agent_proposals_list(
     limit: Option<u32>,
@@ -4052,22 +3268,6 @@ async fn agent_proposals_list(
     agent::proposal::list_pending(&pool, limit).await
 }
 
-/// 确认或拒绝一条 Agent 提案
-///
-/// # 参数
-/// * `id` - 提案 ID
-/// * `accept` - true 执行并落库；false 只标拒绝
-///
-/// # 返回值
-/// `{ applied, targetId, message }`；`applied=false` 表示这条已处理过或已过期，
-/// 不是错误
-///
-/// # 错误
-/// 提案不存在、payload 损坏、业务命令执行失败（失败时状态回滚为 pending）
-///
-/// # 副作用
-/// 接受时走 `research::thesis` / `research::coverage` 的既有函数，因此会自动
-/// 获得数字校验与审计链留痕
 #[tauri::command]
 async fn agent_proposal_decide(
     id: i64,
@@ -4084,16 +3284,6 @@ async fn agent_proposal_decide(
 /// 提取 → 归一化 → 入库一条龙，返回新增事件数。
 /// 入库成功后写 `ai_extracted_at`，与批量任务同一口径：否则这篇文章在下一轮
 /// 批量提取里会被当成"没处理过"再问一次模型（白花一次 token）。
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `provider_id` - AI 提供商标识；缺省用 agnes
-///
-/// # 返回值
-/// 新增事件条数
-///
-/// # 错误
-/// 提供商配置缺失、网络请求失败或入库失败时返回错误信息
 #[tauri::command]
 async fn research_extract_article(
     article_id: i64,
@@ -4165,12 +3355,6 @@ async fn research_extract_article(
 /// 复用"智能提取"任务与 cron 完全相同的执行路径
 /// （[`research::run_task_once`] → [`research::run_batch_task`]），
 /// 参数来自任务 config，运行结果同样回写任务行——手动补跑等价于"提前跑一次 cron"。
-///
-/// # 返回值
-/// 结果描述（处理篇数与新增事件数）
-///
-/// # 错误
-/// 找不到批量提取任务、提供商未配置或提取失败时返回错误信息
 #[tauri::command]
 async fn research_extract_batch() -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4188,12 +3372,6 @@ async fn research_extract_batch() -> Result<String, String> {
 ///
 /// 只物化、不抽取：一件事一次点击。抽不抽、抽几段由用户看完文档自己决定，
 /// 纳入时静默跑 40 次模型调用是最坏的一种"顺手"。
-///
-/// # 参数
-/// * `rel` - 笔记相对路径
-///
-/// # 返回值
-/// 绑定状态（影子文章 id、是否过期、已有事件数）
 #[tauri::command]
 async fn local_note_ingest(rel: String) -> Result<local::LocalStatus, String> {
     let pool = db_pool().await?;
@@ -4201,15 +3379,6 @@ async fn local_note_ingest(rel: String) -> Result<local::LocalStatus, String> {
 }
 
 /// 把一份导入文档（PDF）纳入研究时间线
-///
-/// # 参数
-/// * `doc_id` - `documents.id`
-///
-/// # 返回值
-/// 绑定状态
-///
-/// # 错误
-/// 文档不存在，或 `body_text` 为空（PDF 还没被前端打开抽过文本）
 #[tauri::command]
 async fn local_document_ingest(doc_id: i64) -> Result<local::LocalStatus, String> {
     let pool = db_pool().await?;
@@ -4217,19 +3386,12 @@ async fn local_document_ingest(doc_id: i64) -> Result<local::LocalStatus, String
 }
 
 /// 解除一篇笔记的纳入关系（影子文章与它的事件一并删除）
-///
-/// # 参数
-/// * `rel` - 笔记相对路径
 #[tauri::command]
 async fn local_note_detach(rel: String) -> Result<(), String> {
     let pool = db_pool().await?;
     local::detach_note(&pool, &rel).await
 }
 
-/// 解除一份文档的纳入关系
-///
-/// # 参数
-/// * `doc_id` - `documents.id`
 #[tauri::command]
 async fn local_document_detach(doc_id: i64) -> Result<(), String> {
     let pool = db_pool().await?;
@@ -4241,9 +3403,6 @@ async fn local_document_detach(doc_id: i64) -> Result<(), String> {
 ///
 /// 列表里的 `stale` 恒为 `false`（逐项读文件比对不划算），真实判定走
 /// [`local_note_status`] / [`local_document_status`]。
-///
-/// # 返回值
-/// 绑定状态列表
 #[tauri::command]
 async fn local_list() -> Result<Vec<local::LocalStatus>, String> {
     let pool = db_pool().await?;
@@ -4251,25 +3410,12 @@ async fn local_list() -> Result<Vec<local::LocalStatus>, String> {
 }
 
 /// 查一篇笔记的纳入状态（会真的读文件比对哈希）
-///
-/// # 参数
-/// * `rel` - 笔记相对路径
-///
-/// # 返回值
-/// 未纳入时为 `None`
 #[tauri::command]
 async fn local_note_status(rel: String) -> Result<Option<local::LocalStatus>, String> {
     let pool = db_pool().await?;
     local::note_status(&pool, &rel).await
 }
 
-/// 查一份文档的纳入状态
-///
-/// # 参数
-/// * `doc_id` - `documents.id`
-///
-/// # 返回值
-/// 未纳入时为 `None`
 #[tauri::command]
 async fn local_document_status(doc_id: i64) -> Result<Option<local::LocalStatus>, String> {
     let pool = db_pool().await?;
@@ -4280,20 +3426,6 @@ async fn local_document_status(doc_id: i64) -> Result<Option<local::LocalStatus>
 ///
 /// 这是长文档唯一能抽全的路径：整篇抽取只看前 8000 字，一份 500 页的招股书
 /// 等于只读了封面和目录。
-///
-/// # 参数
-/// * `kind` - `note` / `document`
-/// * `ref_key` - 笔记相对路径，或文档 id 的字符串形式
-/// * `provider_id` - AI 提供商，缺省 agnes
-///
-/// # 返回值
-/// 预览：段数、丢弃段数、失败段数、去重前后条数与逐条事件
-///
-/// # 错误
-/// 未纳入、正文为空、全部段落失败
-///
-/// # 副作用
-/// 会发起 N 次模型调用（N ≤ 40），不产生任何数据库写入
 #[tauri::command]
 async fn local_preview(
     kind: String,
@@ -4306,18 +3438,6 @@ async fn local_preview(
     local::preview_local(&pool, &kind, &ref_key, &provider).await
 }
 
-/// 把预览里勾选的事件写进时间线
-///
-/// # 参数
-/// * `token` - 预览凭据
-/// * `keep` - 保留的事件下标（从 0 起）；缺省全保留
-/// * `provider_id` - AI 提供商，缺省 agnes（仅用于别名兜底解析）
-///
-/// # 返回值
-/// 实际写入条数
-///
-/// # 错误
-/// 凭据过期、下标越界、入库失败
 #[tauri::command]
 async fn local_commit(
     token: String,
@@ -4331,26 +3451,12 @@ async fn local_commit(
 }
 
 /// 列出全部自定义事件类型（用户在预设领域之外自行定义的事件分类）
-///
-/// # 返回值
-/// 自定义类型列表（可能为空）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 #[tauri::command]
 async fn list_custom_event_types() -> Result<Vec<db::CustomEventType>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::CustomEventType::list(&pool).await
 }
 
-/// 新增或更新一个自定义事件类型
-///
-/// # 参数
-/// * `value` - 事件类型取值（唯一，将落库到 research_events.event_type）
-/// * `label` - 展示文案（可选，为空则取 value）
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 #[tauri::command]
 async fn add_custom_event_type(value: String, label: Option<String>) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4361,25 +3467,12 @@ async fn add_custom_event_type(value: String, label: Option<String>) -> Result<(
 }
 
 /// 删除一个自定义事件类型（按主键）
-///
-/// # 参数
-/// * `id` - 类型主键
-///
-/// # 错误
-/// 数据库删除失败时返回错误信息
 #[tauri::command]
 async fn remove_custom_event_type(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     db::CustomEventType::remove(&pool, id).await
 }
 
-/// 查询某篇文章已抽取的事件
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-///
-/// # 返回值
-/// 该文章的事件列表
 #[tauri::command]
 async fn research_events_by_article(article_id: i64) -> Result<Vec<ResearchEvent>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4387,17 +3480,6 @@ async fn research_events_by_article(article_id: i64) -> Result<Vec<ResearchEvent
 }
 
 /// 查询带上下文的事件时间线（JOIN 实体名与文章标题，供时间线面板展示）
-///
-/// # 参数
-/// * `days` - 时间窗口天数（0 表示全部）
-/// * `entity_id` - 实体筛选（None 表示全部实体）
-/// * `topic_id` - 主题筛选（None 表示全部主题）
-///
-/// # 返回值
-/// 带实体名与来源文章信息的事件列表
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 #[tauri::command]
 async fn research_events_timeline(
     days: i64,
@@ -4445,17 +3527,6 @@ async fn research_events_timeline(
 ///
 /// 判的是**文章**不是事件：同一篇文章里的事件共用一次判断。
 /// 人工改过的档位从此不会被规则或模型覆盖（见 `grade::set_ai` 的 WHERE）。
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-/// * `grade` - `announcement` / `kol` / `report` / `repost` / `local`
-/// * `reason` - 可选理由，缺省记「手动改档」
-///
-/// # 返回值
-/// 改后的判定（含谁判的、何时判的）
-///
-/// # 错误
-/// 档位非法、文章不存在（外键）、数据库故障
 #[tauri::command]
 async fn article_grade_set(
     article_id: i64,
@@ -4484,15 +3555,6 @@ async fn article_grade_set(
 /// 前端已经拿到事件列表，再按同样的 days 查一遍会重复取全量数据；
 /// 更重要的是两次查询之间可能有新事件入库，导致"列表 50 条、反应 52 条"错位。
 /// 按 ID 精确对齐，多出来的查不到就自然少一条，不会串行。
-///
-/// # 参数
-/// * `event_ids` - 事件 ID 列表（前端传入当前已渲染的那一批）
-///
-/// # 返回值
-/// 以 `eventId` 为键的反应映射；未关联证券代码的事件不在其中
-///
-/// # 错误
-/// 数据库读写失败时返回错误信息
 #[tauri::command]
 async fn research_events_with_price(
     event_ids: Vec<i64>,
@@ -4526,12 +3588,6 @@ async fn research_events_with_price(
 ///
 /// 物理删除；事件不存在时静默成功（幂等），便于前端在删除后直接移出本地列表
 /// 而无需处理"已被别人删掉"的分支。
-///
-/// # 参数
-/// * `event_id` - 事件 ID
-///
-/// # 错误
-/// 数据库删除失败时返回错误信息
 #[tauri::command]
 async fn research_event_delete(event_id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4539,26 +3595,12 @@ async fn research_event_delete(event_id: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// 查询单条事件的情感分析结果
-///
-/// # 参数
-/// * `event_id` - 事件 ID
-///
-/// # 返回值
-/// 情感分析数据；不存在时返回空 JSON 对象
 #[tauri::command]
 async fn event_sentiment_get(event_id: i64) -> Result<Option<EventSentiment>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     EventSentiment::get_by_event_id(&pool, event_id).await
 }
 
-/// 查询指定文章的所有财务数据
-///
-/// # 参数
-/// * `article_id` - 文章 ID
-///
-/// # 返回值
-/// 该文章的财务指标列表
 #[tauri::command]
 async fn financial_data_list(article_id: i64) -> Result<Vec<FinancialData>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4566,38 +3608,18 @@ async fn financial_data_list(article_id: i64) -> Result<Vec<FinancialData>, Stri
 }
 
 /// 查询指定实体的所有财务数据（按时间倒序）
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 该实体的财务指标历史列表
 #[tauri::command]
 async fn financial_data_list_by_entity(entity_id: i64) -> Result<Vec<FinancialData>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     FinancialData::list_by_entity(&pool, entity_id).await
 }
 
-/// 查询指定实体的最新情感分析数据
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 该实体关联事件的最新情感状态，不存在时返回 null
 #[tauri::command]
 async fn entity_sentiment(entity_id: i64) -> Result<Option<EventSentiment>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     EventSentiment::get_by_entity(&pool, entity_id).await
 }
 
-/// 查询指定实体的关联文章列表
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 该实体关联的文章预览列表（标题 + 链接）
 #[tauri::command]
 async fn entity_articles(entity_id: i64) -> Result<Vec<db::ArticlePreview>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4609,11 +3631,6 @@ async fn entity_articles(entity_id: i64) -> Result<Vec<db::ArticlePreview>, Stri
 // 这一层是"用户自己的判断"。与其它研究命令的区别：它们全在**生产**数据，
 // 而这里第一次让用户**写下**判断，并把系统产出（事件/高亮/文章）挂上去。
 
-/// 列出论点
-///
-/// # 参数
-/// * `status` - 状态筛选：active / confirmed / refuted / archived / all；None 表示不筛选（归档仍隐藏）
-/// * `entity_id` - 按标的实体筛选
 #[tauri::command]
 async fn thesis_list(
     status: Option<String>,
@@ -4745,10 +3762,6 @@ async fn thesis_calibration() -> Result<research::calibration::Calibration, Stri
 /// 与 Agent 里的 `challenge_thesis` 工具的区别：工具只聚合素材、由对话里的模型
 /// 组织结论；本命令自己调一次模型并产出结构化的三类假设，供论点详情页
 /// 「找反证」按钮使用。两条路径都不写业务表。
-///
-/// # 参数
-/// * `thesis_id` - 论点 ID
-/// * `provider_id` - 使用哪个 AI 提供商（与设置页里的 id 一致）
 #[tauri::command]
 async fn thesis_challenge(
     thesis_id: i64,
@@ -4789,11 +3802,6 @@ async fn thesis_debate_history(
 }
 
 /// 数字冲突：同一指标在不同来源里数值不一致
-///
-/// # 参数
-/// * `days` - 只看最近 N 天入库的财务数据
-/// * `min_gap_pct` - 相对差阈值（百分比）
-/// * `limit` - 最多返回几处
 #[tauri::command]
 async fn research_data_conflicts(
     days: Option<i64>,
@@ -4829,12 +3837,6 @@ async fn thesis_review_finish(review_id: i64) -> Result<research::review::Review
 /// 每行除覆盖内容外还带四个计数：在跟踪的论点数、未结案的判据数、
 /// 最近一次被复盘处置的时间、近 30 天事件数。这四个数回答的是
 /// "这条覆盖还活着吗"——只看档位与理由，清单会变成一份静态名单。
-///
-/// # 返回值
-/// 覆盖条目列表（档位：核心 → 观察 → 本月退出）
-///
-/// # 错误
-/// 查询失败
 #[tauri::command]
 async fn coverage_list() -> Result<Vec<research::coverage::CoverageRow>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4842,15 +3844,6 @@ async fn coverage_list() -> Result<Vec<research::coverage::CoverageRow>, String>
 }
 
 /// 新增或更新一条覆盖（同一个入口，避免同标的出现两行）
-///
-/// # 参数
-/// * `input` - 覆盖内容（`tier` / `reason` / `exit_condition` / `position_note`）
-///
-/// # 返回值
-/// 标的 ID
-///
-/// # 错误
-/// 档位非法、标的已不存在、超长或写入失败
 #[tauri::command]
 async fn coverage_upsert(input: research::coverage::CoverageInput) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4858,12 +3851,6 @@ async fn coverage_upsert(input: research::coverage::CoverageInput) -> Result<i64
 }
 
 /// 把标的移出覆盖（只删覆盖行，不动实体与论点）
-///
-/// # 参数
-/// * `entity_id` - 标的 ID
-///
-/// # 错误
-/// 删除或写变更史失败
 #[tauri::command]
 async fn coverage_remove(entity_id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4874,15 +3861,6 @@ async fn coverage_remove(entity_id: i64) -> Result<(), String> {
 ///
 /// 返回 markdown 原文而不是渲染好的 HTML：复制与导出都用同一份原文，
 /// 前端不再二次拼装——两处拼装迟早会不一致，而导出物是给外人看的。
-///
-/// # 参数
-/// * `entity_id` - 标的 ID
-///
-/// # 返回值
-/// `{ title, defaultName, markdown, thesisCount, evidenceCount }`
-///
-/// # 错误
-/// 标的已不存在或查询失败
 #[tauri::command]
 async fn coverage_dossier(entity_id: i64) -> Result<research::coverage::Dossier, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -4894,12 +3872,6 @@ async fn coverage_dossier(entity_id: i64) -> Result<research::coverage::Dossier,
 /// 回答三个问题：什么时候开始关注的、期间怎么变化的、后来对了没有。
 /// 移出覆盖后仍然查得到（`coverage_history` 还在），"上次为什么移出"正是
 /// 这时候最想查的东西。
-///
-/// # 参数
-/// * `entity_id` - 标的 ID
-///
-/// # 错误
-/// 标的已不存在或查询失败
 #[tauri::command]
 async fn coverage_timeline(entity_id: i64) -> Result<research::coverage::Timeline, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5005,16 +3977,6 @@ async fn watch_item_link_thesis(id: i64, thesis_id: i64) -> Result<(), String> {
 /// 不含文章：文章走既有的 `articles_search`（命令面板第一阶段已用它），
 /// 这里只补"我写的东西"。也不含事件——`research_events` 随文章级联删除，
 /// 30 天保留策略下不承诺可检索（ROADMAP §1.4 已划界）。
-///
-/// # 参数
-/// * `query` - 关键词（至少 2 个字符，trigram 分词的下限）
-/// * `limit` - 每类上限，缺省 12
-///
-/// # 返回值
-/// 命中列表（高亮 → 论点 → 证据），每条带"被挂在哪个论点下"
-///
-/// # 错误
-/// 查询失败
 #[tauri::command]
 async fn notes_search(
     query: String,
@@ -5025,16 +3987,6 @@ async fn notes_search(
 }
 
 /// 命令面板的补充检索：研究事件与周期报告
-///
-/// # 参数
-/// * `query` - 关键词（原样传入，内部转义 LIKE 通配符）
-/// * `limit` - 每类上限，缺省 8
-///
-/// # 返回值
-/// `{ events, reports }`：事件带来源文章 id（点击跳原文），报告带 id（点击打开报告）
-///
-/// # 错误
-/// 查询失败（面板会把它降级为"没有结果"，不打断已有结果）
 #[tauri::command]
 async fn research_palette_search(
     query: String,
@@ -5048,15 +4000,6 @@ async fn research_palette_search(
 ///
 /// 回答的是「这条事实是不是只有一家在说」。按**来源名去重**而不是按证据条数：
 /// 5 条证据全来自同一家媒体不是互证，是同一句话说了五遍。
-///
-/// # 参数
-/// * `thesis_id` - 论点 ID
-///
-/// # 返回值
-/// `{ supportSources, opposeSources, sources, unrecorded }`
-///
-/// # 错误
-/// 查询失败
 #[tauri::command]
 async fn thesis_divergence(thesis_id: i64) -> Result<research::search::Divergence, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5067,15 +4010,6 @@ async fn thesis_divergence(thesis_id: i64) -> Result<research::search::Divergenc
 ///
 /// 解决「手动新增实体后看不到既往关联」的问题——名称匹配的文章已由 `entity_articles`
 /// 零成本展示，本命令进一步补齐这些文章里被漏掉的历史事件，并入时间线。
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-///
-/// # 返回值
-/// 结果描述（重抽篇数 + 新增事件数）
-///
-/// # 错误
-/// 提供商未配置或查询失败时返回错误信息
 #[tauri::command]
 async fn research_reextract_entity(entity_id: i64) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5087,16 +4021,6 @@ async fn research_reextract_entity(entity_id: i64) -> Result<String, String> {
 /// 见 [`db::ResearchEvent::list_cross_reference`]：一次 JOIN 取回事件本体 +
 /// 来源文章标题/链接 + 订阅源名称 + 情感倾向，前端据此并列对比各来源对
 /// 同一实体的报道口径。
-///
-/// # 参数
-/// * `entity_id` - 实体 ID
-/// * `days` - 时间窗（按事件入库时间过滤）；`null` 或 `<= 0` 表示不限时间
-///
-/// # 返回值
-/// 按事件入库时间倒序的 [`db::CrossReferenceEntry`] 列表（上限 50 条）
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 #[tauri::command]
 async fn research_cross_reference(
     entity_id: i64,
@@ -5108,27 +4032,12 @@ async fn research_cross_reference(
 
 // ─── 自动化任务命令 ───────────────────────────────────────────────────────────
 
-/// 获取全部自动化任务
-///
-/// # 返回值
-/// 全部任务列表（含最近运行状态）
 #[tauri::command]
 async fn automation_tasks_list() -> Result<Vec<AutomationTask>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     AutomationTask::list_all(&pool).await
 }
 
-/// 新建自动化任务
-///
-/// # 参数
-/// * `name` - 任务名称
-/// * `task_type` - 任务类型（batch_extract / daily_report / weekly_report）
-/// * `cron_expr` - cron 表达式
-/// * `config` - JSON 配置
-/// * `enabled` - 是否启用
-///
-/// # 返回值
-/// 新任务 ID
 #[tauri::command]
 async fn automation_tasks_create(
     name: String,
@@ -5144,11 +4053,6 @@ async fn automation_tasks_create(
     Ok(id)
 }
 
-/// 更新自动化任务的可编辑字段
-///
-/// # 参数
-/// * `id` - 任务 ID
-/// * `name` / `cron_expr` / `config` - 可选的新值（None 表示保持不变）
 #[tauri::command]
 async fn automation_tasks_update(
     id: i64,
@@ -5169,10 +4073,6 @@ async fn automation_tasks_update(
     Ok(())
 }
 
-/// 删除自动化任务
-///
-/// # 参数
-/// * `id` - 任务 ID
 #[tauri::command]
 async fn automation_tasks_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5181,11 +4081,6 @@ async fn automation_tasks_delete(id: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// 启用 / 停用自动化任务
-///
-/// # 参数
-/// * `id` - 任务 ID
-/// * `enabled` - 目标状态
 #[tauri::command]
 async fn automation_tasks_set_enabled(id: i64, enabled: bool) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5198,15 +4093,6 @@ async fn automation_tasks_set_enabled(id: i64, enabled: bool) -> Result<(), Stri
 ///
 /// 与 cron 触发走同一执行器 [`research::run_task_once`]，运行结果同样回写任务行；
 /// 通过共享的 [`research::RUNNING_TASKS`] 防重入——同一任务并发触发第二次直接报错返回。
-///
-/// # 参数
-/// * `task_id` - 任务 ID
-///
-/// # 返回值
-/// 执行结果描述
-///
-/// # 错误
-/// 任务不存在、已在运行中或执行失败时返回错误信息
 #[tauri::command]
 async fn automation_run_now(task_id: i64) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5267,18 +4153,6 @@ struct ReportGenResult {
 ///
 /// 文件名按类型与日期生成，同一时间窗口重复生成会**覆盖**同名文件
 /// （日报按日期、周报按 ISO 周号），同一天只保留最新一份。
-///
-/// # 参数
-/// * `kind` - 报告类型：`daily` / `weekly`
-/// * `days` - 覆盖天数（1..=90）
-/// * `channel` - 输出通道：`app`（应用内目录）/ `obsidian`（仅 Vault）/
-///   `both`（应用内 + Vault 双写）
-///
-/// # 返回值
-/// 生成结果（文件名 + 描述）
-///
-/// # 错误
-/// 参数非法、Obsidian Vault 未配置或生成失败时返回错误信息
 #[tauri::command]
 async fn research_report_generate(
     kind: String,
@@ -5336,12 +4210,6 @@ struct ReportMeta {
 ///
 /// 只认 `.md` 文件并按修改时间倒序（最新在前）；目录不存在视为"暂无报告"
 /// 而非错误——首次启动尚未生成任何报告是正常状态。
-///
-/// # 返回值
-/// 报告元信息列表（倒序）
-///
-/// # 错误
-/// 目录读取失败（非不存在）时返回错误信息
 #[tauri::command]
 async fn research_reports_list() -> Result<Vec<ReportMeta>, String> {
     // 目录不存在 = 还没有报告，返回空列表而不是报错
@@ -5388,16 +4256,6 @@ async fn research_reports_list() -> Result<Vec<ReportMeta>, String> {
     Ok(metas)
 }
 
-/// 读取指定报告的 Markdown 内容
-///
-/// # 参数
-/// * `name` - 报告文件名（来自 [`research_reports_list`]，不含路径）
-///
-/// # 返回值
-/// 报告全文（UTF-8 Markdown）
-///
-/// # 错误
-/// 文件名含路径分隔符（防目录穿越）、报告目录未初始化或读取失败时返回错误信息
 #[tauri::command]
 async fn research_report_read(name: String) -> Result<String, String> {
     // 安全校验：拒绝任何路径分隔符，确保只能读 reports/ 下的直接子文件
@@ -5418,14 +4276,6 @@ async fn research_report_read(name: String) -> Result<String, String> {
 /// 生成进度事件的名称（前端 `listen` 同名事件）
 const PERIOD_PROGRESS_EVENT: &str = "report:progress";
 
-/// 列出某一粒度的周期报告
-///
-/// # 参数
-/// * `kind` - 周期粒度：`daily` / `weekly` / `monthly`
-/// * `limit` - 最多返回条数（缺省 50）
-///
-/// # 错误
-/// 粒度非法或查询失败时返回错误信息
 #[tauri::command]
 async fn report_period_list(
     kind: String,
@@ -5438,14 +4288,6 @@ async fn report_period_list(
 }
 
 /// 查询某周期的素材量（空态用：先告诉用户"这一天有多少文章"）
-///
-/// # 参数
-/// * `kind` - 周期粒度（决定自然窗口跨度，仅在没有起止时使用）
-/// * `start` / `end` - 起止（RFC3339，`end` 排他）；都为空时按自然周期推算
-/// * `windowMode` - `natural` / `custom`
-///
-/// # 错误
-/// 窗口非法或查询失败时返回错误信息
 #[tauri::command]
 async fn report_period_coverage(
     kind: String,
@@ -5472,20 +4314,6 @@ async fn report_period_coverage(
 ///
 /// 生成期间按阶段 emit `report:progress`，前端只渲染真实进度、不做假进度条。
 /// 同一期重复生成会**覆盖**上一份（`UNIQUE` 约束），UI 必须先确认。
-///
-/// # 参数
-/// * `kind` - 周期粒度
-/// * `windowMode` - 窗口口径
-/// * `start` / `end` - 起止（RFC3339，`end` 排他）
-/// * `providerId` - AI 提供商标识；空串用默认值
-/// * `requestId` - 本次生成的取消键（前端生成，用于「取消生成」）
-/// * `force` - 忽略已定稿的同期报告重新归纳；默认 false（命中即直接返回原报告）
-///
-/// # 返回值
-/// 新报告的 ID
-///
-/// # 错误
-/// 窗口非法、周期内没有文章、AI 未配置、模型调用失败或被取消时返回错误信息
 #[tauri::command]
 async fn report_period_generate(
     app: AppHandle,
@@ -5524,9 +4352,6 @@ async fn report_period_generate(
 }
 
 /// 读取一份周期报告（正文 + 引用源一次取全）
-///
-/// # 参数
-/// * `id` - 报告 ID
 #[tauri::command]
 async fn report_period_get(id: i64) -> Result<research::period::PeriodDetail, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5544,12 +4369,6 @@ async fn report_period_set_read(id: i64, read: bool) -> Result<(), String> {
 ///
 /// 只处理用户点过的那一条：自动把模型提到的所有公司都加成实体，
 /// 会让实体库退化成第二份文章列表，失去"我已经筛过"的价值。
-///
-/// # 参数
-/// * `followup_id` - `report_followups` 行 ID
-///
-/// # 返回值
-/// 实体 ID（已存在则返回既有 ID，幂等）
 #[tauri::command]
 async fn report_followup_track(followup_id: i64) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5574,17 +4393,6 @@ async fn report_period_cancel(request_id: String) -> Result<(), String> {
 }
 
 /// 导出载荷（两类报告共用）：只取源正文 + 默认文件名，不做任何渲染
-///
-/// # 参数
-/// * `kind` - `period`（周期报告，走库）或 `research`（研究报告，走文件）
-/// * `id` - 周期报告 ID（`kind=period` 时必填）
-/// * `name` - 研究报告文件名（`kind=research` 时必填）
-///
-/// # 返回值
-/// `{ markdown, defaultName }`；`defaultName` 不含扩展名
-///
-/// # 错误
-/// 参数不匹配、报告不存在或文件读取失败时返回错误信息
 #[tauri::command]
 async fn report_export_prepare(
     kind: String,
@@ -5624,18 +4432,6 @@ async fn report_export_prepare(
 ///
 /// 由后端弹系统「另存为」对话框而不是前端传路径：文件类型过滤器、默认文件名与
 /// 扩展名补全都在这里统一处理，避免前端各写一遍。
-///
-/// # 参数
-/// * `default_name` - 对话框预填名（不含扩展名）
-/// * `content` - 文件内容（md 原文或已渲染好的 html）
-/// * `format` - `md` / `html`
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 已写入的绝对路径
-/// * `Ok(None)` - 用户取消
-///
-/// # 错误
-/// 格式非法或写入失败时返回错误信息
 #[tauri::command]
 async fn report_export_write(
     app: AppHandle,
@@ -5727,9 +4523,6 @@ pub struct MarketLinkedEntity {
 /// 每个实体只取**最新**一条关联代码（`MAX(id)`），与 `get_symbol_for_entity`
 /// 的"取最近一条"一致——右列 MarketPanel 显示的就是这条代码的行情，
 /// 两列数据不能各说各话。只列启用中的实体（停用实体不值得占行情页位置）。
-///
-/// # 错误
-/// 数据库连接失败或查询失败时返回错误信息
 #[tauri::command]
 async fn market_list_linked_entities() -> Result<Vec<MarketLinkedEntity>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5755,9 +4548,6 @@ async fn market_list_linked_entities() -> Result<Vec<MarketLinkedEntity>, String
 }
 
 /// 用 Tushare token 同步某实体的历史行情 / 财务 / 财报日历并落库
-///
-/// # 错误
-/// 未配置 Tushare token、或该实体尚未关联证券代码时返回可读错误
 #[tauri::command]
 async fn market_sync(entity_id: i64) -> Result<market::SyncSummary, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5837,9 +4627,6 @@ async fn market_list_alerts() -> Result<Vec<market::MarketAlert>, String> {
 ///
 /// # 返回
 /// 本次命中的规则条数
-///
-/// # 错误
-/// 读取规则或写回触发时间失败时返回错误信息
 #[tauri::command]
 async fn market_check_alerts() -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5862,10 +4649,6 @@ async fn market_check_alerts() -> Result<i64, String> {
 ///
 /// # 返回
 /// 排好序的汇总；没有任何待办时 `total` 为 0
-///
-/// # 错误
-/// 任一数据源查询失败即返回错误（**不做部分成功**：少了任何一类的待办清单
-/// 都会误导用户，比整块不显示更危险）
 #[tauri::command]
 async fn workbench_today() -> Result<workbench::TodaySummary, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5877,14 +4660,6 @@ async fn workbench_today() -> Result<workbench::TodaySummary, String> {
 /// 与「忽略」的区别：忽略只存在本次会话（前端 sessionStorage），
 /// 本命令落库、跨天有效，因此它是首页就地处理的唯一合法出口——
 /// 用户点「知道了」的意思是"这两周别再提醒我"，不是"我这次不想看"。
-///
-/// # 参数
-/// * `kind` - 待办类别（silence / coverage_exit / ...）
-/// * `target_id` - 该条目的 target_id（目前两类都是实体 ID）
-/// * `days` - 静默天数，1–90
-///
-/// # 错误
-/// 类别未知、天数越界、写库失败
 #[tauri::command]
 async fn todo_snooze(kind: String, target_id: i64, days: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5898,10 +4673,6 @@ async fn todo_snooze(kind: String, target_id: i64, days: i64) -> Result<(), Stri
 /// 窗口固定为**昨天整日**（与日报同口径，见 `sharecard` 模块文档）。
 /// 渲染在前端完成，这里只给数据。模型不可用时返回降级结果而不是错误：
 /// `aiUsed = false` + `fallbackReason` 说明原因，图仍然可出。
-///
-/// # 参数
-/// * `force` - 忽略存档重新归纳。默认 `false`：同一覆盖日期已生成过就直接返回
-///   存档，不调模型——同一期的图每次打开必须一样，这是硬要求
 #[tauri::command]
 async fn share_card_generate(force: Option<bool>) -> Result<sharecard::ShareCard, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5913,10 +4684,6 @@ async fn share_card_generate(force: Option<bool>) -> Result<sharecard::ShareCard
 /// 前端用 Canvas 画出 1080 宽长图后以 base64 传上来，这里负责选路径与写盘。
 /// 为什么不在前端写文件：Tauri 前端没有任意路径写权限，且保存对话框已在
 /// Rust 侧封装（[`pick_save_path`]），复用比新引一个 fs 插件更省。
-///
-/// # 返回值
-/// * `Ok(Some(path))` - 已写入的绝对路径
-/// * `Ok(None)` - 用户取消
 #[tauri::command]
 async fn share_card_save(
     app: AppHandle,
@@ -5959,9 +4726,6 @@ async fn feed_industries_get(feed_id: i64) -> Result<Vec<i64>, String> {
 // ─── Topic Commands（主题层，模块 6）──────────────────────────────────────────
 
 /// 主题列表（含文章数与近 30 天事件数）
-///
-/// # 参数
-/// * `include_archived` - 是否带出已归档主题
 #[tauri::command]
 async fn topics_list(include_archived: Option<bool>) -> Result<Vec<topics::TopicRow>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -5975,12 +4739,6 @@ async fn topics_get(id: i64) -> Result<topics::TopicRow, String> {
     topics::get(&pool, id).await
 }
 
-/// 新建主题
-///
-/// # 参数
-/// * `name` - 主题名（必填，≤ 30 字，唯一）
-/// * `definition` - 一句话边界（可选，≤ 200 字）
-/// * `industry_id` - 可选归属行业
 #[tauri::command]
 async fn topics_create(
     name: String,
@@ -6003,10 +4761,6 @@ async fn topics_update(
     topics::update(&pool, id, &name, definition.as_deref().unwrap_or(""), industry_id).await
 }
 
-/// 归档 / 恢复主题
-///
-/// # 参数
-/// * `status` - 只接受 `active` / `archived`
 #[tauri::command]
 async fn topics_set_status(id: i64, status: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -6021,9 +4775,6 @@ async fn topics_delete(id: i64) -> Result<(), String> {
 }
 
 /// 主题详情：窗口内事件 + 关联论点 + 统计
-///
-/// # 参数
-/// * `days` - 事件窗口天数（0 = 全部）
 #[tauri::command]
 async fn topic_digest(id: i64, days: Option<i64>) -> Result<topics::TopicDigest, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;

@@ -38,12 +38,6 @@ mod ids {
 ///
 /// 最小化状态必须先 `unminimize` 再 `show`：直接 `show` 在 Windows 上
 /// 会让窗口保持最小化态，看起来像"点了没反应"。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄
-///
-/// # 副作用
-/// 显示、取消最小化并聚焦主窗口；窗口不存在时静默返回（正常情况下不会发生）
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -56,9 +50,6 @@ fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
 ///
 /// 隐藏而非关闭：关闭会销毁 WebView 实例，下次唤起需要整页重新加载，
 /// 而阅读器用户常常把窗口收起、稍后继续读同一篇。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄
 fn hide_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -66,9 +57,6 @@ fn hide_main_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// 左键单击：窗口可见则隐藏，不可见则唤起
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄
 fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
     let visible = app
         .get_webview_window("main")
@@ -88,9 +76,6 @@ fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
 /// （带并发互斥，避免与定时刷新撞车），管理器尚未就绪时降级到直接刷新。
 /// 两者都会逐源广播 `refresh-progress`，前端侧边栏的 n/m 进度与未读数照常更新，
 /// 因此托盘刷新与界面刷新按钮的观感完全一致。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄
 fn refresh_from_tray(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -116,14 +101,6 @@ fn refresh_from_tray(app: &AppHandle) {
     });
 }
 
-/// 在应用启动流程中注册托盘图标
-///
-/// # 参数
-/// * `app` - `tauri::Builder::setup` 传入的 `&tauri::App`
-///
-/// # 错误
-/// 菜单构建失败或图标解码失败时返回错误。托盘不可用（如无桌面环境）
-/// 不应导致整个应用启动失败——调用方需自行决定是否降级。
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, ids::SHOW, "显示窗口", true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, ids::HIDE, "隐藏窗口", true, None::<&str>)?;

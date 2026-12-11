@@ -51,16 +51,6 @@ struct EntityIndex {
 }
 
 impl EntityIndex {
-    /// 载入全部实体并建立索引
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 可立即用于匹配的索引
-    ///
-    /// # 错误
-    /// 实体或屏蔽表读取失败时返回错误信息
     async fn load(pool: &SqlitePool) -> Result<Self, String> {
         let entities = Entity::list_all(pool).await?;
         let blocked: std::collections::HashSet<String> =
@@ -82,24 +72,11 @@ impl EntityIndex {
     ///
     /// 与 [`Self::get`] 用同一个归一化键，所以"能匹配到的名字"和"能拦到的名字"
     /// 一定是同一批字符串。
-    ///
-    /// # 参数
-    /// * `name` - 待判断的名称
-    ///
-    /// # 返回值
-    /// `true` 表示不该为它新建实体
     fn is_blocked(&self, name: &str) -> bool {
         let key = crate::db::normalize_entity_key(name);
         !key.is_empty() && self.blocked.contains(&key)
     }
 
-    /// 按名称或别名查找实体
-    ///
-    /// # 参数
-    /// * `name` - 待匹配的名称（大小写不敏感）
-    ///
-    /// # 返回值
-    /// 命中的实体；名称为空或未命中时返回 `None`
     fn get(&self, name: &str) -> Option<&Entity> {
         let key = crate::db::normalize_entity_key(name);
         if key.is_empty() {
@@ -108,10 +85,6 @@ impl EntityIndex {
         self.by_key.get(&key).map(|idx| &self.entities[*idx])
     }
 
-    /// 登记一个新建的实体，使其在本次批量内即可被匹配到
-    ///
-    /// # 参数
-    /// * `entity` - 刚写入数据库的实体
     fn push(&mut self, entity: Entity) {
         let idx = self.entities.len();
         register(&mut self.by_key, &entity.name, idx);
@@ -130,10 +103,6 @@ impl EntityIndex {
     /// 同一篇文章里，实体第一次出现时被判为"已有实体的别名"、第二次出现时
     /// 索引里却还没有这个名字，就会被当成新实体再建一行——一篇之内裂开两次，
     /// 而且不报错。所以判定结果必须立刻回写索引。
-    ///
-    /// # 参数
-    /// * `entity_id` - 目标实体 ID
-    /// * `names` - 新绑定的名字（主名或别名）
     fn bind(&mut self, entity_id: i64, names: &[String]) {
         let Some(idx) = self.entities.iter().position(|e| e.id == entity_id) else {
             return;
@@ -149,11 +118,6 @@ impl EntityIndex {
 /// 已有的登记不被覆盖（`entry().or_insert()`）：这与原实现的命中顺序等价——
 /// 它按 id 升序逐实体先比主名再比别名，先出现的实体先命中。空名一律跳过，
 /// 否则会变成一个"命中一切"的通配 key。
-///
-/// # 参数
-/// * `map` - 名称到实体下标的映射
-/// * `name` - 主名或别名
-/// * `idx` - 实体下标
 fn register(map: &mut HashMap<String, usize>, name: &str, idx: usize) {
     // 口径与屏蔽表、`EntityIndex::get` 共用同一个函数：任何一处单独改大小写或
     // 去空白的规则，都会让"屏蔽"与"匹配"错位，且不报错
@@ -180,21 +144,6 @@ struct EventExtras {
     period: String,
 }
 
-/// 把提取出的事件归一化实体后批量入库
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 来源文章 ID
-/// * `events` - 模型提取出的事件（应已通过 [`super::extract`] 的枚举校验）
-/// * `source_model` - 抽取所用模型标识，写入事件供溯源
-/// * `provider` - AI 提供商；给了才对"没命中任何实体的名字"做一次同一实体判定
-///   （`None` 时退化为纯字符串归一化，行为与引入别名解析前一致）
-///
-/// # 返回值
-/// 实际新插入的事件条数（去重后）
-///
-/// # 错误
-/// 实体创建或事件入库失败时返回错误信息
 pub async fn normalize_and_store_events(
     pool: &SqlitePool,
     article_id: i64,
@@ -384,16 +333,6 @@ struct NewEntityHint {
 /// 只有给了 `provider` 才会真的问模型；判定失败一律降级为"按新实体处理"。
 /// 这条兜底为什么值得多一次调用：字符串匹配永远认不出「谷歌 = Google」，
 /// 而每次认不出都会多出一个实体行，时间线与报告从此各记一半。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（命中时要把名字写进目标实体的别名表）
-/// * `provider` - AI 提供商；`None` 时直接返回空表
-/// * `index` - 全文共享的实体索引；命中的名字会被就地绑定，后续事件直接复用
-/// * `events` - 本篇事件（只取其中的 canonical 名）
-///
-/// # 返回值
-/// 新名字的附加信息（键为归一化后的名字）。命中的名字不在表里——
-/// 它们已经成为目标实体的别名。
 async fn resolve_unknown_names(
     pool: &SqlitePool,
     provider: Option<&ai::AIProvider>,
@@ -465,14 +404,6 @@ async fn resolve_unknown_names(
 ///
 /// 大小写不敏感去重后追加；无新增别名时跳过写入，避免无谓的 UPDATE。
 /// 合并策略刻意保守：只增不删——自动删除别名可能误伤用户手工维护的别名。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `entity` - 已存在的实体
-/// * `new_aliases` - 本次提取给出的别称列表
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 async fn merge_aliases(
     pool: &SqlitePool,
     entity: &Entity,

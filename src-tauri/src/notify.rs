@@ -41,9 +41,6 @@ static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 /// 注入全局应用句柄（`lib.rs` 的 `setup` 中调用一次）
 ///
 /// 重复调用只保留第一次的值：应用只有一个主窗口，句柄天然唯一。
-///
-/// # 参数
-/// * `handle` - 应用句柄（`AppHandle` 的克隆）
 pub fn set_app_handle(handle: AppHandle) {
     let _ = APP_HANDLE.set(handle);
 }
@@ -53,12 +50,6 @@ pub fn set_app_handle(handle: AppHandle) {
 /// 判定取向是**宁可多发一条也不漏掉**：只有能明确判定"可见且聚焦"时才抑制通知。
 /// 查询失败（某些窗口管理器不回报焦点状态）一律按"不在看"处理——
 /// 漏掉一条该发的通知会让用户以为功能坏了，多发一条只是多看一眼。
-///
-/// # 参数
-/// * `app` - 应用句柄
-///
-/// # 返回值
-/// 窗口不可见、已失焦或不存在时返回 `true`
 fn window_away(app: &AppHandle) -> bool {
     let Some(window) = app.get_webview_window("main") else {
         // 单窗口应用理论上不会走到这里；窗口已销毁时发通知也无害
@@ -75,12 +66,6 @@ fn window_away(app: &AppHandle) -> bool {
 /// 只有值为 `"0"` 才算关闭：`Setting::get` 对空串返回 `Some("")`，
 /// 所以判据写成"值不等于 0"而非"值等于 1"，避免历史脏数据把功能意外关掉。
 /// 读库失败时按开启处理——一次查询失败不该让通知永久静默。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 开关开启返回 `true`
 async fn enabled(pool: &SqlitePool) -> bool {
     match Setting::get(pool, "notify_enabled").await {
         Ok(Some(value)) => value.trim() != "0",
@@ -92,11 +77,6 @@ async fn enabled(pool: &SqlitePool) -> bool {
 ///
 /// 三重门按代价从低到高依次判定：句柄是否已注入（内存读）→ 窗口是否离开（窗口 API）
 /// → 设置开关是否开启（查库）。任一不满足即静默返回，调用方无需关心是否真的发出去了。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（读设置开关）
-/// * `title` - 通知标题
-/// * `body` - 通知正文
 pub async fn send(pool: &SqlitePool, title: &str, body: &str) {
     // 启动早期（数据库初始化完成前）句柄尚未注入，任务不可能已运行，直接返回
     let Some(app) = APP_HANDLE.get() else {
@@ -118,12 +98,6 @@ pub async fn send(pool: &SqlitePool, title: &str, body: &str) {
 ///
 /// 把"成功 / 失败"映射成标题措辞，正文直接用执行器给出的人类可读描述
 /// （成功时为结果摘要，失败时为原因），避免在调用处重复拼串。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `task_name` - 任务名称（用户自定义，直接展示）
-/// * `succeeded` - 是否执行成功
-/// * `message` - 结果描述或失败原因
 pub async fn task_result(pool: &SqlitePool, task_name: &str, succeeded: bool, message: &str) {
     let title = if succeeded {
         format!("任务完成：{}", task_name)
@@ -139,12 +113,6 @@ pub async fn task_result(pool: &SqlitePool, task_name: &str, succeeded: bool, me
 /// 键不存在 / 空串 / 其它值都按开启处理，避免历史脏数据把功能误关。
 /// 事件预警依赖系统通知总开关，但两者独立可控：用户可关掉全部系统通知，
 /// 也可只关事件预警而保留刷新 / 任务结束通知。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 开关开启返回 `true`
 async fn event_alert_enabled(pool: &SqlitePool) -> bool {
     match Setting::get(pool, "event_alert_enabled").await {
         Ok(Some(value)) => value.trim() != "0",
@@ -158,12 +126,6 @@ async fn event_alert_enabled(pool: &SqlitePool) -> bool {
 /// 事件预警看的是"有没有新闻"，价格预警看的是"价格有没有动"，
 /// 用户完全可能想留一个关一个（例如白天在盯盘、不需要价格重复提醒，
 /// 但希望新闻照常通知）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 开关开启返回 `true`
 async fn price_alert_enabled(pool: &SqlitePool) -> bool {
     match Setting::get(pool, "price_alert_enabled").await {
         Ok(Some(value)) => value.trim() != "0",
@@ -187,10 +149,6 @@ async fn price_alert_enabled(pool: &SqlitePool) -> bool {
 /// # 三重门
 /// 与 [`send_event_alert`] 完全一致：句柄 → 窗口 → 总开关，之后加子开关。
 /// 顺序按代价从低到高（内存 → 窗口 API → 查库），任一不满足即静默返回。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `hits` - 本次命中的规则（空则直接返回）
 pub async fn price_alert(pool: &SqlitePool, hits: &[crate::market::AlertHit]) {
     if hits.is_empty() {
         return;
@@ -352,10 +310,6 @@ async fn dispatch(
 /// 再叠加独立的「事件预警」子开关：总开关关或子开关关都不发送。
 /// `events` 是批量抽取回传的全部事件，本函数内部只筛出强情感（positive/negative
 /// 且置信度 >= 0.7）事件推送，事件按实体聚合后同一实体限频窗口内只推一次。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（读子开关）
-/// * `events` - 本批抽取出的全部事件（内部按强情感门槛筛选）
 pub async fn send_event_alert(pool: &SqlitePool, events: &[ExtractedEvent]) {
     if events.is_empty() {
         return;
@@ -423,12 +377,6 @@ fn default_true() -> bool {
 /// 解析实体告警规则 JSON
 ///
 /// 返回 `None` 表示无规则 / 非法 JSON（无规则自然不触发告警）。
-///
-/// # 参数
-/// * `json` - `entities.alert_rules` 列的字符串
-///
-/// # 返回值
-/// 解析成功返回规则，否则 `None`
 fn parse_alert_rule(json: &str) -> Option<AlertRule> {
     serde_json::from_str::<AlertRule>(json).ok()
 }
@@ -437,13 +385,6 @@ fn parse_alert_rule(json: &str) -> Option<AlertRule> {
 ///
 /// 命中条件：规则启用，且（若规则限定了类型则事件类型须在内）、（若限定了情感则
 /// 事件情感须在内）、（若限定了关键词则事实或证据须含其一）。任一维度空集合则不限制。
-///
-/// # 参数
-/// * `rule` - 实体告警规则
-/// * `e` - 待判定的抽取事件
-///
-/// # 返回值
-/// 命中返回 `true`
 fn rule_matches(rule: &AlertRule, e: &ExtractedEvent) -> bool {
     if !rule.enabled {
         return false;
@@ -477,10 +418,6 @@ static LAST_RULE_ALERT_AT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock:
 /// 与 [`send_event_alert`]（P0-D）共用三重门 + 「事件预警」子开关，再按各实体的
 /// `alert_rules` 规则匹配。规则读取按实体名查库，并在本次调用内做一层内存缓存，
 /// 避免同批事件对同一实体反复查库；命中事件按实体聚合、独立限频后推送。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（读子开关 + 实体规则）
-/// * `events` - 本批抽取出的全部事件
 pub async fn send_rule_alerts(pool: &SqlitePool, events: &[ExtractedEvent]) {
     if events.is_empty() {
         return;

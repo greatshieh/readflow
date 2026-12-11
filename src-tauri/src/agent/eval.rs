@@ -699,15 +699,6 @@ pub struct Outcome {
 /// 逐条判定
 ///
 /// 抽成纯函数便于单测：断言逻辑写错比模型答错更难发现，因为它会安静地全绿。
-///
-/// # 参数
-/// * `case` - 用例定义
-/// * `report` - 运行报告
-/// * `tools` - 本次实际请求过的工具名（含模型编造的）
-/// * `known` - 注册表里真实存在的工具名
-///
-/// # 返回值
-/// 失败原因列表；空表示通过
 pub fn judge(case: &Case, report: &runner::RunReport, tools: &[String], known: &[String]) -> Vec<String> {
     let mut fails: Vec<String> = Vec::new();
 

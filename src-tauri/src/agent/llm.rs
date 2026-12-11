@@ -59,19 +59,6 @@ pub struct Turn {
     pub usage: Usage,
 }
 
-/// 发起一轮带工具定义的模型调用
-///
-/// # 参数
-/// * `provider` - 提供商配置
-/// * `messages` - 完整对话（已包含历史 assistant / tool 消息）
-/// * `tools` - 工具的 OpenAI 格式定义；传空数组表示**本轮不给工具**（收敛回合用）
-/// * `temperature` - 采样温度；查询类任务建议 0.2
-///
-/// # 返回值
-/// 解析后的回合；正文与工具调用至少有一项非空，否则视为协议异常
-///
-/// # 错误
-/// 网络失败 / 非 2xx / 响应结构不合协议 / 空回合
 pub async fn chat_turn(
     provider: &AIProvider,
     messages: &[Value],

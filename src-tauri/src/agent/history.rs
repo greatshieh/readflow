@@ -74,17 +74,6 @@ pub struct TraceDetail {
     pub steps: Vec<TraceStep>,
 }
 
-/// 列出最近的运行
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `limit` - 返回条数上限（会被夹到 1..=200）
-///
-/// # 返回值
-/// 按开始时间倒序的概要列表
-///
-/// # 错误
-/// 查询失败时返回错误信息
 pub async fn list(pool: &SqlitePool, limit: u32) -> Result<Vec<TraceSummary>, String> {
     // 夹取放在这里而不是命令层：换任何入口调用都享受同一道保护，
     // 避免某个新调用点传了 0 或 10000 而把界面拖垮
@@ -123,18 +112,6 @@ pub async fn list(pool: &SqlitePool, limit: u32) -> Result<Vec<TraceSummary>, St
         .collect())
 }
 
-/// 读取一次运行的详情
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `trace_id` - 运行标识
-///
-/// # 返回值
-/// 概要 + 全部步骤；trace_id 不存在时返回错误（不是空详情——那会让界面
-/// 显示一张空表而不是"这条记录没了"）
-///
-/// # 错误
-/// 记录不存在或查询失败时返回错误信息
 pub async fn detail(pool: &SqlitePool, trace_id: &str) -> Result<TraceDetail, String> {
     let row = sqlx::query(
         r#"SELECT trace_id, status, question, steps, total_tokens, error,

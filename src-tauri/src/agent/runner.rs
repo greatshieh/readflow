@@ -153,19 +153,6 @@ pub struct RunReport {
     pub unverified_count: i64,
 }
 
-/// 执行一次问答
-///
-/// # 参数
-/// * `pool` - 本地库连接池
-/// * `provider` - 模型配置
-/// * `registry` - 可用工具
-/// * `system_prompt` - 系统提示（角色、约束、输出要求）
-/// * `question` - 用户问题
-/// * `limits` - 硬上限（会被 [`Limits::sanitized`] 夹一次）
-///
-/// # 错误
-/// 模型服务重试后仍失败返回 [`AgentError::Provider`]；本地库在该链路里只用于
-/// 观测，读写失败**不**中断任务。
 pub async fn run(
     pool: &SqlitePool,
     provider: &AIProvider,

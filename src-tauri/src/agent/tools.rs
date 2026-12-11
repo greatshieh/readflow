@@ -42,10 +42,6 @@ use sqlx::Row;
 use super::error::ToolError;
 use super::tool::{Tool, ToolCtx, ToolFuture, ToolOutput, ToolRegistry, ToolSpec};
 
-/// 构造默认工具集
-///
-/// # 错误
-/// 仅在工具重名时返回错误（正常不会发生，重名属于编码事故）
 pub fn default_registry() -> Result<ToolRegistry, String> {
     let mut registry = ToolRegistry::new();
     registry.register(std::sync::Arc::new(ListRecentArticles))?;
@@ -132,9 +128,6 @@ pub(crate) fn take_i64(args: &Value, key: &str) -> Option<i64> {
 /// 只接受能被 SQLite `date()` 解析的形状。模型偶尔会传「2026年9月」这种格式，
 /// 与其让它带着一个查不出东西的字符串去撞一次空结果（然后误判"没有数据"），
 /// 不如在这里直接判为无效、退回"从现在算"的默认行为。
-///
-/// # 返回值
-/// 合法的 `YYYY-MM-DD` 返回 `Some`，其余（含空串、格式不符）返回 `None`
 pub(crate) fn take_date(args: &Value, key: &str) -> Option<String> {
     let raw = args.get(key)?.as_str()?.trim();
     if raw.len() != 10 {

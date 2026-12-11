@@ -85,18 +85,8 @@ pub struct Decision {
 
 /// 写入一条待确认提案
 ///
-/// # 参数
-/// * `trace_id` - 本次运行的标识，空串表示不在 Agent 循环里（例如后续手工补录）
-/// * `kind` - 必须是 [`KINDS`] 之一
-/// * `entity_id` - 标的 ID，仅 thesis / coverage 传
-/// * `payload` - 业务命令的入参 JSON
-/// * `rationale` - 为什么提这条
-///
 /// # 返回
 /// 新提案的行 ID
-///
-/// # 错误
-/// kind 非法、payload 不是对象、数据库写入失败
 pub async fn insert(
     pool: &SqlitePool,
     trace_id: &str,
@@ -135,9 +125,6 @@ pub async fn insert(
 ///
 /// 过期清理放在读路径而不是启动钩子：启动钩子只在应用启动时跑一次，
 /// 而"打开面板"才是用户真正需要列表干净的时刻（与 `todo_snooze` 的处理一致）。
-///
-/// # 参数
-/// * `limit` - 最多返回多少条，内部夹到 1–100
 ///
 /// # 返回
 /// 待确认提案，时间倒序
@@ -194,15 +181,8 @@ pub async fn expire_stale(pool: &SqlitePool, days: i64) -> Result<u64, String> {
 
 /// 确认或拒绝一条提案
 ///
-/// # 参数
-/// * `id` - 提案 ID
-/// * `accept` - true = 执行并落库；false = 只标拒绝
-///
 /// # 返回
 /// [`Decision`]；`applied=false` 不是错误，而是"这条已经处理过 / 已过期"
-///
-/// # 错误
-/// 提案不存在、业务命令执行失败（此时状态会回滚为 pending，用户可重试）
 pub async fn decide(pool: &SqlitePool, id: i64, accept: bool) -> Result<Decision, String> {
     let row = sqlx::query("SELECT kind, payload, status FROM agent_proposals WHERE id = ?")
         .bind(id)

@@ -981,9 +981,6 @@ fn is_same_fact(a: &str, b: &str) -> bool {
 ///
 /// 招股书这类文件的同一个数字会在「概要」和「财务资料」各讲一遍，两次抽取
 /// 的 fact 只差一个词。不合并的话，一份文档就能让时间线上多出一倍的重复事实。
-///
-/// # 返回值
-/// `(保留的事件, 每条保留下来的合并计数)`——两个 `Vec` 同序同长
 fn merge_duplicates(
     items: Vec<(crate::research::ExtractedEvent, String)>,
 ) -> (Vec<(crate::research::ExtractedEvent, String)>, Vec<usize>) {
@@ -1015,19 +1012,6 @@ fn merge_duplicates(
 ///
 /// 串行跑：并发会把同一进程里的请求数与账单同时放大，而这里本来就是
 /// 用户点一次等一会儿的场景，并行省下的时间抵不上"中途一个失败就乱序"的代价。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `kind` - [`KIND_NOTE`] / [`KIND_DOC`]
-/// * `ref_key` - 源文件标识（笔记是路径，文档是 id 字符串）
-/// * `provider` - AI 配置
-///
-/// # 返回值
-/// 预览（含凭据 `token`，提交时带回）
-///
-/// # 错误
-/// 资料未纳入、没有正文、模型全部失败时返回错误信息。**部分段失败不算错误**：
-/// 其余段的结果仍然有效，失败段数在 `failed_windows` 里如实报出
 pub async fn preview_local(
     pool: &SqlitePool,
     kind: &str,
@@ -1176,19 +1160,6 @@ pub async fn preview_local(
 }
 
 /// 提交预览：把用户勾选的事件写进时间线
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `token` - 预览凭据
-/// * `keep` - 保留的事件下标（从 0 起，对应 [`Preview::events`] 的 `index-1`）；
-///   `None` 表示全保留
-/// * `provider` - 用于回填别名时的兜底解析，可空
-///
-/// # 返回值
-/// 实际写入的事件条数（去重索引挡掉的重复不计）
-///
-/// # 错误
-/// 凭据不存在或已过期、下标越界、入库失败
 pub async fn commit_preview(
     pool: &SqlitePool,
     token: &str,

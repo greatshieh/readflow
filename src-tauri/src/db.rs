@@ -255,12 +255,6 @@ pub struct Entity {
 /// 两处口径只要差一点（比如一边 `trim` 一边不 `trim`，或大小写处理不同），
 /// 就会出现"删了照样被重建"，而且**不报错、不告警**，只表现为删除没用。
 /// 所以这里收敛成唯一实现，两边都调它。
-///
-/// # 参数
-/// * `name` - 实体名原文（可能带空白、大小写混杂）
-///
-/// # 返回值
-/// 归一化后的键；原文全为空白时返回空串（调用方据此跳过）
 pub(crate) fn normalize_entity_key(name: &str) -> String {
     name.trim().to_lowercase()
 }
@@ -272,13 +266,6 @@ pub(crate) fn normalize_entity_key(name: &str) -> String {
 /// 三者若各写一套去重规则，同一张表里就会出现 `Google` 与 `google` 两条。
 /// 索引按归一化键建，两条都指向同一实体时不报错，但界面"删掉一个别名"
 /// 永远删不干净，而且下一次合并又会把删掉的那条加回来。
-///
-/// # 参数
-/// * `name` - 实体主名（别名表里出现主名等于自己给自己取外号）
-/// * `lists` - 待合并的多组别名，按给定顺序去重（保留首次出现的写法）
-///
-/// # 返回值
-/// 去重后的别名列表
 pub(crate) fn collect_aliases(name: &str, lists: &[&[String]]) -> Vec<String> {
     let name_key = normalize_entity_key(name);
     let mut out: Vec<String> = Vec::new();
@@ -391,16 +378,6 @@ pub struct EntityCreateOutcome {
 }
 
 impl Entity {
-    /// 获取全部已启用的实体列表
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 已启用的实体列表，按创建时间升序排列
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_enabled(pool: &SqlitePool) -> Result<Vec<Entity>, String> {
         sqlx::query_as::<_, Entity>(
             "SELECT id, name, entity_type, aliases, enabled, parent_id, created_at FROM entities WHERE enabled = 1 ORDER BY id ASC",
@@ -414,15 +391,6 @@ impl Entity {
     ///
     /// 归一化需要同时考虑禁用实体（历史事件仍应挂到正确实体上），
     /// 因此与 [`Self::list_enabled`]（仅评分用）分开提供。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 全部实体，按创建时间升序
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_all(pool: &SqlitePool) -> Result<Vec<Entity>, String> {
         sqlx::query_as::<_, Entity>(
             "SELECT id, name, entity_type, aliases, enabled, parent_id, created_at FROM entities ORDER BY id ASC",
@@ -433,17 +401,6 @@ impl Entity {
     }
 
     /// 新增一个实体，同名同类型则忽略（UNIQUE 约束）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 实体名称
-    /// * `entity_type` - 实体类型
-    ///
-    /// # 返回值
-    /// 新实体的 ID
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn create(pool: &SqlitePool, name: &str, entity_type: &str) -> Result<i64, String> {
         // INSERT OR IGNORE 确保同名实体不会重复插入，返回的行数会被忽略
         sqlx::query(
@@ -466,17 +423,6 @@ impl Entity {
         Ok(id)
     }
 
-    /// 按 ID 取单个实体
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    ///
-    /// # 返回值
-    /// 命中时返回实体；不存在时返回 `None`
-    ///
-    /// # 错误
-    /// 查询失败时返回错误信息
     pub async fn get(pool: &SqlitePool, id: i64) -> Result<Option<Entity>, String> {
         sqlx::query_as::<_, Entity>(
             "SELECT id, name, entity_type, aliases, enabled, parent_id, created_at FROM entities WHERE id = ? LIMIT 1",
@@ -492,16 +438,6 @@ impl Entity {
     /// 口径与归一化的内存索引（`research::normalize::EntityIndex`）一致：
     /// 先用 [`normalize_entity_key`] 比主名，再比别名，按 id 升序取第一个命中。
     /// 三处口径统一（索引、屏蔽表、这里）才不会出现"列表里有、抽取却匹配不到"。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 待查名称（大小写不敏感，忽略首尾空白）
-    ///
-    /// # 返回值
-    /// 命中的实体；空名或未命中时返回 `None`
-    ///
-    /// # 错误
-    /// 查询失败时返回错误信息
     pub async fn find_by_name_or_alias(
         pool: &SqlitePool,
         name: &str,
@@ -533,13 +469,6 @@ impl Entity {
     ///
     /// 只有自动路径用它；用户手动编辑别名（[`Self::set_aliases`]）不过滤——
     /// 他明确写下的就是他要的。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `exclude` - 不计入"占用方"的实体 ID（目标实体自身；合并时并入方也算）
-    ///
-    /// # 错误
-    /// 实体表读取失败时返回错误信息
     async fn keys_owned_by_others(
         pool: &SqlitePool,
         exclude: &[i64],
@@ -567,17 +496,6 @@ impl Entity {
     /// 不确定状态，不如让当前这次留在原实体上。
     ///
     /// 手动编辑不走这里，见 [`Self::set_aliases`]。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 目标实体 ID
-    /// * `names` - 待追加的名字（可含主名与重复项，函数内部过滤）
-    ///
-    /// # 返回值
-    /// 写入后的完整别名表
-    ///
-    /// # 错误
-    /// 实体不存在或写入失败时返回错误信息
     pub async fn add_aliases(
         pool: &SqlitePool,
         id: i64,
@@ -614,17 +532,6 @@ impl Entity {
     /// 与 [`Self::add_aliases`] 的差别是**不做占用检查**：用户明确写下的别名就是
     /// 他要的，静默丢掉一条比留着一条更让人困惑。冲突的后果是归一化按 id 先后
     /// 命中——仍然确定，只是可能不是他以为的那个实体。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    /// * `aliases` - 完整别名表（函数内部去空、去重、去掉与主名重复的项）
-    ///
-    /// # 返回值
-    /// 实际写入的别名表
-    ///
-    /// # 错误
-    /// 实体不存在或写入失败时返回错误信息
     pub async fn set_aliases(
         pool: &SqlitePool,
         id: i64,
@@ -656,17 +563,6 @@ impl Entity {
     /// 新名若已被别的实体（主名或别名）占用，改完之后同一个写法落在两条实体上，
     /// 归一化按 id 先后命中其中一条——用户以为改好了，事件却仍记在别人头上。
     /// 那种情况该走合并，所以错误信息直接指向合并入口。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    /// * `new_name` - 新主名（内部去首尾空白；空串拒绝）
-    ///
-    /// # 返回值
-    /// 改名后的实体行（前端据此刷新标题与列表，不必再查一次）
-    ///
-    /// # 错误
-    /// 实体不存在、新名为空、新名被其他实体占用、写库失败
     pub async fn rename(pool: &SqlitePool, id: i64, new_name: &str) -> Result<Entity, String> {
         let new_name = new_name.trim();
         if new_name.is_empty() {
@@ -740,14 +636,6 @@ impl Entity {
     /// 归属成链是合法的（子公司→母公司→集团），但环会让所有"沿父链向上"的
     /// 展示与校验变成死循环。这里从目标上级沿 `parent_id` 一路向上，遇到自己就拒绝：
     /// 环的**每一种**情形（A→B→A、A→A、更长的圈）都会在这条路上撞见自己。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 被设置的实体 ID
-    /// * `parent_id` - 上级实体 ID；`None` 表示取消归属
-    ///
-    /// # 错误
-    /// 实体或上级不存在、挂到自己、上级不是公司、成环时返回错误信息
     pub async fn set_parent(
         pool: &SqlitePool,
         id: i64,
@@ -817,17 +705,6 @@ impl Entity {
     ///   （与"删除"同一个坑）。注意**不写** `entity_blocklist`——那是删除的语义。
     /// - 若某个写法已被**第三方**实体占用，则跳过并计入 `aliases_skipped`：
     ///   抢别人的名字等于把那个实体的事件也吸过来，比分裂更糟。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `keep_id` - 保留方实体 ID
-    /// * `merge_id` - 并入方实体 ID（完成后该行被删除）
-    ///
-    /// # 返回值
-    /// 搬家与丢弃的明细
-    ///
-    /// # 错误
-    /// 两个 ID 相同、任一实体不存在、或中途写库失败（整体回滚）时返回错误信息
     pub async fn merge(
         pool: &SqlitePool,
         keep_id: i64,
@@ -1050,13 +927,6 @@ impl Entity {
     /// 既多抢两次写锁（撞上别的写入就有一次要等满 `busy_timeout`），
     /// 又会在撞锁时留下"名字已屏蔽、实体还在"的半状态——用户看到删除失败，
     /// 这个实体却再也不会被自动抽取认出来。与 [`Self::batch_delete`] 同构。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    ///
-    /// # 错误
-    /// 读取实体名、写屏蔽表或删除失败时返回错误信息
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
         let row = sqlx::query_as::<_, (String, String)>(
@@ -1123,16 +993,6 @@ impl Entity {
     /// "先取名字再删"——行没了就查不到该记什么，这个顺序不能压成一条语句。
     ///
     /// 不存在的 ID 直接跳过（与单条删除的幂等语义一致），不报错。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `ids` - 实体 ID 列表（空列表直接返回 0）
-    ///
-    /// # 返回值
-    /// 实际删除的条数
-    ///
-    /// # 错误
-    /// 任一环节失败时整体回滚并返回错误信息
     pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
         if ids.is_empty() {
             return Ok(0);
@@ -1197,16 +1057,6 @@ impl Entity {
     /// 给"删除确认框"用：删除不可逆，先把代价摆出来再让用户点。
     /// 五张表逐一计数而不是一条 UNION：各表列名不同，硬拼更易错，
     /// 且这五条都是命中 `entity_id` 索引的等值查询。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    ///
-    /// # 返回值
-    /// 各表条数；实体不存在时全为 0
-    ///
-    /// # 错误
-    /// 查询失败时返回错误信息
     pub async fn impact(pool: &SqlitePool, id: i64) -> Result<EntityImpact, String> {
         async fn count(pool: &SqlitePool, sql: &str, id: i64) -> Result<i64, String> {
             sqlx::query_scalar::<_, i64>(sql)
@@ -1235,12 +1085,6 @@ impl Entity {
     }
 
     /// 列出全部被屏蔽的实体名（按屏蔽时间倒序，最近删的在最前）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 错误
-    /// 查询失败时返回错误信息
     pub async fn list_blocked(pool: &SqlitePool) -> Result<Vec<EntityBlock>, String> {
         sqlx::query_as::<_, EntityBlock>(
             "SELECT name, entity_type, created_at FROM entity_blocklist ORDER BY created_at DESC",
@@ -1255,13 +1099,6 @@ impl Entity {
     /// 只移除屏蔽项，**不会**把实体行建回来——恢复是"不再拦着"，
     /// 而不是"替用户决定重新关注"。名字下次出现在文章里时会被重新提取，
     /// 或者用户自己在实体页签手动添加。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 实体名（原文，内部归一化）
-    ///
-    /// # 错误
-    /// 删除失败时返回错误信息
     pub async fn unblock(pool: &SqlitePool, name: &str) -> Result<(), String> {
         let key = normalize_entity_key(name);
         if key.is_empty() {
@@ -1279,12 +1116,6 @@ impl Entity {
     ///
     /// 只取名（不取类型/时间）：归一化每个批次都要读一次，
     /// 越窄越好。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 错误
-    /// 查询失败时返回错误信息
     pub async fn blocked_keys(pool: &SqlitePool) -> Result<Vec<String>, String> {
         sqlx::query_scalar::<_, String>("SELECT name FROM entity_blocklist")
             .fetch_all(pool)
@@ -1292,17 +1123,6 @@ impl Entity {
             .map_err(|e| e.to_string())
     }
 
-    /// 切换实体启用状态
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    ///
-    /// # 返回值
-    /// 切换后的启用状态（true = 已启用）
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn toggle_enabled(pool: &SqlitePool, id: i64) -> Result<bool, String> {
         let current = sqlx::query_scalar::<_, i64>(
             "SELECT enabled FROM entities WHERE id = ? LIMIT 1",
@@ -1325,17 +1145,6 @@ impl Entity {
     ///
     /// 用"设为某状态"而不是逐条 toggle：批量场景下 toggle 会按各自当前值取反，
     /// 混选时结果一半开一半关，与用户点的"启用"毫无关系。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `ids` - 实体 ID 列表（空列表直接返回 0）
-    /// * `enabled` - 目标状态
-    ///
-    /// # 返回值
-    /// 实际更新的条数
-    ///
-    /// # 错误
-    /// 任一写入失败时整体回滚并返回错误信息
     pub async fn batch_set_enabled(
         pool: &SqlitePool,
         ids: &[i64],
@@ -1363,16 +1172,6 @@ impl Entity {
     ///
     /// 规则为空或实体不存在时返回 `None`；此处只负责取回原始串，
     /// 解析与匹配由 [`crate::notify::send_rule_alerts`] 完成。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 实体名称（归一化后的规范名）
-    ///
-    /// # 返回值
-    /// `alert_rules` 列的 JSON 字符串（列本身为 `NULL` 时返回 `None`）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn get_alert_rules_by_name(
         pool: &SqlitePool,
         name: &str,
@@ -1391,14 +1190,6 @@ impl Entity {
     ///
     /// 整体覆盖该列；规则的结构化校验在前端完成，这里只负责持久化，
     /// 因此空串会被原样写入（等价于清空规则）。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    /// * `json` - 规则 JSON 字符串
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn set_alert_rules(
         pool: &SqlitePool,
         id: i64,
@@ -1417,16 +1208,6 @@ impl Entity {
     ///
     /// 逻辑与 [`Self::get_alert_rules_by_name`] 一致，区别仅为按主键查询，
     /// 避免前端需要拼 (name, entity_type) 才能唯一定位实体。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 实体 ID
-    ///
-    /// # 返回值
-    /// `alert_rules` 列的 JSON 字符串（列本身为 `NULL` 时返回 `None`）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn get_alert_rules(
         pool: &SqlitePool,
         id: i64,
@@ -1456,20 +1237,6 @@ impl Entity {
     /// **只在内存里做一次匹配**：每篇文章对「全部实体名」做一次子串扫描，
     /// 复杂度 O(文章数 × 实体数)。当前量级（千余篇 × 数十实体）是毫秒级，
     /// 换来的是零 SQL 往返与零 schema 变更。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `days` - 时间窗（只看最近多少天的文章）；`<= 0` 表示不限时间
-    /// * `min_weight` - 最小共现数，低于此值的边被丢弃（`< 1` 时按 1 处理）
-    /// * `max_edges` - 边数上限，按权重降序截断；`<= 0` 表示不限制
-    ///
-    /// # 返回值
-    /// [`EntityGraph`]。`nodes` 只含**在图上出现过**的实体（孤立实体不返回，
-    /// 否则力导向布局会把可视区域摊薄在空白节点上）；`edges` 按权重降序排列，
-    /// 权重相同时按 `source`/`target` 升序，保证同一份数据每次返回顺序稳定。
-    ///
-    /// # 错误
-    /// 实体查询或文章查询失败时返回错误信息
     pub async fn graph(
         pool: &SqlitePool,
         days: i64,
@@ -1712,18 +1479,6 @@ impl ResearchEvent {
     /// `INSERT OR IGNORE`：同一篇文章对同一实体抽出的相同事实重复提交时静默跳过，
     /// 使"重复提取"成为安全操作（换模型重跑、手动补跑都不会产生重复数据）。
     /// evidence 不参与唯一键：同一事实的证据补强时应可覆盖更新。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `events` - 待入库的事件列表（entity_id 需已归一化）。**会就地回填每条事件的
-    ///   `id`**（自增主键或命中唯一索引时回查到的已存在 id），供调用方在同一事务链里
-    ///   继续写入 `event_sentiments` / `financial_data` 等依赖 `event_id` 的外键表。
-    ///
-    /// # 返回值
-    /// 实际新插入的事件条数
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn insert_batch(
         pool: &SqlitePool,
         events: &mut [ResearchEvent],
@@ -1779,16 +1534,6 @@ impl ResearchEvent {
     /// 与"是否被删过"无关，因此若日后对同一篇文章再次运行提取，模型仍可能
     /// 抽出相同事实并重新入库。当前阶段接受该行为（正常流程下已提取过的
     /// 文章不会被反复重跑），暂不引入"忽略名单"这类额外状态。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 事件 ID
-    ///
-    /// # 返回值
-    /// true = 确有该记录且已被删除；false = 事件不存在（已被删除或从未存在）
-    ///
-    /// # 错误
-    /// 数据库删除失败时返回错误信息
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<bool, String> {
         let result = sqlx::query("DELETE FROM research_events WHERE id = ?")
             .bind(id)
@@ -1812,20 +1557,6 @@ impl ResearchEvent {
     /// 事件完全重合，更新会被数据库拒绝。这里翻译成可读的报错而不是把
     /// `UNIQUE constraint failed` 直接抛给模型——后者会让模型以为是自己参数格式错，
     /// 反复重试同一组参数。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 事件 ID
-    /// * `event_type` - 新事件类型（None = 不改）
-    /// * `entity_id` - 新实体 ID（None = 不改）
-    /// * `fact` - 新的事实描述（None = 不改）
-    /// * `event_date` - 新的事件日期（None = 不改；空串表示未知，是合法值）
-    ///
-    /// # 返回值
-    /// 无；事件不存在时返回错误（不做"静默成功"，否则提案会显示已采纳而实际没改）
-    ///
-    /// # 错误
-    /// 事件不存在、实体不存在、与已有事件重复、数据库写入失败时返回错误信息
     pub async fn update_fields(
         pool: &SqlitePool,
         id: i64,
@@ -1883,16 +1614,6 @@ impl ResearchEvent {
     }
 
     /// 查询某篇文章已抽取的全部事件（用于跳过已处理文章与结果展示）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `article_id` - 文章 ID
-    ///
-    /// # 返回值
-    /// 该文章的事件列表
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_by_article(
         pool: &SqlitePool,
         article_id: i64,
@@ -1912,19 +1633,6 @@ impl ResearchEvent {
     /// 避免渲染时按实体/按文章逐条回查的 N+1 问题；分组与排序在调用方内存中完成。
     /// `event_type` / `sentiment` / `keyword` 为可选筛选：任一为空（`None` 或空串）
     /// 即视为不过滤。筛选条件以占位符参数化拼接（不拼用户字符串进 SQL），杜绝注入。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `days` - 时间窗口天数（按入库时间过滤，0 或负数表示全部）
-    /// * `event_type` - 事件类型精确匹配（如 `regulatory`），空则不过滤
-    /// * `sentiment` - 情感倾向精确匹配（positive/negative/neutral），空则不过滤
-    /// * `keyword` - 关键词模糊匹配，作用于 `fact` 与 `evidence` 字段，空则不过滤
-    ///
-    /// # 返回值
-    /// 扁平的事件行列表（含 entity_name / article_title / article_link），按实体名、事件日期排序
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_with_context(
         pool: &SqlitePool,
         days: i64,
@@ -2304,18 +2012,6 @@ impl ResearchEvent {
     ///
     /// 一次 JOIN 同时取回事件本体 + 来源文章标题/链接 + 订阅源名称 + 情感，
     /// 供「来源验证」视图并列展示同一事件在不同来源中的报道差异。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `entity_id` - 实体 ID
-    /// * `days` - 时间窗口天数（按事件入库时间过滤，0 表示全部）
-    /// * `limit` - 返回条数上限
-    ///
-    /// # 返回值
-    /// 按事件入库时间倒序的交叉验证条目列表
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_cross_reference(
         pool: &SqlitePool,
         entity_id: i64,
@@ -2418,16 +2114,6 @@ pub struct AutomationTask {
 }
 
 impl AutomationTask {
-    /// 获取全部任务列表
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 全部任务（按创建时间升序）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_all(pool: &SqlitePool) -> Result<Vec<AutomationTask>, String> {
         sqlx::query_as::<_, AutomationTask>(
             "SELECT * FROM automation_tasks ORDER BY id ASC",
@@ -2437,17 +2123,6 @@ impl AutomationTask {
         .map_err(|e| e.to_string())
     }
 
-    /// 按 ID 查找任务
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 任务 ID
-    ///
-    /// # 返回值
-    /// 命中的任务；不存在返回 `None`
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn find_by_id(
         pool: &SqlitePool,
         id: i64,
@@ -2461,21 +2136,6 @@ impl AutomationTask {
         .map_err(|e| e.to_string())
     }
 
-    /// 新建任务
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 任务名称
-    /// * `task_type` - 任务类型
-    /// * `cron_expr` - cron 表达式
-    /// * `config` - JSON 配置
-    /// * `enabled` - 是否启用
-    ///
-    /// # 返回值
-    /// 新任务的 ID
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn create(
         pool: &SqlitePool,
         name: &str,
@@ -2503,14 +2163,6 @@ impl AutomationTask {
     ///
     /// 只覆盖传入 `Some` 的字段（`None` 表示保持原值），与前端"部分保存"交互对齐；
     /// 修改后由调用方负责触发调度器 reload。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 任务 ID
-    /// * `name` / `cron_expr` / `config` - 可选的新值
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn update(
         pool: &SqlitePool,
         id: i64,
@@ -2551,14 +2203,6 @@ impl AutomationTask {
         Ok(())
     }
 
-    /// 删除任务
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 任务 ID
-    ///
-    /// # 错误
-    /// 数据库删除失败时返回错误信息
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         sqlx::query("DELETE FROM automation_tasks WHERE id = ?")
             .bind(id)
@@ -2568,15 +2212,6 @@ impl AutomationTask {
         Ok(())
     }
 
-    /// 启用 / 停用任务
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 任务 ID
-    /// * `enabled` - 目标状态
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn set_enabled(
         pool: &SqlitePool,
         id: i64,
@@ -2595,15 +2230,6 @@ impl AutomationTask {
     ///
     /// cron 与手动触发共用：无论哪条路径执行完，都把时间 / 状态 / 消息
     /// 写回任务行，保证设置页看到的是"最近一次运行"的统一视图。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 任务 ID
-    /// * `status` - success / failed / unconfigured
-    /// * `message` - 人类可读的结果描述
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn mark_run_result(
         pool: &SqlitePool,
         id: i64,
@@ -2653,12 +2279,6 @@ pub struct Stats {
 /// 使用 Tauri 的路径解析器获取用户数据目录，确保在 minijail 沙箱环境下能正确访问。
 /// 目录不存在时自动创建，然后返回 `readflow/readflow.db` 的绝对路径。
 ///
-/// # 参数
-/// * `app` - Tauri 应用句柄，用于解析数据目录
-///
-/// # 返回值
-/// 数据库文件的绝对路径字符串
-///
 /// # Panics
 /// 系统数据目录不可解析、或目录创建失败时 panic —— 这两种情况属于环境异常，
 /// 应用无法在无持久化能力的状态下继续运行，故直接失败而非向上传递错误。
@@ -2666,12 +2286,6 @@ pub struct Stats {
 ///
 /// 通过 Tauri 的路径解析器获取用户数据目录，确保在 minijail 沙箱环境下能正确访问。
 /// 目录不存在时自动创建，然后返回 `cn.readflow.app/readflow.db` 的绝对路径。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄，用于解析数据目录
-///
-/// # 返回值
-/// 数据库文件的绝对路径字符串
 ///
 /// # Panics
 /// 系统数据目录不可解析、或目录创建失败时 panic —— 这两种情况属于环境异常，
@@ -2700,12 +2314,6 @@ pub fn get_db_path(app: &tauri::AppHandle) -> String {
 /// 暴露数据库文件的绝对路径（供备份 / 恢复命令读取与写回同一文件）
 ///
 /// 直接复用 [`get_db_path`] 的定位逻辑，避免在命令层重复拼接目录。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄
-///
-/// # 返回值
-/// 数据库文件（`readflow.db`）的绝对路径字符串
 pub fn db_file_path(app: &tauri::AppHandle) -> String {
     get_db_path(app)
 }
@@ -2714,15 +2322,6 @@ pub fn db_file_path(app: &tauri::AppHandle) -> String {
 ///
 /// 建立连接池并确保表结构就绪，再种子化默认设置（仅首次运行写入）。
 /// 本函数是幂等的，可安全地在任意时刻重复调用。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄，用于解析用户数据目录
-///
-/// # 返回值
-/// 可用的 [`SqlitePool`] 连接池
-///
-/// # 错误
-/// 连接串非法、文件无法打开或建表失败时返回 sqlx 错误
 ///
 /// # 设计意图
 /// 采用"先建文件再连接"的策略：
@@ -2785,12 +2384,6 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
 ///
 /// 采用 `INSERT ... SELECT ... WHERE NOT EXISTS` 的写法而非先查后插，
 /// 把"判断是否存在"与"插入"合并为单条原子语句，避免并发下的竞态。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 错误
-/// 任何一条默认配置的写入失败时返回 sqlx 错误（由调用方决定告警或忽略）
 async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
     // key -> 默认值：
     // - ai_agnes_url 存的是 Base URL（不含 /chat/completions，由 ai.rs 自动补全）；
@@ -2853,12 +2446,6 @@ async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
 /// 只在任务表为空时写入：已有任务的库直接返回，不覆盖用户改过的配置。
 /// **因此存量库不会补种**——复盘任务在「设置 → 自动化」里的人类可建入口
 /// 是必需的，不是可选的。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM automation_tasks")
         .fetch_one(pool)
@@ -4817,20 +4404,6 @@ impl Feed {
             .map_err(|e| format!("读取本机资料源失败：{e}"))
     }
 
-    /// 添加新的订阅源
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 订阅源名称
-    /// * `url` - RSS/Atom URL
-    /// * `icon` - 图标 URL（可选）
-    /// * `folder_id` - 所属文件夹 ID（0 表示未归入任何文件夹）
-    ///
-    /// # 返回值
-    /// 新订阅源的 ID
-    ///
-    /// # 错误
-    /// 数据库写入失败，或 `url` 与已有订阅源重复（违反 UNIQUE 约束）时返回错误信息
     pub async fn add(
         pool: &SqlitePool,
         name: &str,
@@ -4857,9 +4430,6 @@ impl Feed {
     /// 获取所有订阅源列表
     ///
     /// 按名称排序返回，保证前端侧边栏顺序稳定。
-    ///
-    /// # 返回值
-    /// 全部订阅源（不含分页）
     pub async fn list_all(pool: &SqlitePool) -> Result<Vec<Feed>, String> {
         // 只 SELECT 结构体映射需要的列，避免把刷新流程字段一并取出
         sqlx::query_as::<_, Feed>(
@@ -4896,16 +4466,6 @@ impl Feed {
     /// # 为什么必须整体事务
     /// 批量删除要么全成、要么全不成。中途失败却已删掉几个的话，列表里会留下
     /// "用户以为删了、其实还在"的源，而这种不一致不会报错。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `ids` - 订阅源 ID 列表（空列表直接返回 0）
-    ///
-    /// # 返回值
-    /// 实际删除的条数（不存在的 ID 不计入）
-    ///
-    /// # 错误
-    /// 任一删除失败时整体回滚并返回错误信息
     pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
         if ids.is_empty() {
             return Ok(0);
@@ -4925,17 +4485,6 @@ impl Feed {
     }
 
     /// 批量把订阅源移动到指定文件夹（单事务）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `ids` - 订阅源 ID 列表（空列表直接返回 0）
-    /// * `folder_id` - 目标文件夹 ID（0 表示移出、归入"未分类"）
-    ///
-    /// # 返回值
-    /// 实际更新的条数
-    ///
-    /// # 错误
-    /// 任一写入失败时整体回滚并返回错误信息
     pub async fn batch_set_folder(
         pool: &SqlitePool,
         ids: &[i64],
@@ -4966,17 +4515,6 @@ impl Feed {
     /// `url` 传 `None` 表示保持原链接不变（`COALESCE(?, url)` 自赋值）。改链接是"这个订阅
     /// 指向别处"的操作：已有文章按 `UNIQUE(feed_id, guid)` 保留，新地址的文章按 guid 去重追加，
     /// 因此不会产生重复条目，也不会丢书签（重抓策略见 [`crate::spawn_feed_backfill`]）。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 订阅源 ID
-    /// * `url` - 新的订阅源链接（`None` 表示不改）
-    /// * `name` - 新的订阅源名称（重命名）
-    /// * `folder_id` - 新的所属文件夹 ID（0 表示移出文件夹、归入"未分类"）
-    ///
-    /// # 错误
-    /// - 链接与其它订阅源重复（表级 UNIQUE 约束）时返回可读中文提示，供前端内联展示
-    /// - 其余数据库写入失败时返回错误信息
     pub async fn update(
         pool: &SqlitePool,
         id: i64,
@@ -5011,13 +4549,6 @@ impl Feed {
     /// 供刷新流程回写：channel 自带图标优先，缺省时为站点 favicon
     /// （见 [`crate::rss::fallback_icon`]）。调用方应先比对现有值、
     /// 仅在拿到更优图标时调用，避免每轮刷新都产生无谓的 UPDATE。
-    ///
-    /// # 参数
-    /// * `id` - 订阅源 ID
-    /// * `icon` - 图标 URL
-    ///
-    /// # 错误
-    /// 数据库更新失败时返回错误信息
     pub async fn update_icon(pool: &SqlitePool, id: i64, icon: &str) -> Result<(), String> {
         sqlx::query("UPDATE feeds SET icon = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
             .bind(icon)
@@ -5035,16 +4566,6 @@ impl Feed {
     /// 名称缺省时由调用方已回退为 URL，这里直接写入。导入的源一律落在
     /// "未分类"组（`folder_id = 0`），后续可在 UI 中移动或由自动分组整理
     /// （OPML 的文件夹层级不强制映射）。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `items` - 待导入的 `(名称, URL)` 列表
-    ///
-    /// # 返回值
-    /// 新插入订阅源的 ID 列表（被去重忽略的已存在项不计入）
-    ///
-    /// # 错误
-    /// 任一条目写入失败即整体返回错误（已写入的条目不会回滚）
     pub async fn import_batch(
         pool: &SqlitePool,
         items: &[(String, String)],
@@ -5072,13 +4593,6 @@ impl Feed {
     }
 
     /// 获取订阅源的 AI 配置（若不存在则返回空默认值）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID
-    ///
-    /// # 返回值
-    /// 配置对象（字段为空串表示使用全局默认）；数据库查询失败时返回错误
     pub async fn get_ai_config(pool: &SqlitePool, feed_id: i64) -> Result<FeedAiConfig, String> {
         match sqlx::query_as::<_, FeedAiConfig>(
             "SELECT id, feed_id, COALESCE(summary_prompt, '') as summary_prompt, \
@@ -5106,17 +4620,6 @@ impl Feed {
     }
 
     /// 保存或更新订阅源的 AI 配置（UPSERT）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID
-    /// * `config` - 要保存的配置对象（summary_prompt / extract_prompt / language 均支持空串）
-    ///
-    /// # 返回值
-    /// 配置行 ID（新建或已有则返回原 ID）
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn save_ai_config(
         pool: &SqlitePool,
         feed_id: i64,
@@ -5146,13 +4649,6 @@ impl Feed {
     }
 
     /// 删除订阅源的 AI 配置（恢复到全局默认）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID
-    ///
-    /// # 错误
-    /// 数据库删除失败时返回错误信息（行不存在视为静默成功）
     pub async fn delete_ai_config(pool: &SqlitePool, feed_id: i64) -> Result<(), String> {
         sqlx::query("DELETE FROM feed_ai_configs WHERE feed_id = ?")
             .bind(feed_id)
@@ -5162,10 +4658,6 @@ impl Feed {
         Ok(())
     }
 
-    /// 获取全部订阅源的 AI 配置列表
-    ///
-    /// # 返回值
-    /// 配置列表，按 feed_id 升序排列
     pub async fn list_ai_configs(pool: &SqlitePool) -> Result<Vec<FeedAiConfig>, String> {
         sqlx::query_as::<_, FeedAiConfig>(
             "SELECT id, feed_id, COALESCE(summary_prompt, '') as summary_prompt, \
@@ -5183,16 +4675,6 @@ impl Feed {
     ///
     /// 供导出（Obsidian / 分享）等需要「文章 → 来源名」映射的场景使用，
     /// 查不到（源已被删）时返回 `None`，由调用方回退为「未知来源」。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 订阅源 ID
-    ///
-    /// # 返回值
-    /// 订阅源名称（存在时）；不存在时 `None`（不视为错误）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn name_by_id(pool: &SqlitePool, id: i64) -> Result<Option<String>, String> {
         let row = sqlx::query("SELECT name FROM feeds WHERE id = ?")
             .bind(id)
@@ -5206,16 +4688,6 @@ impl Feed {
     ///
     /// 供"刷新单个订阅源"等需要先用 ID 取回 url 的场景使用；
     /// 相比 `list_all` 全量拉取，这里只取一行，开销更小。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 订阅源 ID
-    ///
-    /// # 返回值
-    /// 订阅源对象；不存在时返回 `None`（不视为错误，调用方据此回退为"源不存在"提示）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn get_by_id(pool: &SqlitePool, id: i64) -> Result<Option<Feed>, String> {
         // SELECT 明确列而非 *：feeds 表还有 last_fetch_at 等未映射进 Feed 的列，
         // 使用 * 会导致 sqlx 按名称匹配失败。
@@ -5230,9 +4702,6 @@ impl Feed {
     }
 
     /// 获取订阅源所属的文件夹 ID（供规则引擎按 folder 作用范围裁剪）
-    ///
-    /// # 返回值
-    /// 文件夹 ID；查询失败时回退为 0（视为未分类），不中断入库流程
     pub async fn folder_id_of(pool: &SqlitePool, id: i64) -> Result<i64, String> {
         let row = sqlx::query("SELECT folder_id FROM feeds WHERE id = ? LIMIT 1")
             .bind(id)
@@ -5264,14 +4733,6 @@ pub enum ArticleSort {
 }
 
 impl ArticleSort {
-    /// 把前端传来的排序标识解析成枚举
-    ///
-    /// # 参数
-    /// * `key` - 前端传来的排序标识（`latest` / `score` / `title`）
-    ///
-    /// # 返回值
-    /// 对应的排序方式；无法识别时回退 [`ArticleSort::Latest`]
-    /// （列表宁可保持默认顺序，也不因一个脏参数而报错）
     pub fn from_key(key: &str) -> Self {
         match key.trim().to_ascii_lowercase().as_str() {
             "score" => ArticleSort::Score,
@@ -5281,9 +4742,6 @@ impl ArticleSort {
     }
 
     /// 该排序方式对应的 ORDER BY 子句
-    ///
-    /// # 返回值
-    /// 编译期常量形式的 SQL 排序片段
     ///
     /// # 注意
     /// SQLite 在 `DESC` 排序中把 NULL 排在最末，故缺少 `published_at` 或
@@ -5308,22 +4766,6 @@ impl Article {
     /// 书签与未读两个范围之所以必须由后端过滤而非前端筛已加载页：前端每页只拿 50 条，
     /// 收藏 / 未读若散落在上千条历史里，用户要反复「加载更多」才能逐步露出，
     /// 且 `hasMore` 无法正确反映剩余量。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID；`None` 表示不过滤（全部源）
-    /// * `tag_id` - 标签 ID；`None` 表示不过滤（全部标签）
-    /// * `bookmarked` - `Some(true)` 只返回已收藏文章；`Some(false)` / `None` 均不过滤
-    ///   （`false` 刻意**不**翻译成 `is_bookmarked = 0`：调用方只需表达"要么收藏要么不限"，
-    ///   把"只要没收藏的"也塞进来会让 `None`/`false` 的语义分叉得毫无必要）
-    /// * `unread` - `Some(true)` 只返回未读文章；`Some(false)` / `None` 均不过滤
-    ///   （同 `bookmarked`，`false` 不翻译成 `is_read = 1`）
-    /// * `sort` - 排序方式（见 [`ArticleSort`]）
-    /// * `limit` - 每页条数
-    /// * `offset` - 偏移量（分页用）
-    ///
-    /// # 返回值
-    /// 文章列表，按 `sort` 指定的顺序排列；每篇的 `tags` 已批量挂载
     ///
     /// # 注意
     /// SQLite 在 `DESC` 排序中把 NULL 排在最末，因此缺少 `published_at` 的条目会沉到列表底部。
@@ -5403,13 +4845,6 @@ impl Article {
     ///
     /// 凡是返回 `Vec<Article>` 的查询都应在返回前调用它，把"标签挂载"这件事
     /// 收口到一处，避免各查询点各写一遍 N+1 查询。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `articles` - 待挂载的文章切片（原地修改 `tags` 字段）
-    ///
-    /// # 错误
-    /// 标签查询失败时返回错误信息
     async fn attach_tags(pool: &SqlitePool, articles: &mut [Article]) -> Result<(), String> {
         if articles.is_empty() {
             return Ok(());
@@ -5430,14 +4865,6 @@ impl Article {
     /// 未读数。单源视图能直接读 `feeds.unread_count`、全部视图把它求和即可，但**标签视图
     /// 没有预存的数字**（标签横跨所有源，未读数不落在任何一张表上），只能回后端数一次——
     /// 否则计数退化成"已加载那几页里的未读"，与按钮实际会影响的文章数不符。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID；`None` 表示不限源
-    /// * `tag_id` - 标签 ID；`None` 表示不限标签
-    ///
-    /// # 返回值
-    /// 满足范围的未读文章条数
     pub async fn count_unread(
         pool: &SqlitePool,
         feed_id: Option<i64>,
@@ -5481,19 +4908,6 @@ impl Article {
     ///
     /// 去重：`guid` 由「标题 + 正文」的哈希生成，同一份材料贴两次不会产生两条。
     /// 不掺时间戳——掺了就等于放弃幂等，用户手抖重复贴入是最常见的重复来源。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `title` - 标题（去空白后必须非空，≤ 200 字）
-    /// * `body` - 正文纯文本（去空白后必须非空，≤ 20 万字）
-    /// * `link` - 原文链接（可空；只存不抓，非 http(s) 一律落空串）
-    /// * `source_name` - 来源名（可空，≤ 60 字；空表示展示为「手动收录」）
-    ///
-    /// # 返回值
-    /// 文章 ID；命中已存在的同内容条目时返回既有 ID
-    ///
-    /// # 错误
-    /// 标题 / 正文为空、超长，或读写失败时返回错误信息
     pub async fn create_manual(
         pool: &SqlitePool,
         title: &str,
@@ -5582,11 +4996,6 @@ impl Article {
         Ok(id)
     }
 
-    /// 根据 ID 获取单篇文章
-    ///
-    /// # 返回值
-    /// 存在时返回 `Some(article)`，不存在时返回 `None`（**不视为错误**，
-    /// 便于 command 层直接把"没找到"映射为前端的空态）
     pub async fn get_by_id(pool: &SqlitePool, id: i64) -> Result<Option<Article>, String> {
         let mut article = sqlx::query_as::<_, Article>(
             "SELECT * FROM articles WHERE id = ? LIMIT 1",
@@ -5620,14 +5029,6 @@ impl Article {
     /// 关键点：写入 `is_read` 后**立即重算所属订阅源的 `unread_count`**，
     /// 因为未读数来自 `articles` 表的实时聚合，仅靠单篇 UPDATE 不会自动反映到 `feeds` 表，
     /// 不重算则侧边栏数字会与正文状态长期不一致。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 文章 ID
-    /// * `is_read` - true 标记为已读，false 标记为未读
-    ///
-    /// # 错误
-    /// 数据库写入失败（含所属源未读数重算失败）时返回错误信息
     pub async fn set_read(pool: &SqlitePool, id: i64, is_read: bool) -> Result<(), String> {
         // 先写文章自身状态：bool 绑定在 SQLite 下写成 0/1
         sqlx::query("UPDATE articles SET is_read = ? WHERE id = ?")
@@ -5667,17 +5068,6 @@ impl Article {
     ///
     /// **刻意不更新 `updated_at`**：该字段语义是"内容变更时间"，与 `set_read` 等
     /// 阅读状态写入保持一致；把滚动也算作内容更新会让它失去意义。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 文章 ID
-    /// * `progress` - 滚动比例，0.0 = 顶部，1.0 = 底部
-    ///
-    /// # 返回值
-    /// 无返回值；被抑制的写入同样返回 `Ok(())`（"无需更新"不是错误）
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn set_progress(pool: &SqlitePool, id: i64, progress: f64) -> Result<(), String> {
         let p = if progress.is_finite() {
             progress.clamp(0.0, 1.0)
@@ -5711,17 +5101,6 @@ impl Article {
     ///
     /// 写完后统一重算所有订阅源的未读数（全表 UPDATE 开销可忽略，
     /// 且能保证批量置已读后侧边栏数字立即归零，而非滞后到下次刷新）。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `feed_id` - 订阅源 ID；`None` 表示不按源限定
-    /// * `tag_id` - 标签 ID；`None` 表示不按标签限定
-    ///
-    /// # 返回值
-    /// 实际被更新的文章行数（已读的文章不重复计入）
-    ///
-    /// # 错误
-    /// 数据库写入或重算未读数失败时返回错误信息
     pub async fn mark_all_read(
         pool: &SqlitePool,
         feed_id: Option<i64>,
@@ -5765,12 +5144,6 @@ impl Article {
     ///
     /// 采用"先读后写"两步式：SQLite 没有直接可用的布尔取反语法，
     /// 且需要先确认文章存在，因此先查一次当前值。
-    ///
-    /// # 返回值
-    /// 收藏后的状态（true=已收藏，false=已取消）
-    ///
-    /// # 错误
-    /// 文章不存在时返回错误；数据库写入失败时返回错误
     pub async fn toggle_bookmark(pool: &SqlitePool, id: i64) -> Result<bool, String> {
         let row = sqlx::query("SELECT is_bookmarked FROM articles WHERE id = ?")
             .bind(id)
@@ -5801,14 +5174,6 @@ impl Article {
     ///
     /// `preference` 只接受 `"like"` / `"skip"` / `""`（清空）三个合法值，
     /// 其余视为无效输入并报错——这样前端不会误传异常状态。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 文章 ID
-    /// * `preference` - `"like"`（喜欢）/ `"skip"`（跳过）/ `""`（取消标记）
-    ///
-    /// # 错误
-    /// 文章不存在、数据库写入失败、或 preference 非法时返回错误信息
     pub async fn set_user_preference(
         pool: &SqlitePool,
         id: i64,
@@ -5843,12 +5208,6 @@ impl Article {
     }
 
     /// 批量插入文章（忽略重复）
-    ///
-    /// # 返回值
-    /// 新插入的文章数量（被唯一约束忽略的重复条目不计入）
-    ///
-    /// # 错误
-    /// 任一条目写入失败即整体返回错误（未使用事务，已写入的条目不会回滚）
     ///
     /// # 去重与更新策略
     /// 以 `UNIQUE(feed_id, guid)` 为唯一键：
@@ -6003,15 +5362,6 @@ pub struct CustomEventType {
 
 impl CustomEventType {
     /// 列出全部自定义事件类型（按 id 升序）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 自定义类型列表（可能为空）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list(pool: &SqlitePool) -> Result<Vec<CustomEventType>, String> {
         sqlx::query_as::<_, CustomEventType>(
             "SELECT id, value, label, created_at FROM custom_event_types ORDER BY id ASC",
@@ -6022,14 +5372,6 @@ impl CustomEventType {
     }
 
     /// 新增或更新一个自定义事件类型（按 value 幂等 upsert）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `value` - 事件类型取值
-    /// * `label` - 展示文案（空串等价于取 value）
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn add(pool: &SqlitePool, value: &str, label: &str) -> Result<(), String> {
         sqlx::query(
             "INSERT INTO custom_event_types (value, label) VALUES (?, ?) \
@@ -6044,13 +5386,6 @@ impl CustomEventType {
     }
 
     /// 删除一个自定义事件类型（按主键）
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 类型主键
-    ///
-    /// # 错误
-    /// 数据库删除失败时返回错误信息
     pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), String> {
         sqlx::query("DELETE FROM custom_event_types WHERE id = ?")
             .bind(id)
@@ -6101,15 +5436,6 @@ impl Setting {
 ///
 /// 用四条独立的 `COUNT(*)` 一次性取出订阅源数、文章总数、已读/未读数、收藏数，
 /// 全部为聚合查询、开销可忽略，结果组装为 [`Stats`] 供前端"数据"标签页展示。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 包含各项计数的 [`Stats`] 快照
-///
-/// # 错误
-/// 任意一条 COUNT 查询失败时返回错误信息
 // ─── 过滤规则（规则引擎） ──────────────────────────────────────────────────────
 
 /// 过滤规则模型
@@ -6167,15 +5493,6 @@ impl FilterRule {
         .map_err(|e| e.to_string())
     }
 
-    /// 新建规则
-    ///
-    /// # 参数
-    /// * `name` / `scope` / `scope_id` / `field` / `op` / `value` / `action` / `action_arg`
-    ///   / `enabled` / `priority`
-    /// * `action_arg` - 仅 `action = "tag"` 时有意义（标签名），其余动作传空串
-    ///
-    /// # 返回值
-    /// 新规则 ID
     pub async fn create(
         pool: &SqlitePool,
         name: &str,
@@ -6260,15 +5577,6 @@ impl FilterRule {
     ///
     /// 先做作用范围裁剪（feed/folder），再按字段取文本、按匹配方式比较。
     /// 比较统一转小写，做到大小写不敏感；`feed` 字段用源名匹配。
-    ///
-    /// # 参数
-    /// * `feed_id` - 当前文章所属源 ID
-    /// * `folder_id` - 当前文章所属文件夹 ID（0 表示未分类）
-    /// * `feed_name` - 当前源名称（用于 `field=feed`）
-    /// * `item` - 解析后的文章（提供 title/content/author）
-    ///
-    /// # 返回值
-    /// 命中返回 true
     fn matches(
         &self,
         feed_id: i64,
@@ -6338,10 +5646,6 @@ impl Folder {
             .map_err(|e| e.to_string())
     }
 
-    /// 新建文件夹
-    ///
-    /// # 返回值
-    /// 新文件夹 ID
     pub async fn create(pool: &SqlitePool, name: &str, position: i64) -> Result<i64, String> {
         let result = sqlx::query("INSERT INTO folders (name, position) VALUES (?, ?)")
             .bind(name)
@@ -6441,10 +5745,6 @@ impl Highlight {
         .map_err(|e| e.to_string())
     }
 
-    /// 新建高亮
-    ///
-    /// # 返回值
-    /// 新高亮 ID
     pub async fn create(
         pool: &SqlitePool,
         article_id: i64,
@@ -6474,10 +5774,6 @@ impl Highlight {
     ///
     /// 只改 `note` 列：文本、颜色、偏移由创建时确定，改它们等于换一条高亮，
     /// 那应该删了重建（否则正文上那段标记的定位会与内容对不上）。
-    ///
-    /// # 参数
-    /// * `id` - 高亮 ID
-    /// * `note` - 批注正文，空串表示清空批注（高亮本身保留）
     pub async fn update_note(pool: &SqlitePool, id: i64, note: &str) -> Result<(), String> {
         let result = sqlx::query("UPDATE highlights SET note = ? WHERE id = ?")
             .bind(note)
@@ -6509,9 +5805,6 @@ impl Highlight {
     ///
     /// # 排序
     /// 按**最近一条**批注的时间倒序：刚写的东西应该在最上面，与笔记列表同一套直觉。
-    ///
-    /// # 参数
-    /// * `limit` - 最多返回多少篇（左栏是窄栏，超出部分靠搜索收窄）
     pub async fn annotated_articles(
         pool: &SqlitePool,
         limit: i64,
@@ -6589,15 +5882,6 @@ pub struct Tag {
 
 impl Tag {
     /// 列出全部标签（含各自文章数），按名称升序
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 标签列表；`article_count` 为 LEFT JOIN 聚合结果（无文章时为 0）
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn list_all(pool: &SqlitePool) -> Result<Vec<Tag>, String> {
         // LEFT JOIN 保证没有人使用的标签也会出现在列表里（计数为 0）；
         // 分组时必须把 t.* 的全部非聚合列都列出，SQLite 才接受这种 SELECT 形式。
@@ -6617,17 +5901,6 @@ impl Tag {
     /// 供两条路径共用：界面上的「新建标签」与规则引擎的「自动打标签」。
     /// 复用而非报错，是因为两处场景都不希望因为标签已存在而中断流程
     /// （规则引擎尤其如此——它无从询问用户）。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `name` - 标签名（会 trim；空名视为非法）
-    /// * `color` - 颜色（仅在**新建**时生效；复用既有标签时不覆盖其颜色）
-    ///
-    /// # 返回值
-    /// 标签 ID（新建的或既有的）
-    ///
-    /// # 错误
-    /// 标签名为空、或数据库写入/查询失败时返回错误信息
     pub async fn create(pool: &SqlitePool, name: &str, color: &str) -> Result<i64, String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -6657,15 +5930,6 @@ impl Tag {
     /// 若重命名不同步过去，规则会继续按旧名打标，而旧名已不存在于 `tags` 表，
     /// 引擎就会在下一次刷新时创建一个同名新标签——用户的标签被静默裂成两半。
     /// 因此改名与同步更新必须同事务提交，不能一成功一失败。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `id` - 标签 ID
-    /// * `name` - 新名称（会 trim）
-    /// * `color` - 新颜色
-    ///
-    /// # 错误
-    /// 新名称为空、与其它标签重名（返回可读中文提示）、或数据库操作失败时返回错误信息
     pub async fn update(
         pool: &SqlitePool,
         id: i64,
@@ -6727,9 +5991,6 @@ impl Tag {
     /// 也不偷偷改成别的动作（改成 `mark_read` 会让它忽然开始标记已读，属意外副作用）。
     /// 置空后该规则在引擎里被跳过，界面会把它显示成「打标签（未指定）」，
     /// 用户可自行改指其它标签或删除规则——把决定权交回用户，而不是替他做选择。
-    ///
-    /// # 错误
-    /// 数据库操作失败时返回错误信息
     pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         let name: Option<String> = sqlx::query("SELECT name FROM tags WHERE id = ?")
             .bind(id)
@@ -6761,14 +6022,6 @@ impl Tag {
     ///
     /// 采用"整组覆盖"而非增量增删：界面上的打标是一个多选面板，提交的是
     /// 最终勾选集合，覆盖语义既简单又天然幂等，不必让前端计算增删差集。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `article_id` - 文章 ID
-    /// * `tag_ids` - 该文章最终应有的标签 ID 集合（空数组表示清空全部标签）
-    ///
-    /// # 错误
-    /// 数据库操作失败时返回错误信息
     pub async fn set_for_article(
         pool: &SqlitePool,
         article_id: i64,
@@ -6796,9 +6049,6 @@ impl Tag {
     ///
     /// 与 [`Self::set_for_article`] 的区别：这里**不做清空**，只做追加，
     /// 因为自动打标是在用户已有标签之上叠加，绝不该抹掉用户手工打的标签。
-    ///
-    /// # 错误
-    /// 数据库写入失败时返回错误信息
     pub async fn attach(pool: &SqlitePool, article_id: i64, tag_id: i64) -> Result<(), String> {
         sqlx::query("INSERT OR IGNORE INTO article_tags (article_id, tag_id) VALUES (?, ?)")
             .bind(article_id)
@@ -6813,16 +6063,6 @@ impl Tag {
     ///
     /// 列表页一次取 50 篇，若每篇各查一次标签就是 50 次往返（典型 N+1）；
     /// 这里用单条 `IN` 查询一次取回整页标签，再在内存里归组。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `ids` - 文章 ID 列表（空列表直接返回空 map，不发起查询）
-    ///
-    /// # 返回值
-    /// `article_id -> 该文章的标签（按名称升序）`；没有标签的文章不会出现在 map 中
-    ///
-    /// # 错误
-    /// 数据库查询失败时返回错误信息
     pub async fn for_articles(
         pool: &SqlitePool,
         ids: &[i64],
@@ -6869,16 +6109,6 @@ impl Tag {
 /// 底层用 FTS5 的 trigram 分词器：把查询串作为短语传入，trigram 索引即可高效完成
 /// 子串匹配（CJK 也能命中，因为中文按字切成三连词）。触发器已保证 `articles_fts`
 /// 与 `articles` 实时同步，故这里直接 JOIN 取回完整文章行。
-///
-/// # 参数
-/// * `query` - 用户输入的搜索词（无需引号/通配符，内部会安全转义）
-/// * `limit` - 返回上限
-///
-/// # 返回值
-/// 命中的文章列表，按 FTS5 相关度（`rank`）排序
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息
 pub async fn search_articles(
     pool: &SqlitePool,
     query: &str,
@@ -6954,12 +6184,6 @@ pub async fn search_articles(
 }
 
 /// 转义 LIKE 模式中的特殊字符（`%` / `_` / `\`）
-///
-/// # 参数
-/// * `s` - 待转义的原始查询串
-///
-/// # 返回值
-/// 可直接拼进 `LIKE ... ESCAPE '\'` 的模式片段（不含两端通配符）
 fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
@@ -7014,9 +6238,6 @@ pub async fn get_stats(pool: &SqlitePool) -> Result<Stats, String> {
 ///
 /// 只作为系统「另存为」对话框里的初始值，用户可改；用本地日期而非 UTC，
 /// 否则在 UTC+8 的晚上导出会得到前一天的日期。
-///
-/// # 返回值
-/// 形如 `readflow-backup-2026-10-06.db` 的文件名（不含目录）
 pub fn default_backup_file_name() -> String {
     format!(
         "readflow-backup-{}.db",
@@ -7031,13 +6252,6 @@ pub fn default_backup_file_name() -> String {
 ///
 /// 复制主库文件成立的前提是**未启用 WAL**（本项目使用 SQLite 默认的 journal 模式）；
 /// 若将来改用 WAL，须先 checkpoint，否则会漏掉尚在 `-wal` 文件里的已提交数据。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄，用于定位数据库文件
-/// * `dest` - 用户选定的目标路径
-///
-/// # 错误
-/// 源文件读取或目标写入失败时返回错误信息
 ///
 /// # 注意
 /// 备份期间刷新调度器可能仍在写入，但复制得到的是某一时刻的快照，
@@ -7070,13 +6284,6 @@ const PRE_RESTORE_SUFFIX: &str = ".before-restore";
 /// 1. 拒绝"源文件就是当前库"——自己复制到自己是损坏行为（先做，不需要读盘）；
 /// 2. 校验源文件前 16 字节是否为 SQLite 魔数，不是则明确报错且**不碰**目标库；
 /// 3. 覆盖前把现有库复制为 `<库路径>.before-restore`，误恢复时可自行回滚。
-///
-/// # 参数
-/// * `app` - Tauri 应用句柄，用于定位数据库文件
-/// * `src` - 用户在系统对话框中选择的备份文件路径
-///
-/// # 错误
-/// 源文件不存在 / 不可读 / 不是 SQLite 数据库、所选文件即当前库、留底或覆盖失败时返回错误信息
 ///
 /// # 注意
 /// 覆盖完成后已建立的连接池仍指向旧库，**必须重启应用**才能真正生效
@@ -7150,13 +6357,6 @@ const ARTICLE_DELETE_PAUSE_MS: u64 = 50;
 /// 更麻烦的是 `thesis_evidence_source` 靠「行是否存在」+「`article_id` 是否为空」
 /// 表达三态（① 有源可回跳 ② 记录过但源已失联 ③ 还没回填），悬挂值会让状态②
 /// 永远不出现，诊断 SQL 把"源丢了"误判成"还有源"。
-///
-/// # 参数
-/// * `tx` - 已开启的事务；脱钩与删除必须同事务，否则中途失败会留下"已脱钩但没删"的半状态
-/// * `ids` - 待删除的文章 id；为空时直接返回
-///
-/// # 错误
-/// 任一 UPDATE / DELETE 失败时返回错误，由调用方回滚事务
 async fn detach_article_refs(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ids: &[i64],
@@ -7276,9 +6476,6 @@ impl RetentionPolicy {
 ///
 /// # 空间
 /// 删行只把页标记为空闲，文件不会缩小。要真正释放需另跑 [`vacuum`]。
-///
-/// # 返回值
-/// 被删除的文章条数
 pub async fn cleanup_articles(pool: &SqlitePool, policy: RetentionPolicy) -> Result<u64, String> {
     if policy.is_noop() {
         return Ok(0);
@@ -7381,13 +6578,6 @@ pub async fn cleanup_articles(pool: &SqlitePool, policy: RetentionPolicy) -> Res
 /// 走与 [`cleanup_articles`] 相同的两阶段流程（脱钩 → 删除），但只针对一篇：
 /// 用户明确要删的文章不该等保留策略到期。
 ///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 待删文章 id
-///
-/// # 错误
-/// 文章不存在（可能已被清理）、脱钩或删除失败时返回错误
-///
 /// # 注意
 /// 删除后只修正该文章所属订阅源的 `unread_count`，不做全表重算——单篇删除不值得
 /// 扫描整个 `articles` 表。
@@ -7445,9 +6635,6 @@ pub struct DiskUsage {
 /// 文件大小来自文件系统元数据，空闲页来自 `PRAGMA freelist_count`——后者是
 /// "已删除但尚未回收"的页数，乘以页大小即为可回收量。两者分开给，前端才能说清
 /// "现在 530 MB，其中 141 MB 可压缩"，而不是笼统报一个总数。
-///
-/// # 错误
-/// 读取文件元数据或 PRAGMA 失败时返回错误
 pub async fn disk_usage(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<DiskUsage, String> {
     let path = db_file_path(app);
     let total_bytes = tokio::fs::metadata(&path)
@@ -7512,10 +6699,6 @@ pub struct VacuumReport {
 /// 2. `PRAGMA integrity_check`——坏库上跑 VACUUM 只会把损坏扩大，必须先拒绝
 /// 3. 合并 FTS 索引段（失败不阻断，原因随报告返回）
 /// 4. 执行 `VACUUM`
-///
-/// # 错误
-/// 备份失败、完整性检查未通过、压缩失败（如数据库正忙）时返回错误。
-/// 完整性检查未通过时**不会**执行压缩，备份保留并在错误信息里给出路径。
 pub async fn vacuum(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<VacuumReport, String> {
     let path = db_file_path(app);
     let before_bytes = tokio::fs::metadata(&path)
@@ -7591,12 +6774,6 @@ pub async fn vacuum(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<VacuumR
 /// 但它是**重操作**：会重写整个索引，大库上要几十秒，且需要临时空间。
 ///
 /// 因此只在 [`vacuum`] 之前由用户主动触发时调用，不放进每日清理。
-///
-/// # 返回值
-/// 实际优化的 FTS 表数量
-///
-/// # 错误
-/// 某张 FTS 表优化失败时返回错误
 pub async fn optimize_fts(pool: &SqlitePool) -> Result<usize, String> {
     let tables: Vec<String> =
         sqlx::query_scalar::<_, String>("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -7625,12 +6802,6 @@ pub async fn optimize_fts(pool: &SqlitePool) -> Result<usize, String> {
 /// 「被引用豁免」恒为开启：用户已经把文章用在报告 / 档案里，保留策略不该静默带走它。
 ///
 /// 供后台调度器每日定时调用，也供前端「立即清理」按钮复用同一套配置。
-///
-/// # 返回值
-/// 被删除的文章条数
-///
-/// # 错误
-/// 设置键读取失败、或清理执行失败时返回错误信息
 pub async fn run_retention_cleanup(pool: &SqlitePool) -> Result<u64, String> {
     let policy = retention_policy(pool).await?;
     cleanup_articles(pool, policy).await
@@ -7681,12 +6852,6 @@ pub async fn retention_policy(pool: &SqlitePool) -> Result<RetentionPolicy, Stri
 ///
 /// 最后仍走一遍 [`crate::rss::sanitize_html`]：本条路径只产出 `<p>` / `<br>`，
 /// 消毒是同一条"凡入库 HTML 必过白名单"的约定，不因来源可信就破例。
-///
-/// # 参数
-/// * `text` - 用户粘贴的纯文本
-///
-/// # 返回值
-/// 入库用 HTML；`text` 为空时返回空串
 pub(crate) fn plain_text_to_html(text: &str) -> String {
     // `\u{0C}`（form feed）是 PDF 的换页符：本机资料按页入库时用它保留页边界
     // （见 `documents::save_pdf_text`）。这里先把它折算成空行，否则整本 PDF
@@ -7718,13 +6883,6 @@ pub(crate) fn plain_text_to_html(text: &str) -> String {
 ///
 /// 摘要参与实体评分与列表展示，必须是单行连续文本：正文里的换行与缩进在列表里
 /// 会被 CSS 折成一团空白，先折叠再截断才和 RSS 文章的 summary 同质。
-///
-/// # 参数
-/// * `text` - 原始纯文本
-/// * `max_chars` - 摘要上限（字符数，不是字节）
-///
-/// # 返回值
-/// 单行摘要；超出部分丢弃，末尾不加省略号（列表自带截断样式）
 pub(crate) fn summarize_plain(text: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(max_chars);
     let mut last_space = false;
@@ -7772,13 +6930,6 @@ const SCORE_PAUSE_MS: u64 = 20;
 /// 已得正分的文章永不复算，实体删除 / 停用在数据上就不生效（评分虚高，并污染研究粗筛的
 /// `entity_score >= 阈值`）。故这里对候选文章一律按**当前启用实体**重算，仅跳过「分数未变化」
 /// 的写回，避免每次全量重算退化成 N 次 fsync。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_ids` - 需要评分的文章 ID 列表（为空时全库评分）
-///
-/// # 返回值
-/// **实际发生变化的文章条数**（分数与库中相同的不计入）
 ///
 /// # 注意
 /// 此为后台任务，不应阻塞主线程。调用方应在 `spawn` 或调度器中异步执行。
@@ -7890,15 +7041,6 @@ pub struct TodayStats {
 /// 本地日切窗用 SQLite 的 `'localtime'` 修饰符：按操作系统时区换算，与前端
 /// 此前 `new Date()` 的本地日行为一致。`published_at` 存的是 RFC3339 UTC 串
 /// （`+00:00` 后缀），SQLite 能正确解析并换算；NULL 行显式排除。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// [`TodayStats`]；空库时三个数字都是 0
-///
-/// # 错误
-/// 任一查询失败时返回错误信息
 pub async fn today_stats(pool: &SqlitePool) -> Result<TodayStats, String> {
     let unread_total: i64 =
         sqlx::query_scalar("SELECT COALESCE(SUM(unread_count), 0) FROM feeds")
@@ -7941,13 +7083,6 @@ pub struct DailyCount {
 }
 
 /// 取最近 `days` 天（含今天）的每日新增文章数
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `days` - 天数，内部钳制到 1..=90（今日页只用 7，留余量给其它视图）
-///
-/// # 返回值
-/// 升序的日序列，长度恒等于 `days`（无文章的日子 `count` 为 0）
 pub async fn daily_counts(pool: &SqlitePool, days: i64) -> Result<Vec<DailyCount>, String> {
     let span = days.clamp(1, 90);
     let start = format!("-{} days", span - 1);
@@ -8140,17 +7275,6 @@ fn clip_chars(s: &str, max: usize) -> String {
 /// 首屏于是出现两条一模一样的标题——用户会以为列表坏了。按标题去重只留
 /// 分数最高的那条；代价是偶尔合并"两个源各写一次同题稿"，那种情况本来就
 /// 只该读一条。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `limit` - 要闻条数，钳制到 1..=12
-/// * `per_feed` - 单个来源最多几条，钳制到 1..=5
-///
-/// # 返回值
-/// [`TodayHighlights`]；无文章时 `items` / `sources` 为空、`total` 为 0
-///
-/// # 错误
-/// 任一查询失败时返回错误信息
 pub async fn today_highlights(
     pool: &SqlitePool,
     limit: i64,
@@ -8259,19 +7383,6 @@ pub async fn today_highlights(
 /// 获取指定时间范围内按实体维度的高分文章（用于每日摘要生成）
 ///
 /// 返回最近 `days` 天内、entity_score ≥ threshold 的文章，按分数降序排列。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `days` - 回溯天数
-/// * `threshold` - 最低评分阈值（0-100）
-///
-/// # 返回值
-/// 高分文章列表
-/// 智能摘要里的一个实体分组
-///
-/// 一个实体对应一组「标题或摘要里出现过它名字」的高分文章。同一篇文章可以
-/// 出现在多个分组里（同时提到多个关注对象），这与评分口径一致——分数本就是
-/// 命中实体数的累加。
 #[derive(Debug, Clone, Serialize)]
 pub struct EntityArticleGroup {
     /// 实体名（分组标题）

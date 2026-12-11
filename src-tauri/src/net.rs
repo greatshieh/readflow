@@ -99,10 +99,6 @@ impl ClientSlot {
     }
 
     /// 该槽里现成客户端的构建条件（即它当初是用哪个代理地址建起来的）
-    ///
-    /// # 返回值
-    /// * `Some(proxy)` - 已缓存客户端的代理地址（空串表示当时是直连）
-    /// * `None` - 还没构建过，下一次取用会按当前设置构建
     fn cached_proxy(&self) -> Option<String> {
         self.cached
             .lock()
@@ -123,18 +119,6 @@ static MARKET_CLIENT: ClientSlot = ClientSlot::new();
 
 /// 设置代理地址
 ///
-/// # 参数
-/// * `raw` - 用户输入的代理地址，例如 `http://127.0.0.1:7890`、`socks5://127.0.0.1:1080`；
-///   留空表示直连（关闭代理）
-///
-/// # 返回值
-/// 归一化后的地址（补全了协议前缀），调用方应把**这个值**而非原始输入存进设置，
-/// 否则下次启动读回来的还是用户手打的那份不一致的字符串。
-///
-/// # 错误
-/// 协议不受支持、主机名缺失、地址无法解析时返回可读错误。
-/// **校验失败不会改动当前生效的代理**——写错一项配置不该让整个应用断网。
-///
 /// # 为什么写错要报错而不是静默降级
 /// 静默降级后用户看到的是「所有订阅源同时抓不到」，而根因是一个拼错的代理地址；
 /// 这种"一次配置错误 + 全局面状故障"的组合最难定位，宁可在保存时就拒绝。
@@ -149,18 +133,11 @@ pub fn set_proxy(raw: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
-/// 读取当前生效的代理地址
-///
-/// # 返回值
-/// 空串表示直连；否则是带协议前缀的完整代理地址
 pub fn proxy_url() -> String {
     PROXY.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// 供错误文案展示的「本次连接走哪条路」
-///
-/// # 返回值
-/// 配了代理时是代理地址，未配时是「直连」
 ///
 /// # 为什么要出现在错误里
 /// 「同一个源，浏览器能开、应用不能」有太多种成因，其中一半是**应用实际走的路**
@@ -184,10 +161,6 @@ pub fn effective_proxy_label() -> String {
 /// 「本次连接：http://…」会去怀疑网络，实际请求可能走的是直连。
 ///
 /// 所以错误文案统一用这个函数：它只描述刚发出去的那个请求。
-///
-/// # 返回值
-/// 客户端尚未构建过时退回设置值——那种情况下下一次取用必然按设置构建，
-/// 设置值就是将要发生的事实。
 pub fn feed_route_label() -> String {
     match FEED_CLIENT.cached_proxy() {
         Some(proxy) if proxy.is_empty() => "直连".to_string(),
@@ -201,16 +174,6 @@ pub fn feed_route_label() -> String {
 /// 对 `pub` 是为了让 `lib.rs::settings_set` 能「先校验、再落库、最后切换」：
 /// 顺序反了会出现"内存已切到新代理、库里还是旧值"的窗口，重启后用户会发现
 /// 自己的改动莫名其妙地回退了。
-///
-/// # 参数
-/// * `raw` - 用户输入的原始字符串，允许首尾空白、允许省略协议
-///
-/// # 返回值
-/// - 空输入 → `Ok("")`，表示直连；
-/// - 其余 → `Ok` 带协议前缀的规范地址。
-///
-/// # 错误
-/// 协议不在 [`PROXY_SCHEMES`] 内、缺少主机名、URL 无法解析时返回错误说明。
 pub fn normalize_proxy(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -242,16 +205,6 @@ pub fn normalize_proxy(raw: &str) -> Result<String, String> {
     Ok(with_scheme)
 }
 
-/// 构建带超时与代理的客户端
-///
-/// # 参数
-/// * `timeout` - 请求总超时
-/// * `proxy` - 代理地址，空串表示直连
-///
-/// # 返回值
-/// 配置好的客户端。构建失败只可能源于不合法的 TLS 后端配置，此时退化为默认
-/// 客户端并打印日志——那种环境下任何请求都会立刻失败并回传可读错误，
-/// 不值得为此把所有调用方都改成 `Result` 返回。
 fn build(timeout: Duration, proxy: &str) -> Client {
     let mut builder = Client::builder()
         .timeout(timeout)
@@ -299,15 +252,6 @@ fn build(timeout: Duration, proxy: &str) -> Client {
 }
 
 /// 从缓存槽取客户端；构建条件（代理地址）变化时自动重建
-///
-/// # 参数
-/// * `slot` - 该超时档位专属的缓存槽
-/// * `timeout` - 请求总超时
-///
-/// # 返回值
-/// 可用的客户端。按值返回是刻意的：`reqwest::Client` 内部是 `Arc` 克隆，
-/// 成本可以忽略，而按引用返回会逼着调用方持有 `'static` 生命周期，
-/// 也就没法在代理变更后换掉底层实例。
 pub(crate) fn shared(slot: &'static ClientSlot, timeout: Duration) -> Client {
     let proxy = proxy_url();
     // 锁中毒时取回内部值继续用，避免一次 panic 让后续所有请求永久失败
@@ -329,25 +273,16 @@ pub(crate) fn shared(slot: &'static ClientSlot, timeout: Duration) -> Client {
 }
 
 /// 取抓订阅源用的客户端（首次调用时构建，代理变更后自动重建）
-///
-/// # 返回值
-/// 可直接用于 `.get(url)` 的客户端
 pub fn feed_client() -> Client {
     shared(&FEED_CLIENT, FEED_TIMEOUT)
 }
 
 /// 取实例探测用的客户端（首次调用时构建，代理变更后自动重建）
-///
-/// # 返回值
-/// 自身即带 [`PROBE_TIMEOUT`] 超时的客户端
 pub fn probe_client() -> Client {
     shared(&PROBE_CLIENT, PROBE_TIMEOUT)
 }
 
 /// 取行情/财务数据源用的客户端（首次调用时构建，代理变更后自动重建）
-///
-/// # 返回值
-/// 自身即带 [`MARKET_TIMEOUT`] 超时的客户端
 pub fn market_client() -> Client {
     shared(&MARKET_CLIENT, MARKET_TIMEOUT)
 }

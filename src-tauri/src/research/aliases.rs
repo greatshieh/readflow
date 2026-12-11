@@ -65,13 +65,6 @@ pub struct EntityBrief {
 }
 
 impl EntityBrief {
-    /// 从实体行构造快照
-    ///
-    /// # 参数
-    /// * `entity` - 数据库实体行
-    ///
-    /// # 返回值
-    /// 别名为损坏 JSON 时按空表处理（不影响主名匹配）
     pub fn from_entity(entity: &Entity) -> Self {
         Self {
             id: entity.id,
@@ -82,24 +75,10 @@ impl EntityBrief {
     }
 }
 
-/// 把实体行批量转成快照
-///
-/// # 参数
-/// * `entities` - 数据库实体行（通常来自 `Entity::list_all`）
-///
-/// # 返回值
-/// 与入参同序的快照列表
 pub fn briefs_from_entities(entities: &[Entity]) -> Vec<EntityBrief> {
     entities.iter().map(EntityBrief::from_entity).collect()
 }
 
-/// 读全库实体并转成快照
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 错误
-/// 实体表读取失败时返回错误信息
 pub async fn load_briefs(pool: &SqlitePool) -> Result<Vec<EntityBrief>, String> {
     Ok(briefs_from_entities(&Entity::list_all(pool).await?))
 }
@@ -108,12 +87,6 @@ pub async fn load_briefs(pool: &SqlitePool) -> Result<Vec<EntityBrief>, String> 
 ///
 /// 每行形如 `- 谷歌 | company | 别名：Alphabet、Google`。模型要做的事只是
 /// "看到同一个就照抄"，所以格式越死板越好——加序号、加表格反而会让它开始解释。
-///
-/// # 参数
-/// * `briefs` - 实体快照（调用方已按需要的顺序排好）
-///
-/// # 返回值
-/// 可直接拼进提示词的段落；无实体或已超字符上限时返回空串
 pub fn render_known(briefs: &[EntityBrief]) -> String {
     let mut out = String::new();
     for brief in briefs.iter().take(MAX_KNOWN_ENTITIES) {
@@ -148,12 +121,6 @@ pub fn render_known(briefs: &[EntityBrief]) -> String {
 }
 
 /// 读库并渲染已知实体清单（抽取前调用一次，整批复用）
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 错误
-/// 实体表读取失败时返回错误信息
 pub async fn known_block(pool: &SqlitePool) -> Result<String, String> {
     Ok(render_known(&load_briefs(pool).await?))
 }
@@ -179,17 +146,6 @@ pub struct NameResolution {
 ///
 /// 这是**兜底路径**：主路径（提示词注入）已经让模型尽量照抄清单里的名字，
 /// 这里只处理它没照抄的情况，因此一篇文章最多触发一次。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置
-/// * `briefs` - 已知实体快照
-/// * `names` - 待判定的名字（调用方已去重、且都不在索引里）
-///
-/// # 返回值
-/// 判定结果；模型没给或给了清单外的名字时，对应项不出现（调用方按"新实体"处理）
-///
-/// # 错误
-/// 网络请求失败时返回错误信息（调用方应降级为"全部按新实体处理"，不得阻断入库）
 pub async fn resolve_names(
     provider: &ai::AIProvider,
     briefs: &[EntityBrief],
@@ -246,14 +202,6 @@ pub async fn resolve_names(
 /// 2. `same_as` 必须是清单里真实存在的名字，且归一化后不等于自身——
 ///    否则会出现"实体 A 的别名是实体 A"，或者"并入一个不存在的名字"，
 ///    后者会让调用方新建一个谁也匹配不到的实体。
-///
-/// # 参数
-/// * `raw` - 模型原始输出
-/// * `briefs` - 已知实体快照（用于校验 `same_as` 是否存在）
-/// * `asked` - 本次问过的名字
-///
-/// # 返回值
-/// 通过校验的判定；解析失败时返回空列表（调用方按"全部新实体"处理）
 fn parse_resolutions(raw: &str, briefs: &[EntityBrief], asked: &[&String]) -> Vec<NameResolution> {
     let Some(value) = parse_json_loose(raw) else {
         return Vec::new();
@@ -331,17 +279,6 @@ fn parse_resolutions(raw: &str, briefs: &[EntityBrief], asked: &[&String]) -> Ve
 }
 
 /// 为已有实体补全别名（人工点「AI 补全」时调用）
-///
-/// # 参数
-/// * `provider` - AI 提供商配置
-/// * `brief` - 目标实体快照（含当前别名，避免让模型重复已收录的）
-/// * `entity_type` - 实体类型（用于提示词约束）
-///
-/// # 返回值
-/// 模型建议的**新增**别名（已剔除与主名、现有别名重复的项）
-///
-/// # 错误
-/// 网络请求失败时返回错误信息
 pub async fn suggest_aliases(
     provider: &ai::AIProvider,
     brief: &EntityBrief,
@@ -400,16 +337,6 @@ pub struct MergeGroup {
 ///
 /// 只产出**候选**。合并会迁移七张表的引用、可能丢数据，必须由用户在看到
 /// 影响面后确认，所以本函数绝不落库。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置
-/// * `briefs` - 全库实体快照
-///
-/// # 返回值
-/// 只含真实存在名字、且每组至少两个不同实体的候选组
-///
-/// # 错误
-/// 网络请求失败时返回错误信息
 pub async fn suggest_merge_groups(
     provider: &ai::AIProvider,
     briefs: &[EntityBrief],
@@ -509,14 +436,6 @@ pub struct MergeCandidate {
     pub reason: String,
 }
 
-/// 把模型产出的候选组映射成实体 ID
-///
-/// # 参数
-/// * `briefs` - 全库实体快照（名字 → ID）
-/// * `groups` - [`suggest_merge_groups`] 的结果
-///
-/// # 返回值
-/// 与 `groups` 同序的候选；名字对不上实体的组被丢弃
 pub fn groups_to_candidates(briefs: &[EntityBrief], groups: &[MergeGroup]) -> Vec<MergeCandidate> {
     let by_name: std::collections::HashMap<String, &EntityBrief> = briefs
         .iter()

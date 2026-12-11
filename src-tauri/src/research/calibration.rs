@@ -41,14 +41,6 @@ pub enum Outcome {
 }
 
 /// 判定单个论点的结果（口径的唯一实现，见模块头）
-///
-/// # 参数
-/// * `status` - 论点状态：active / confirmed / refuted / archived
-/// * `verdict` - 判据结论：pending / verified / refuted / unclear；无判据时传 None
-///
-/// # 返回值
-/// 判定结果。`confirmed` 优先于判据；`archived` 不参与（归档时状态已被覆盖，
-/// 这里保持未判定而不是猜一个）。
 pub fn resolve_outcome(status: &str, verdict: Option<&str>) -> Outcome {
     match status {
         "confirmed" => return Outcome::Correct,
@@ -228,16 +220,6 @@ struct RowData {
     last_change_days: Option<i64>,
 }
 
-/// 计算校准总表
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 校准切片 + 漂移清单。空库时各切片为空、`decided = 0`，不报错。
-///
-/// # 错误
-/// 查询失败时返回错误信息
 pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
     // 一次取全：论点 + 判据 + 计数 + 变更聚合。
     // 证据档位用相关子查询取「支持证据里一手性最高的那一档」：一条判断的质量
@@ -447,12 +429,6 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
 }
 
 /// 判定一条论点是否在漂移（D1–D4）
-///
-/// # 参数
-/// * `item` - 单条论点的原始行
-///
-/// # 返回值
-/// 无信号时返回 `None`；有信号时返回命中项与对应文案
 ///
 /// # 为什么用"净下调"而不是"下调过"
 /// 置信 3→4→3 是重新想了一遍，不是掉信心；只有净变化才说明认识朝一个方向走了。

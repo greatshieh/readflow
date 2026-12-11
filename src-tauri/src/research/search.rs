@@ -84,10 +84,6 @@ pub struct Divergence {
 /// 包成单个短语（`"..."`，内部引号双写转义）之后，用户输入永远被当成
 /// **一段要原样出现的文字**：既能搜到，也不会因为一个符号就整条失效。
 /// 代价是丢掉了布尔检索——这个功能不需要，本地数据量用不上。
-///
-/// # 返回值
-/// 空输入（或只剩空白/控制字符）返回 `None`，调用方据此直接返回空结果，
-/// 不去打数据库。
 fn fts_query(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
@@ -111,17 +107,6 @@ fn fts_query(raw: &str) -> Option<String> {
 /// 每类内部按 FTS5 的 `rank`（越小越相关）。**不跨类混排**：
 /// 三类结果的可比性只有"命中同一个词"，硬混在一起会让用户看到
 /// 一条高亮排在一条论点前面却不知道为什么。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `query` - 用户输入（原样传入，内部转义）
-/// * `limit` - 每类上限；None 用 [`DEFAULT_LIMIT`]
-///
-/// # 返回值
-/// 命中列表（高亮 → 论点 → 证据 的顺序）
-///
-/// # 错误
-/// 查询失败
 pub async fn search_notes(
     pool: &SqlitePool,
     query: &str,
@@ -421,16 +406,6 @@ fn stance_label(stance: &str) -> &'static str {
 /// `source_name` 为空串的老证据不计入任何一侧的来源数，单独计进 `unrecorded`。
 /// 把它们算成"1 家"会让"仅 1 家来源"这个警示消失在最需要它的地方；
 /// 直接忽略又会让用户以为证据不存在。分开计数才能说明"你有证据，但不知道谁说的"。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `thesis_id` - 论点 ID
-///
-/// # 返回值
-/// 支持侧来源数、反对侧来源数、来源名列表、无来源证据条数
-///
-/// # 错误
-/// 查询失败
 pub async fn evidence_divergence(
     pool: &SqlitePool,
     thesis_id: i64,

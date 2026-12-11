@@ -189,9 +189,6 @@ pub struct Dossier {
 /// # 排序
 /// 先按档位（核心 → 观察 → 本月退出），同档内按最后更新时间倒序。
 /// **不按字母序**：清单的用途是"按重要性扫一眼"，字母序对扫读毫无帮助。
-///
-/// # 错误
-/// 查询失败
 pub async fn list(pool: &SqlitePool) -> Result<Vec<CoverageRow>, String> {
     let rows = sqlx::query(
         r#"
@@ -265,16 +262,6 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<CoverageRow>, String> {
 /// **只有档位变了才写**（含首次建档：`from=''`）。理由：档位是"我今年盯哪几个"
 /// 的决策记录，改错别字不是决策；把每次文本编辑都记进去，历史会淹没真变化，
 /// 用户也就不再看了。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `input` - 覆盖内容
-///
-/// # 返回值
-/// 标的 ID
-///
-/// # 错误
-/// 档位非法、实体不存在或超长、写入失败
 pub async fn upsert(pool: &SqlitePool, input: CoverageInput) -> Result<i64, String> {
     let tier = input.tier.trim();
     if !valid_tier(tier) {
@@ -357,13 +344,6 @@ pub async fn upsert(pool: &SqlitePool, input: CoverageInput) -> Result<i64, Stri
 ///
 /// 变更史里留一条 `to=''` 的记录：复盘时要能回答"上次把一只移出覆盖，
 /// 是在什么条件下决定的"（ROADMAP §1.3 的验收问题）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `entity_id` - 标的 ID
-///
-/// # 错误
-/// 删除或写历史失败
 pub async fn remove(pool: &SqlitePool, entity_id: i64) -> Result<(), String> {
     let old: Option<(String, String)> =
         sqlx::query_as("SELECT tier, reason FROM coverage WHERE entity_id = ?")
@@ -466,13 +446,6 @@ ORDER BY ev.at DESC, ev.kind ASC
 /// # 移出覆盖后还能不能看
 /// 能。`coverage` 行删了，但 `coverage_history` 还在，所以编年史照常出得来——
 /// "上次为什么把它移出"正是这时候最想查的东西。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `entity_id` - 标的 ID
-///
-/// # 错误
-/// 标的已不存在或查询失败
 pub async fn timeline(pool: &SqlitePool, entity_id: i64) -> Result<Timeline, String> {
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM entities WHERE id = ?")
         .bind(entity_id)
@@ -726,16 +699,6 @@ fn stance_label(stance: &str) -> &'static str {
 /// `stance='mixed'` 记的是"这条证据两面都有"。并进任何一边都是篡改，
 /// 而丢弃它会让"我明明挂过这条"的记忆断掉。所以它单独成一节，
 /// 且只在非空时出现。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `entity_id` - 标的 ID
-///
-/// # 返回值
-/// [`Dossier`]：markdown 原文 + 标题 + 另存为预填名 + 计数
-///
-/// # 错误
-/// 实体不存在或查询失败
 pub async fn dossier(pool: &SqlitePool, entity_id: i64) -> Result<Dossier, String> {
     let entity: Option<(String, String)> =
         sqlx::query_as("SELECT name, COALESCE(entity_type, '') FROM entities WHERE id = ?")

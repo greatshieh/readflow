@@ -205,16 +205,6 @@ impl PeriodWindow {
 /// 1. `start` 与 `end` 都给 → 以其为准（前端翻页 / 自定义区间走这条），只做合法性校验；
 /// 2. 都不给 → 按 `now` 推算自然窗口（定时任务走这条，它拿不到前端上下文）；
 /// 3. 只给一个 → 报错，不猜。
-///
-/// # 参数
-/// * `kind` - 周期粒度（决定自然窗口的跨度）
-/// * `mode` - 窗口口径；`Custom` 必须带起止
-/// * `start` - 起点（RFC3339，UTC）
-/// * `end` - 终点（RFC3339，UTC，**排他**）
-/// * `now` - 推算自然窗口的基准时刻（测试注入用，生产传 `Local::now()`）
-///
-/// # 错误
-/// 时间串无法解析、起止缺一、`from >= to`，或 `Custom` 未带起止时返回错误信息
 pub fn resolve_window(
     kind: PeriodKind,
     mode: WindowMode,
@@ -562,14 +552,6 @@ fn extract_json(raw: &str) -> Option<&str> {
 /// 2. 主题与要点数量裁剪到上限，空条目丢弃；
 /// 3. `level` 非法降级为 `low`，不整条丢弃；
 /// 4. 文本超长在代码里硬截 —— prompt 约束拦不住。
-///
-/// # 参数
-/// * `raw` - 模型原始文本
-/// * `article_count` - 本次送入模型的文章数（引用编号的合法上界）
-/// * `fallback_title` - 模型没给标题时的兜底标题
-///
-/// # 返回值
-/// `Some(report)` 表示至少解析出了结构；`None` 表示完全不是 JSON
 fn normalize(raw: &str, article_count: usize, fallback_title: &str) -> Option<Report> {
     let json = extract_json(raw)?;
     let parsed: RawReport = serde_json::from_str(json).ok()?;
@@ -1019,11 +1001,6 @@ impl PeriodRow {
 }
 
 /// 列出某一粒度的报告（按生成时间倒序）
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `kind` - 周期粒度
-/// * `limit` - 最多返回条数（前端一次拉 50 条足够翻）
 pub async fn list(
     pool: &SqlitePool,
     kind: PeriodKind,
@@ -1043,9 +1020,6 @@ pub async fn list(
 }
 
 /// 读一份报告的完整内容（正文 + 引用源）
-///
-/// # 错误
-/// 报告不存在时返回错误信息
 pub async fn get(pool: &SqlitePool, id: i64) -> Result<PeriodDetail, String> {
     let sql = format!("SELECT {} FROM report_periods WHERE id = ?", ROW_COLUMNS);
     let row = sqlx::query_as::<_, PeriodRow>(&sql)
@@ -1145,16 +1119,6 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 ///
 /// # 幂等
 /// 已经 tracked 的条目重复点不报错，直接返回已有 entity_id。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `followup_id` - `report_followups` 行 ID
-///
-/// # 返回值
-/// 实体 ID（新建或已存在）
-///
-/// # 错误
-/// 行不存在、数据库写入失败时返回错误信息
 pub async fn track_followup(pool: &SqlitePool, followup_id: i64) -> Result<i64, String> {
     let row: Option<(String, Option<i64>)> = sqlx::query_as(
         "SELECT entity_name, entity_id FROM report_followups WHERE id = ?",
@@ -1250,14 +1214,6 @@ pub async fn export_payload(pool: &SqlitePool, id: i64) -> Result<ExportPayload,
 ///
 /// 找不到「引用源」段时（例如正文被 `MAX_MARKDOWN_CHARS` 截断）整篇作为一个块，
 /// 绝不因为结构对不上而丢内容。
-///
-/// # 参数
-/// * `kind` - 报告类型（决定 `type` 与 `readflow_id` 的类型段）
-/// * `row` - 报告行（取正文与窗口边界）
-/// * `stamp` - 周期标识（与默认文件名同源，保证"文件叫什么"与"文件里写着我是谁"一致）
-///
-/// # 返回值
-/// 可直接交给 [`crate::projection::project_document`] 的完整文档
 fn build_export_document(kind: PeriodKind, row: &PeriodRow, stamp: &str) -> String {
     let kind_slug = kind.as_str();
     let frontmatter = format!(
@@ -1280,12 +1236,6 @@ fn build_export_document(kind: PeriodKind, row: &PeriodRow, stamp: &str) -> Stri
 /// 段序固定：`header`（标题 + 覆盖范围说明）→ `brief`（摘要 callout + 要点）→
 /// `body`（各主题）→ `followups`（接下来盯什么）→ `sources`（引用源与页脚）。
 /// 块名固定不随内容变化，因此重新生成时不会错位。
-///
-/// # 参数
-/// * `markdown` - 库里存的整篇正文
-///
-/// # 返回值
-/// 按文件内顺序排列的 `(块名, 块内 Markdown)`
 fn split_into_blocks(markdown: &str) -> Vec<(&'static str, String)> {
     // 用 rfind：真正的段标题在正文靠后，「接下来盯什么」若被 AI 用作主题名会出现在更早处
     let Some(sources_at) = markdown.rfind("\n## 引用源\n") else {
@@ -1333,13 +1283,6 @@ fn split_into_blocks(markdown: &str) -> Vec<(&'static str, String)> {
 /// `generating`：列表里挂着一个永远不完成的条目，点进去没有正文也没有报错。
 /// 进程内的 [`mark_failed`] 兜不到这种情况 —— 只能在下次启动时统一收尾。
 ///
-/// # 副作用
-/// 把残留行标成 `failed` 并写一句人话原因，用户看到的是「生成被中断」而不是
-/// 一个假死的 spinner；重新生成走同一窗口的 `UPDATE` 覆盖，不会堆垃圾行。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
 /// # 返回
 /// 被杀的行数；0 表示没有孤儿（正常情况）
 pub async fn recover_orphans(pool: &SqlitePool) -> Result<u64, String> {
@@ -1364,23 +1307,6 @@ pub async fn recover_orphans(pool: &SqlitePool) -> Result<u64, String> {
 ///    同一周期重复生成走 UPDATE 覆盖（`UNIQUE` 约束，决策⑭ 的覆盖语义）；
 /// 4. 一次调用模型 → 解析校验 → 渲染 md；
 /// 5. 回写正文与统计、重写引用源、置 `ready`。任一步失败置 `failed` + 原因。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `kind` - 周期粒度
-/// * `mode` - 窗口口径
-/// * `start` / `end` - 起止（RFC3339，`end` 排他）；都为空时按自然周期推算
-/// * `provider_id` - AI 提供商标识；空串用默认值
-/// * `cancel_key` - 取消键（前端生成的请求 ID）；`None` 表示不可取消（定时任务走这条）
-/// * `force` - 忽略已完成的同期报告重新生成。`false` 时命中 `ready` 直接返回 id：
-///   同一期的日报每次打开必须一样，重跑只应发生在用户明确选择「重新生成」时
-/// * `progress` - 进度回调（阶段标识, 已完成, 总数）
-///
-/// # 返回值
-/// 新报告的 ID
-///
-/// # 错误
-/// 窗口非法、周期内没有文章、AI 未配置、模型调用失败或返回无法解析时返回错误信息
 #[allow(clippy::too_many_arguments)]
 pub async fn generate(
     pool: &SqlitePool,
@@ -1748,13 +1674,6 @@ async fn finalize(
 ///
 /// config 形如 `{"kind":"daily","provider":"agnes","window_mode":"natural"}`；
 /// 缺项回退默认值。cron 触发的路径拿不到前端上下文，窗口由后端按自然周期推算。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `config` - 任务 config JSON
-///
-/// # 返回值
-/// 任务执行结果（成功 / 未配置 / 失败）
 pub async fn run_period_task(pool: &SqlitePool, config: &str) -> TaskOutcome {
     let parsed: serde_json::Value =
         serde_json::from_str(config).unwrap_or(serde_json::json!({}));

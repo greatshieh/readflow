@@ -55,10 +55,6 @@ impl Drop for RefreshGuard {
     }
 }
 
-/// 尝试取得刷新权
-///
-/// # 返回值
-/// 取到返回守卫（丢弃即释放）；已有刷新在跑时返回 `None`
 fn try_acquire_refresh() -> Option<RefreshGuard> {
     REFRESH_RUNNING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -105,14 +101,6 @@ pub struct RefreshProgress {
 const MAX_RELOCATIONS_PER_ROUND: usize = 3;
 
 /// 抓取一个源；失败且地址属于 RSSHub 实例时，换一个可用实例重试一次
-///
-/// # 参数
-/// * `url` - 订阅源里存的地址
-/// * `configured` - 设置项 `rsshub_base_url` 的值（用于认出用户自建实例）
-/// * `allow_relocate` - 本次是否允许迁移（调用方用本轮剩余额度控制）
-///
-/// # 返回值
-/// `(抓取结果, 实际使用的地址, 是否发生了迁移)`
 ///
 /// # 为什么两种情况写在一处
 /// 全量刷新与单源刷新都要这套流程。写两遍的结果一定是"一边改了另一边没改"，
@@ -175,13 +163,6 @@ impl RefreshManager {
     ///
     /// 当前没有需要异步准备的资源，签名保留 `async` 以便未来加入
     /// "启动时恢复调度状态"之类的初始化而不破坏调用方。
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    /// * `app_handle` - 应用句柄（广播 `refresh-progress` 事件用）
-    ///
-    /// # 返回值
-    /// 初始化完成的刷新管理器
     pub async fn new(pool: SqlitePool, app_handle: AppHandle) -> Result<Self, String> {
         Ok(RefreshManager { pool, app_handle })
     }
@@ -193,12 +174,6 @@ impl RefreshManager {
     /// 把错误抛出只会被静默吞掉。
     ///
     /// 默认每小时刷新一次所有订阅源
-    ///
-    /// # 返回值
-    /// 调度器创建、任务注册与启动全部成功时返回 `Ok(())`
-    ///
-    /// # 错误
-    /// 调度器初始化失败、cron 表达式非法或任务注册失败时返回错误信息
     pub async fn start(&self) -> Result<(), String> {
         let scheduler = JobScheduler::new().await.map_err(|e| e.to_string())?;
         // 克隆连接池句柄与应用句柄交给任务闭包：闭包需要 'static，不能直接借用 self
@@ -302,15 +277,6 @@ impl RefreshManager {
     ///
     /// 与定时任务共用 [`refresh_all_feeds`]，因此行为完全一致：
     /// 逐个源抓取、落库、逐源广播进度事件并重算未读数。
-    ///
-    /// # 参数
-    /// * `app` - 发起本次刷新的命令层应用句柄（透传给进度事件广播）
-    ///
-    /// # 返回值
-    /// 本次刷新新增的文章数量
-    ///
-    /// # 错误
-    /// 订阅源列表读取失败、抓取时间回写失败或未读数重算失败时返回错误信息
     pub async fn manual_refresh(&self, app: &AppHandle) -> Result<i64, String> {
         refresh_all_feeds(&self.pool, Some(app)).await
     }
@@ -326,17 +292,6 @@ impl RefreshManager {
 ///    `refresh-progress` 事件，前端侧边栏随之实时更新；
 /// 5. 循环结束后用子查询一次性重算所有源的 `unread_count` 兜底，
 ///    覆盖清理/并发写库等造成的偏差，保证最终一致性。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `app` - 应用句柄；`None` 时只刷库不发事件（预留：无窗口环境下调用）
-///
-/// # 返回值
-/// 本轮新增的文章总数（单源失败只影响该源，不计入但不中断）
-///
-/// # 错误
-/// - 已有一轮刷新在跑时返回 [`REFRESH_BUSY`]（非故障，见该常量说明）
-/// - 源列表读取、`last_fetch_at` 回写或未读数重算的 SQL 失败时返回错误信息
 pub(crate) async fn refresh_all_feeds(
     pool: &SqlitePool,
     app: Option<&AppHandle>,
@@ -513,14 +468,6 @@ pub(crate) async fn refresh_all_feeds(
 /// `store_items` 只回传新增条数，而实体感知通知需要文章正文来做"是否命中关注实体"的
 /// 子串匹配。文章 `id` 自增单调，且单个源的入库在同一次同步调用内完成、期间没有其它
 /// 写入，因此按 `id DESC LIMIT new_count` 取回的恰好是本次新插入的那些。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `feed_id` - 订阅源 ID
-/// * `new_count` - 本次新增条数（≤0 时直接返回空，避免无意义查询）
-///
-/// # 返回值
-/// 新文章的 (标题, 摘要) 列表；查询失败返回空（通知属锦上添花，失败不应中断刷新）
 async fn fetch_new_article_texts(
     pool: &SqlitePool,
     feed_id: i64,
@@ -548,13 +495,6 @@ async fn fetch_new_article_texts(
 ///
 /// 这是首版启发式匹配：不依赖 AI、零额外请求，代价是可能误命中常见词（如人名"张伟"）。
 /// 后续可升级为与 `entity_score` 评分联动（见 P1-F 实体级告警）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `texts` - 新文章的 (标题, 摘要) 列表
-///
-/// # 返回值
-/// 被命中的关注实体展示名（去重、最多 3 个）；无关注实体或无命中返回空
 async fn new_article_entity_hits(
     pool: &SqlitePool,
     texts: &[(String, String)],
@@ -684,17 +624,6 @@ mod new_article_notify_tests {
 /// 失败容忍策略：SQL/事件发送失败只记日志不向上传播——
 /// 进度广播属于锦上添花，不应让一次局部失败中断整轮刷新；
 /// 且循环末尾的全量重算兜底会纠正任何漏写的未读数。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `app` - 应用句柄；`None` 时只写库不发事件
-/// * `feed_id` - 刚处理完的订阅源 ID
-/// * `feed_name` - 订阅源名称（事件载荷）
-/// * `new_count` - 本次该源新增的文章数
-/// * `done` - 已完成源序号（从 1 起）
-/// * `total` - 本轮源总数
-/// * `error` - 本次抓取该源失败的原因；成功传 `None`（随事件广播给前端）
-/// * `url` - 本次实际使用的地址；仅在发生过实例迁移时传 `Some`，其余传 `None`
 pub(crate) async fn emit_feed_progress(
     pool: &SqlitePool,
     app: Option<&AppHandle>,
@@ -780,16 +709,6 @@ pub struct AutomationManager {
 }
 
 impl AutomationManager {
-    /// 创建管理器并按数据库中的任务表完成初始注册
-    ///
-    /// # 参数
-    /// * `pool` - 数据库连接池
-    ///
-    /// # 返回值
-    /// 完成初始注册的管理器
-    ///
-    /// # 错误
-    /// 调度器创建失败时返回错误信息；单个任务注册失败只记日志跳过
     pub async fn new(pool: SqlitePool) -> Result<Self, String> {
         let scheduler = JobScheduler::new().await.map_err(|e| e.to_string())?;
         let manager = AutomationManager {
@@ -802,9 +721,6 @@ impl AutomationManager {
     }
 
     /// 启动调度器（注册过的任务开始按 cron 触发）
-    ///
-    /// # 错误
-    /// 调度器启动失败时返回错误信息
     pub async fn start(&self) -> Result<(), String> {
         let guard = self.scheduler.lock().await;
         if let Some(scheduler) = guard.as_ref() {
@@ -818,9 +734,6 @@ impl AutomationManager {
     ///
     /// 由任务 CRUD 命令在写库成功后调用，保证"表里是什么样，调度就是什么样"。
     /// 未启用的任务不注册（但仍可经 `automation_run_now` 手动运行）。
-    ///
-    /// # 错误
-    /// 底层调度器缺失或 Job 移除/添加失败时返回错误信息
     pub async fn reload(&self) -> Result<(), String> {
         let mut jobs = self.jobs.lock().await;
         let guard = self.scheduler.lock().await;
@@ -880,17 +793,6 @@ impl AutomationManager {
 /// Job 回调：抢 [`research::RUNNING_TASKS`] 占位 → 执行 → 释放；
 /// 抢占失败（已在运行）说明有另一次触发在跑，本次静默跳过——
 /// 运行状态由持有占位的那次触发负责回写，避免互相覆盖。
-///
-/// # 参数
-/// * `scheduler` - 目标调度器
-/// * `pool` - 数据库连接池
-/// * `task` - 待注册的任务
-///
-/// # 返回值
-/// 注册成功的 Job GUID（reload 移除时使用）
-///
-/// # 错误
-/// cron 表达式非法或注册失败时返回错误信息
 async fn register_task(
     scheduler: &JobScheduler,
     pool: &SqlitePool,

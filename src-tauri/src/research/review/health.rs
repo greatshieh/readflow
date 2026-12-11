@@ -222,9 +222,6 @@ pub fn h6(m: &HealthMetrics) -> Option<HealthHit> {
 
 /// 判定 H1–H6
 ///
-/// # 参数
-/// * `m` - 一条论点的原始度量
-///
 /// # 返回
 /// 命中的规则列表，顺序固定为 H1..H6（便于前端稳定排列与测试断言）
 pub fn evaluate(m: &HealthMetrics) -> Vec<HealthHit> {

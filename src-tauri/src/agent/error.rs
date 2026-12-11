@@ -73,11 +73,6 @@ pub struct ToolError {
 }
 
 impl ToolError {
-    /// 构造任一分类的错误
-    ///
-    /// # 参数
-    /// * `kind` - 错误种类
-    /// * `message` - 具体原因（写清楚哪个参数 / 哪个 ID 出了问题）
     pub fn new(kind: ToolErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,

@@ -296,11 +296,6 @@ pub async fn list_calendar(
 // ─── 同步编排 ─────────────────────────────────────────────────────────────────
 
 /// 用 Tushare token 同步某实体的历史行情 / 财务 / 财报日历并落库
-///
-/// # 参数
-/// * `entity_id` - 实体 ID（写入日历条目）
-/// * `symbol` - Tushare 格式代码（如 `600519.SH`）
-/// * `token` - Tushare token（调用方已从设置读取，未配置不应调用）
 pub async fn sync_entity(
     pool: &SqlitePool,
     entity_id: i64,
@@ -422,14 +417,6 @@ fn last_index_on_or_before(dates: &[String], target: &str) -> Option<usize> {
 
 /// 计算单条事件的涨跌幅（纯函数，便于逐条测边界）
 ///
-/// # 参数
-/// * `dates` - **升序**的交易日（`YYYY-MM-DD`）
-/// * `closes` - 与 `dates` 一一对应的收盘价
-/// * `event_date` - 事件日（已归一化）
-///
-/// # 返回值
-/// `(当日涨跌幅, 5 日累计涨跌幅, 基准收盘)`
-///
 /// # 规则（写死，避免后续漂移）
 /// - 基准 = **事件日之前**最后一个交易日的收盘（不是事件日开盘）；
 ///   事件日恰好是停牌日时，同样回退到前一个交易日 —— 这种情形下"当日涨跌"
@@ -490,17 +477,6 @@ fn reaction_from_series(
 /// 只用已落库的 `market_quotes`。时间线是高频渲染的视图，
 /// 每次打开都打外部接口既慢又会被限流；数据新鲜度由 `market_sync` 负责，
 /// 两者职责分离。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `events` - `(event_id, entity_id, event_date)` 三元组；`event_date` 可为空串
-///
-/// # 返回值
-/// 以 `event_id` 为键的反应映射。**未关联代码的事件不会出现在映射里**，
-/// 调用方按"缺失 = 无数据"处理。
-///
-/// # 错误
-/// 数据库读写失败时返回错误信息
 pub async fn event_reactions(
     pool: &SqlitePool,
     events: &[(i64, i64, String)],
@@ -673,14 +649,6 @@ pub struct AlertHit {
 /// # 为什么未知运算符判「不命中」
 /// 宁可漏发，不可误发。预警一旦误报几次，用户就会关掉通知开关，
 /// 从此所有（包括正确的）提醒一起失效——误报的代价远高于漏报。
-///
-/// # 参数
-/// * `op` - 比较符，只接受 `>` / `>=` / `<` / `<=`
-/// * `threshold` - 规则阈值
-/// * `current` - 现价
-///
-/// # 返回值
-/// 命中返回 `true`
 fn hit(op: &str, threshold: f64, current: f64) -> bool {
     match op.trim() {
         ">" => current > threshold,
@@ -718,15 +686,6 @@ fn outside_trading_hours() -> bool {
 ///    否则一次网络抖动就会让规则静默哑掉两小时。
 /// 4. **现价 <= 0 视为取不到**：新浪对无效代码返回全 0 字段，
 ///    若当成真实价格，"跌破 10 元"的规则会在价格为 0 时错误触发。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 命中列表（可能为空）；空不等于失败
-///
-/// # 错误
-/// 读取规则表或写回触发时间失败时返回错误信息
 pub async fn check_alerts(pool: &SqlitePool) -> Result<Vec<AlertHit>, String> {
     // 时段粗判放在最前面：周末深夜连表都不用读
     if outside_trading_hours() {
@@ -791,13 +750,6 @@ pub async fn check_alerts(pool: &SqlitePool) -> Result<Vec<AlertHit>, String> {
 /// 同一个标的的三条规则往往同时被穿越（止损与止盈不会同时，但"突破 100"
 /// 和"突破 99.5"会）。按 symbol 冷却能把"一次价格事件只提醒一次"落到位，
 /// 而不是让 3 条规则各响一遍。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `minutes` - 冷却窗口（分钟）
-///
-/// # 返回值
-/// 仍在冷却期内的 symbol 集合
 async fn cooled_symbols(
     pool: &SqlitePool,
     minutes: i64,
@@ -823,13 +775,6 @@ async fn cooled_symbols(
 /// 必须**先发通知、再调用本函数**。反过来的话，一旦通知发送成功而写库失败，
 /// 下一轮会立刻重复提醒同一批规则；而先发后写的失败最多是"多提醒一次"。
 /// 在预警场景里，"多提醒一次"远好过"提醒永久丢失"。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `alert_ids` - 命中的规则 ID
-///
-/// # 错误
-/// 写入失败时返回错误信息
 pub async fn mark_triggered(pool: &SqlitePool, alert_ids: &[i64]) -> Result<(), String> {
     for id in alert_ids {
         sqlx::query("UPDATE market_alerts SET last_triggered = CURRENT_TIMESTAMP WHERE id = ?")

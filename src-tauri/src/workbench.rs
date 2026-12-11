@@ -146,18 +146,6 @@ const SILENCE_LIMIT: i64 = 3;
 /// 判据到期与价格预警。超出的部分仍然在「论点 → 待跟」里看得到。
 const WATCH_DUE_LIMIT: i64 = 5;
 
-/// 聚合当日待办
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 排好序的汇总；没有任何待办时 `items` 为空、`total` 为 0（前端据此整条不渲染）
-///
-/// # 错误
-/// 任意一个数据源查询失败时返回错误信息。**刻意不做"部分成功"**：
-/// 少了任何一类的"今天要处理"都是会误导人的——用户不知道有东西没显示出来，
-/// 比整条不显示更危险。
 pub async fn today(pool: &SqlitePool) -> Result<TodaySummary, String> {
     let mut items: Vec<TodoItem> = Vec::new();
 
@@ -512,17 +500,6 @@ pub const SNOOZE_MAX_DAYS: i64 = 90;
 /// # 为什么允许覆盖（ON CONFLICT）
 /// 再次点「知道了」的语义是**顺延**，不是新增。主键 (kind, target_id) 保证
 /// 一个条目的静默永远只有一行，避免 `until_at` 出现多行后"取哪一行"的问题。
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `kind` - 待办类别（须是真实类别，见 [`KIND_ORDER`]）
-/// * `target_id` - 该条目的 `target_id`。**必须是能唯一标识这条待办的值**：
-///   覆盖待定 / 静默标的是实体 ID，备忘录到期是**备忘录 ID**（同一标的下可以有多条，
-///   用实体 ID 会让它们互相覆盖静默）
-/// * `days` - 静默天数（1–90，越界报错而不是夹紧——夹紧会掩盖调用方的错误）
-///
-/// # 错误
-/// 类别未知、天数越界、写库失败
 pub async fn snooze(
     pool: &SqlitePool,
     kind: &str,

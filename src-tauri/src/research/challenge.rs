@@ -224,18 +224,6 @@ fn find_caliber(text: &str) -> Option<(String, String)> {
     None
 }
 
-/// 聚合一条判断的审查素材
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `thesis_id` - 论点 ID
-///
-/// # 返回值
-/// 素材。论点不存在时返回 `Err("论点不存在")`——与"素材为空"必须区分：
-/// 前者是调用错误，后者是数据不足，提示词该说的话完全不同。
-///
-/// # 错误
-/// 查询失败或论点不存在
 pub async fn material(pool: &SqlitePool, thesis_id: i64) -> Result<ChallengeMaterial, String> {
     let head = sqlx::query(
         r#"SELECT t.id, t.statement, t.status, t.confidence, t.entity_id,
@@ -416,18 +404,6 @@ pub async fn material(pool: &SqlitePool, thesis_id: i64) -> Result<ChallengeMate
     })
 }
 
-/// 组装提示词
-///
-/// # 参数
-/// * `m` - 审查素材
-///
-/// # 返回值
-/// 一段完整的用户提示词（不带 system 角色，与项目其它归纳链路一致）
-/// 渲染素材正文（本模块与三席审查共用）
-///
-/// 抽出来不是为了省行数：两处的素材必须**逐字一致**。同一个论点在「找反证」与
-/// 「三席审查」里如果因为渲染差异被模型读到不同的东西，结果层面的偏差很难被发现，
-/// 只会表现为"两个功能说法不一致"。
 pub(crate) fn render_material(m: &ChallengeMaterial) -> String {
     let mut s = String::new();
     s.push_str("## 待审查的判断\n");
@@ -548,15 +524,6 @@ pub(crate) fn looks_directional(text: &str) -> bool {
     BANNED.iter().any(|w| text.contains(w))
 }
 
-/// 解析模型输出并按素材核对出处
-///
-/// # 参数
-/// * `raw` - 模型原始输出
-/// * `allowed` - 素材里真实存在的标记集合（如 `事件#12`）
-///
-/// # 返回值
-/// `(假设列表, 未核对上的条数)`。JSON 解析失败时返回 `Err`——宁可报错让用户
-/// 重试一次，也不要把一段解析不了的文本伪装成结论。
 fn parse_report(
     raw: &str,
     allowed: &std::collections::HashSet<String>,
@@ -637,21 +604,6 @@ fn parse_report(
     Ok((out, untraced))
 }
 
-/// 执行一次对抗审查
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `provider` - 已装配的 AI 提供商
-/// * `thesis_id` - 论点 ID
-///
-/// # 返回值
-/// 审查结果（含原文，便于诊断）
-///
-/// # 错误
-/// 论点不存在、素材读取失败、模型调用失败或输出无法解析
-/// 素材里真实存在的出处标记集合（`证据#12` / `事件#34` / `文章#56`）
-///
-/// 白名单而不是黑名单：模型编 id 的概率远高于漏填，只有"确认存在"的才放行。
 pub(crate) fn allowed_refs(m: &ChallengeMaterial) -> std::collections::HashSet<String> {
     let mut allowed = std::collections::HashSet::new();
     for e in m.support.iter().chain(m.oppose.iter()).chain(m.mixed.iter()) {

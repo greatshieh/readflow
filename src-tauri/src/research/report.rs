@@ -46,17 +46,11 @@ const KEY_EXPORT_FOLDER: &str = "obsidian_export_folder";
 const DEFAULT_EXPORT_FOLDER: &str = "ReadFlow";
 
 /// 注册报告输出目录（应用启动时调用一次）
-///
-/// # 参数
-/// * `dir` - 应用数据目录下的 `reports` 子目录路径
 pub fn set_reports_dir(dir: PathBuf) {
     let _ = REPORTS_DIR.set(dir);
 }
 
 /// 读取已注册的报告输出目录（应用内报告查看器使用）
-///
-/// # 返回值
-/// 报告目录路径；尚未注册（启动早期）时返回 `None`
 pub fn reports_dir() -> Option<&'static PathBuf> {
     REPORTS_DIR.get()
 }
@@ -107,12 +101,6 @@ impl ReportKind {
     ///
     /// 大小写与首尾空白均不敏感。解析失败时返回 `None` 而非回退默认值——
     /// 手动生成场景下"用户选了个不存在的类型"应当报错，而不是静默产出一份日报。
-    ///
-    /// # 参数
-    /// * `raw` - 类型标识：`daily` 或 `weekly`
-    ///
-    /// # 返回值
-    /// 对应的报告类型；无法识别时返回 `None`
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "daily" => Some(ReportKind::Daily),
@@ -167,9 +155,6 @@ impl ThemeSnapshot {
     /// 该值会被直接拼进 HTML 的 `:root` CSS。虽是本地生成的文件，但主色来自
     /// 前端拼装的 JSON——一旦被篡改成 `red; } body { display:none` 之类，
     /// 就会污染生成的样式表。故只接受 `#` + 3/6 位十六进制，长度与字符集双重限制。
-    ///
-    /// # 返回值
-    /// `Some(snapshot)` 表示可用；任一条件不满足则返回 `None`（调用方回退媒体查询）
     fn validated(&self) -> Option<ThemeSnapshot> {
         let mode_ok = matches!(self.mode.as_str(), "light" | "dark");
         let accent_ok = {
@@ -185,10 +170,6 @@ impl ThemeSnapshot {
     }
 
     /// 展开成写进 HTML `<style>` 的 CSS 声明
-    ///
-    /// # 返回值
-    /// 可直接插入 `:root { ... }` 的声明串（`--rp-mode` / `--rp-accent` 两行）；
-    /// 无有效快照时返回空串，调用方据此保留 `prefers-color-scheme` 兜底分支。
     fn to_css_vars(&self) -> String {
         match self.validated() {
             Some(t) => format!(
@@ -228,13 +209,6 @@ impl ThemeSnapshot {
 ///
 /// 允许只配部分字段：缺失或非法的项一律回退默认值，因此前端手动生成时
 /// 只需拼它真正关心的键，不必复刻全部字段。
-///
-/// # 参数
-/// * `config_json` - 任务 config 或前端拼装的 JSON 字符串（非法时按空对象处理）
-/// * `kind` - 报告类型（决定 days 的默认值）
-///
-/// # 返回值
-/// 解析完成的配置
 fn parse_report_config(config_json: &str, kind: ReportKind) -> ReportConfig {
     let parsed: serde_json::Value =
         serde_json::from_str(config_json).unwrap_or(serde_json::json!({}));
@@ -282,17 +256,6 @@ fn parse_report_config(config_json: &str, kind: ReportKind) -> ReportConfig {
 /// Markdown 走 [`projection::project_document`] 做块级合并（只替换标记块内的机器
 /// 内容，块外与 frontmatter 里用户自己的键原样保留），HTML 作为一次性渲染产物整篇
 /// 覆盖（理由见 [`write_report_to`] 的注释）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `config_json` - 报告配置 JSON（channel / days / vault_subpath，缺项回退默认值）
-/// * `kind` - 报告类型（日报 / 周报）
-///
-/// # 返回值
-/// `(报告文件名, 结果描述)`；应用内通道的文件名可直接交给报告读取命令使用
-///
-/// # 错误
-/// 读事件失败、通道非法、Vault 未配置（错误信息以"未配置"开头）或写盘失败时返回错误信息
 pub async fn generate_report(
     pool: &SqlitePool,
     config_json: &str,
@@ -385,14 +348,6 @@ pub async fn generate_report(
 /// Obsidian 缺 Vault 路径（错误信息以"未配置"开头）归为 `Unconfigured`
 /// 引导用户补配置，其余错误归为 `Failed`。这样自动化任务与手动生成
 /// 共享同一份生成逻辑，两边的报告内容与文案不会分叉。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `config` - 任务 config JSON
-/// * `kind` - 报告类型（日报 / 周报）
-///
-/// # 返回值
-/// 任务执行结果（成功时描述写入位置与事件统计）
 pub async fn run_report_task(pool: &SqlitePool, config: &str, kind: ReportKind) -> TaskOutcome {
     match generate_report(pool, config, kind).await {
         // 文件名对任务执行器无用（状态展示只需要描述），丢弃即可
@@ -440,12 +395,6 @@ struct SentimentAgg {
 ///
 /// 每条事件的情感权重取其 `sentiment_confidence`，neutral 亦计入权重但不影响多空方向。
 /// 主导倾向由多空加权差占总量比例决定，差异过小时归为中性，避免被少数强置信事件带偏。
-///
-/// # 参数
-/// * `rows` - 窗口内的事件行
-///
-/// # 返回值
-/// 加权后的情感聚合
 fn aggregate_sentiment(rows: &[EventWithContext]) -> SentimentAgg {
     let mut positive = 0.0_f64;
     let mut negative = 0.0_f64;
@@ -472,12 +421,6 @@ fn aggregate_sentiment(rows: &[EventWithContext]) -> SentimentAgg {
 }
 
 /// 情感计数（Markdown 摘要用，未加权）
-///
-/// # 参数
-/// * `rows` - 窗口内的事件行
-///
-/// # 返回值
-/// (利好数, 利空数, 中性数)
 fn tally_sentiment(rows: &[EventWithContext]) -> (usize, usize, usize) {
     let mut pos = 0;
     let mut neg = 0;
@@ -496,12 +439,6 @@ fn tally_sentiment(rows: &[EventWithContext]) -> (usize, usize, usize) {
 ///
 /// 自定义类型来自 `custom_event_types` 表，缺省回退为其 value（与前端 `mergeEffectiveEventTypes`
 /// 行为一致）；预设标签与前端同源，保证报告与界面展示统一。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// value → 中文标签 的映射
 async fn build_event_type_labels(pool: &SqlitePool) -> HashMap<String, String> {
     let mut map: HashMap<String, String> = PRESET_EVENT_TYPE_LABELS
         .iter()
@@ -516,12 +453,6 @@ async fn build_event_type_labels(pool: &SqlitePool) -> HashMap<String, String> {
 }
 
 /// 由情感聚合推导风险等级（用于 HTML 报告顶部徽标）
-///
-/// # 参数
-/// * `agg` - 加权情感聚合
-///
-/// # 返回值
-/// (等级样式类 low/mid/high, 人类可读的风险描述)
 fn risk_from_agg(agg: &SentimentAgg) -> (&'static str, String) {
     let total = agg.positive + agg.negative + agg.neutral;
     if total == 0.0 {
@@ -554,15 +485,6 @@ struct Narration {
 /// 仅把压缩后的事件清单（id / 实体 / 类型 / 日期 / 事实 / 情感）喂给模型，
 /// 并要求其引用事件 id 反幻觉。模型调用失败、超时或返回非 JSON 时返回 `None`，
 /// 由调用方降级为占位卡，不阻断报告导出。
-///
-/// # 参数
-/// * `provider` - 已装配的 AI 提供商配置
-/// * `kind` - 报告类型（仅用于提示文案）
-/// * `days` - 覆盖天数（仅用于提示文案）
-/// * `rows` - 窗口内的事件行（超长历史截断到最近 200 条）
-///
-/// # 返回值
-/// 解析成功的叙述；任何环节出错时返回 `None`
 async fn generate_narration(
     provider: &AIProvider,
     _kind: ReportKind,
@@ -599,12 +521,6 @@ async fn generate_narration(
 }
 
 /// 从模型原始输出中解析叙述 JSON（容错：剥离 ```json 围栏、截取首个 {…}）
-///
-/// # 参数
-/// * `raw` - 模型原始返回文本
-///
-/// # 返回值
-/// 解析成功的叙述；格式不符时返回 `None`
 fn parse_narration(raw: &str) -> Option<Narration> {
     let trimmed = raw.trim();
     let json_str = match (trimmed.find('{'), trimmed.rfind('}')) {
@@ -624,13 +540,6 @@ fn parse_narration(raw: &str) -> Option<Narration> {
 ///   40% 出自事件 3。数字必须能在本次全部事件的 fact / 实体名里找到出处
 ///
 /// 与 `period.rs` 的 `refs` 校验行为对齐：越界编号直接丢弃，不静默保留。
-///
-/// # 参数
-/// * `narration` - 模型给出的三段叙述
-/// * `rows` - 本次报告纳入的全部事件（引用合法性与数字出处的唯一依据）
-///
-/// # 返回值
-/// 引用已清理、数字已标注的叙述
 fn ground_narration(mut narration: Narration, rows: &[EventWithContext]) -> Narration {
     let valid: std::collections::HashSet<i64> = rows.iter().map(|r| r.id).collect();
     let corpus = build_event_corpus(rows);
@@ -880,17 +789,6 @@ body {
 /// `.html` sidecar。HTML 为单文件自包含（内联 CSS），所有动态文本经 [`html_escape`]、
 /// 来源 URL 经 [`sanitize_url`]。当 `narration` 为 `None`（AI 不可用 / 调用失败）时，
 /// 综述/评论/建议三栏渲染占位卡，不阻断报告生成。
-///
-/// # 参数
-/// * `kind` - 报告类型
-/// * `days` - 覆盖天数
-/// * `rows` - 窗口内的事件行
-/// * `agg` - 加权情感聚合
-/// * `labels` - 事件类型 → 中文标签映射
-/// * `narration` - AI 叙述（可能为 `None`）
-///
-/// # 返回值
-/// 完整 HTML 文本
 fn render_report_html(
     kind: ReportKind,
     days: i64,
@@ -1178,14 +1076,6 @@ fn render_report_html(
 ///
 /// 无事件时仍输出完整 frontmatter 与三个块，只把正文换成提示 callout，
 /// 保持骨架稳定以便跨期归档对比。
-///
-/// # 参数
-/// * `kind` - 报告类型
-/// * `days` - 覆盖天数
-/// * `rows` - 窗口内的事件行（已按实体名排序）
-///
-/// # 返回值
-/// 完整 Markdown 文本（带标记，不是最终落盘字节——落盘要经投影合并）
 fn render_report(kind: ReportKind, days: i64, rows: &[EventWithContext]) -> String {
     let today = Local::now().format("%Y-%m-%d").to_string();
     let period = format!("近 {} 天", days);
@@ -1300,12 +1190,6 @@ fn render_report_body(rows: &[EventWithContext]) -> String {
 }
 
 /// 把实体名渲染为 Obsidian 双链（不安全时退化为纯文本）
-///
-/// # 参数
-/// * `name` - 实体规范名
-///
-/// # 返回值
-/// 可直接写进标题的文本
 fn entity_heading(name: &str) -> String {
     if is_wikilink_safe(name) {
         format!("[[{}]]", name)
@@ -1319,12 +1203,6 @@ fn entity_heading(name: &str) -> String {
 /// `[` `]` 会破坏链接语法本身，`#` `|` `^` 则被 Obsidian 解析为标题锚点、
 /// 别名分隔与块引用，从而指向别的目标。含这些字符时宁可不产生链接，
 /// 也不产生指向错误笔记的链接。
-///
-/// # 参数
-/// * `name` - 实体规范名
-///
-/// # 返回值
-/// 可安全用于 `[[...]]` 时为 `true`
 fn is_wikilink_safe(name: &str) -> bool {
     !name.is_empty() && !name.contains(['[', ']', '#', '|', '^'])
 }
@@ -1370,17 +1248,6 @@ fn report_filename(kind: ReportKind) -> String {
 }
 
 /// 落盘到应用数据目录（app / file 通道）
-///
-/// # 参数
-/// * `kind` - 报告类型（决定文件名）
-/// * `markdown` - 报告内容（带投影标记）
-/// * `html` - HTML 报告内容
-///
-/// # 返回值
-/// 成功时返回展示用路径描述
-///
-/// # 错误
-/// 报告目录未初始化（启动异常）或文件写入失败时返回错误信息
 fn deliver_to_app_dir(kind: ReportKind, markdown: &str, html: &str) -> Result<String, String> {
     let dir = REPORTS_DIR
         .get()
@@ -1396,16 +1263,6 @@ fn deliver_to_app_dir(kind: ReportKind, markdown: &str, html: &str) -> Result<St
 ///
 /// 本函数同时承担**配置校验**：Vault 路径未配置时即以"未配置"开头报错，
 /// 因此 `both` 通道可以在写任何文件之前先调用它，避免产出半成品。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `subpath` - config 指定的子目录；`None` 表示未指定而回退设置项
-///
-/// # 返回值
-/// Vault 内的目标目录（尚未创建）
-///
-/// # 错误
-/// Vault 路径未配置时返回以"未配置"开头的引导信息
 async fn resolve_vault_dir(pool: &SqlitePool, subpath: Option<&str>) -> Result<PathBuf, String> {
     let vault_path = Setting::get(pool, KEY_VAULT_PATH)
         .await?
@@ -1447,18 +1304,6 @@ async fn resolve_vault_dir(pool: &SqlitePool, subpath: Option<&str>) -> Result<P
 ///
 /// 一句话：**md 是用户可以编辑的，html 是产物**。把 html 也改成块合并，等于给一个
 /// 没人编辑的文件加上"用户区"，只会制造"为什么我的 HTML 没更新"这类新问题。
-///
-/// # 参数
-/// * `dir` - 目标目录（不存在时创建）
-/// * `kind` - 报告类型（决定文件名）
-/// * `markdown` - 报告内容（带投影标记）
-/// * `html` - HTML 报告内容
-///
-/// # 返回值
-/// 成功时返回 Markdown 文件路径
-///
-/// # 错误
-/// 目录创建失败、Markdown 合并失败（如目标文件不是 Readflow 生成的）、HTML 写入失败
 fn write_report_to(
     dir: &Path,
     kind: ReportKind,
@@ -1484,18 +1329,6 @@ fn write_report_to(
 /// 写入 `Vault 根 / 子目录 / 文件名`；Vault 路径与子目录的解析规则见
 /// [`resolve_vault_dir`]（与文章导出共用「设置 → Obsidian」配置），
 /// 缺失时报 Unconfigured 引导用户补配置。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `kind` - 报告类型（决定文件名）
-/// * `subpath` - config 指定的 Vault 子目录；`None` 表示回退设置项
-/// * `markdown` - 报告内容
-///
-/// # 返回值
-/// 成功时返回展示用路径描述
-///
-/// # 错误
-/// Vault 路径未配置（以"未配置"开头）或文件写入失败时返回错误信息
 async fn deliver_to_obsidian(
     pool: &SqlitePool,
     kind: ReportKind,

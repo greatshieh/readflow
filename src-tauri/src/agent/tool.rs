@@ -101,16 +101,6 @@ pub trait Tool: Send + Sync {
     /// 工具描述（每次调用都会取一次，实现里不要做重活）
     fn spec(&self) -> ToolSpec;
 
-    /// 执行一次调用
-    ///
-    /// # 参数
-    /// * `ctx` - 连接池与 trace 标识
-    /// * `args` - 模型给出的参数（已由调用方确认是 JSON 对象，但字段不保证合法）
-    ///
-    /// # 错误
-    /// 参数问题返回 [`ToolError::bad_args`]，无数据返回 [`ToolError::not_found`]，
-    /// 其余按 [`super::error::ToolErrorKind`] 分类。**不要**在这里返回 `String`：
-    /// 分类信息丢失后模型无法自行纠偏。
     fn call<'a>(&'a self, ctx: ToolCtx<'a>, args: Value) -> ToolFuture<'a>;
 }
 
@@ -128,11 +118,6 @@ impl ToolRegistry {
         Self { tools: Vec::new() }
     }
 
-    /// 注册一个工具
-    ///
-    /// # 错误
-    /// 名字重复时返回错误。重名必须在这里拦下：模型按名字选工具，两个同名工具
-    /// 的结果是"永远只有一个被调用"，而且不报错——排查成本极高。
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), String> {
         let name = tool.spec().name;
         if self.tools.iter().any(|t| t.spec().name == name) {

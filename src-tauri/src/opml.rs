@@ -38,15 +38,6 @@ pub struct OpmlFeed {
 ///
 /// 采用 quick-xml 的流式事件读取（而非一次性加载整棵 DOM），内存占用与文件大小无关，
 /// 即便超大订阅列表也不会爆内存。遇到 XML 结构错误时返回 `Err`，由命令层转成用户提示。
-///
-/// # 参数
-/// * `content` - OPML 原始文本（由前端读取本地文件后传入）
-///
-/// # 返回值
-/// 所有带 `xmlUrl` 的订阅源列表（已跳过分类文件夹）
-///
-/// # 错误
-/// XML 无法解析（如损坏或不完整）时返回错误信息
 pub fn parse_opml(content: &str) -> Result<Vec<OpmlFeed>, String> {
     let mut reader = Reader::from_str(content);
     // 去掉标签间空白，避免把缩进误当成文本内容（OPML 的 <outline> 是无文本标签）
@@ -78,12 +69,6 @@ pub fn parse_opml(content: &str) -> Result<Vec<OpmlFeed>, String> {
 }
 
 /// 从一个 `<outline>` 元素中抽取订阅源（若它是带 xmlUrl 的叶子节点）
-///
-/// # 参数
-/// * `e` - 当前 outline 元素的起始/空标签事件
-///
-/// # 返回值
-/// 成功识别为订阅源时返回 `Some(OpmlFeed)`；文件夹（无 xmlUrl）或非订阅节点返回 `None`
 fn extract_outline(e: &quick_xml::events::BytesStart) -> Option<OpmlFeed> {
     let mut xml_url = String::new();
     let mut title = String::new();
@@ -117,13 +102,6 @@ fn extract_outline(e: &quick_xml::events::BytesStart) -> Option<OpmlFeed> {
 ///
 /// `category` 属性填该源所属**文件夹名**，未归入文件夹（`folder_id = 0`）时省略该属性：
 /// 文件夹是本应用唯一的分组语义，导出的结构因此与用户在侧边栏看到的一致。
-///
-/// # 参数
-/// * `feeds` - 当前所有订阅源
-/// * `folders` - 全部文件夹（用于把 `folder_id` 还原为可读名称）
-///
-/// # 返回值
-/// 完整的 OPML 文档字符串（UTF-8 编码声明）
 pub fn export_opml(feeds: &[Feed], folders: &[Folder]) -> String {
     let folder_names: HashMap<i64, &str> =
         folders.iter().map(|f| (f.id, f.name.as_str())).collect();
@@ -158,12 +136,6 @@ pub fn export_opml(feeds: &[Feed], folders: &[Folder]) -> String {
 /// 对字符串做最小 XML 转义，防止属性值破坏生成文件的合法性
 ///
 /// 只转义 XML 属性里会造成结构破坏的五个字符：`&` `<` `>` `"` `'`。
-///
-/// # 参数
-/// * `s` - 原始文本
-///
-/// # 返回值
-/// 转义后的安全文本
 fn escape_xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")

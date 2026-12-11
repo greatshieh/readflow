@@ -284,17 +284,6 @@ struct Draft {
     dropped: i64,
 }
 
-/// 组装一张要闻速览图
-///
-/// # 参数
-/// * `pool` - 连接池
-/// * `force` - 忽略存档重新归纳。`false`（默认）时同一覆盖日期只生成一次
-///
-/// # 返回值
-/// 已按上限裁剪的结构化数据；窗口内无文章时 `topics` 为空
-///
-/// # 错误
-/// 查询失败时返回错误；**AI 失败不算错误**（走降级），只有拿不到素材才算失败
 pub async fn generate(pool: &SqlitePool, force: bool) -> Result<ShareCard, String> {
     let coverage_day = Local::now().date_naive() - Duration::days(1);
     let coverage_date = coverage_day.format("%Y-%m-%d").to_string();
@@ -508,11 +497,6 @@ async fn save_archive(
 /// 三个值都按**本地时区**算：日期是「今天」（发图的这天），覆盖区间是「昨天」。
 /// 只写一个日期会让人误会——图在 12-03 早上发出、讲的却是 12-02 的事，
 /// 缺了覆盖区间那一行，读者会以为这是今天的新闻。
-///
-/// # 参数
-/// * `today` - 发图这天（本地日期）。由调用方的 `coverage_day` 推出，**不在这里
-///   各自读一次时钟**：跨零点时两次 `now()` 可能落在不同的日子，图上的日期就会
-///   和存档主键对不上。
 fn header_labels(today: chrono::NaiveDate) -> (String, String, String) {
     use chrono::Datelike;
     let y = today - Duration::days(1);
@@ -755,14 +739,6 @@ fn extract_json(raw: &str) -> Option<&str> {
 /// 3. 要点少于 [`MIN_HIGHLIGHT_CHARS`] 视为废句；
 /// 4. 要点与主题全空则判定整份作废，走降级；
 /// 5. 残留的电头（「据……报道，」）在代码里剥掉，不指望模型每次都听话。
-///
-/// # 参数
-/// * `raw` - 模型原始文本
-/// * `corpus` - 素材的数字语料（已归一化）
-/// * `coverage` - 覆盖区间，用作标题兜底
-///
-/// # 返回值
-/// `Some(draft)` 表示至少解析出了可用结构；`None` 表示完全不可用
 fn parse_draft(raw: &str, corpus: &str, coverage: &str) -> Option<Draft> {
     let json = extract_json(raw)?;
     let parsed: RawDraft = serde_json::from_str(json).ok()?;

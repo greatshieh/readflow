@@ -96,14 +96,6 @@ pub struct ParsedItem {
 /// 那种差异会让重试的结论不可比。
 const FEED_USER_AGENT: &str = "ReadFlow/1.0 (RSS Reader)";
 
-/// 发一次抓取请求
-///
-/// # 参数
-/// * `client` - 已构建好的客户端（代理等配置已烘焙其中）
-/// * `url` - Feed 地址
-///
-/// # 返回值
-/// 成功时是响应；失败时是 reqwest 原始错误，交由调用方决定是否重试
 async fn send_get(
     client: &reqwest::Client,
     url: &str,
@@ -116,12 +108,6 @@ async fn send_get(
 }
 
 /// 判断这次失败是否值得立刻重试一次
-///
-/// # 参数
-/// * `err` - 首次请求的错误
-///
-/// # 返回值
-/// 值得重试返回 `true`
 ///
 /// # 判据
 /// 只认「连接阶段失败且不是超时」：
@@ -143,15 +129,6 @@ fn is_retryable_connect_error(err: &reqwest::Error) -> bool {
 /// 区分「返回的是 HTML 网页」（需登录 / 实例错误页 / 被限流）与「返回的是 JSON 但
 /// Content-Type 未标记」两种情况，避免把"HTML 错误页"和"Atom 文档"报成同一个
 /// 无法区分的解析错误。
-///
-/// # 参数
-/// * `url` - Feed 的 URL 地址
-///
-/// # 返回值
-/// 解析后的 Feed 数据，包含标题和文章列表
-///
-/// # 错误
-/// 网络请求失败、非 2xx 响应、响应体读取失败或文档解析失败时返回错误信息
 pub async fn fetch_feed(url: &str) -> Result<ParsedFeed, String> {
     // 复用进程内共享客户端：一轮刷新会依次访问几十个订阅源，公用连接池可省下
     // 每个源一次 TCP + TLS 握手（超时档见 crate::net）
@@ -251,13 +228,6 @@ pub async fn fetch_feed(url: &str) -> Result<ParsedFeed, String> {
 
 /// 把 reqwest 的错误翻译成人话，并在失败点是 RSSHub 实例时点明
 ///
-/// # 参数
-/// * `err` - 请求阶段的错误
-/// * `url` - 本次请求的完整地址（用于判断它是不是 RSSHub 实例）
-///
-/// # 返回值
-/// 可直接展示的错误说明
-///
 /// # 为什么要单独点明实例
 /// RSSHub 源的错误里有两跳：**应用 → 实例** 与 **实例 → 原站**。只报「连接被中断」
 /// 的话，用户会以为是原站挂了，跑去检查原站——而真正断掉的是实例那一跳。
@@ -272,14 +242,6 @@ fn network_error_message(err: &reqwest::Error, url: &str) -> String {
 }
 
 /// 拼装网络层错误文案（纯函数，便于单测）
-///
-/// # 参数
-/// * `base` - [`classify_network_error`] 给出的基础说明
-/// * `url` - 本次请求的地址
-/// * `route` - 本次连接实际走的路径（代理地址或「直连」，见 [`crate::net::feed_route_label`]）
-///
-/// # 返回值
-/// 可直接展示的错误字符串
 ///
 /// # 为什么要把「本次连接」写进去
 /// 「浏览器能开、应用不能」有一半成因是**应用实际走的路和用户以为的不一样**：
@@ -298,14 +260,6 @@ fn build_network_error(base: String, url: &str, route: &str) -> String {
 }
 
 /// 把 reqwest 的连接级错误翻译成用户能据此采取行动的话
-///
-/// # 参数
-/// * `is_timeout` - `reqwest::Error::is_timeout()`，任何阶段的超时
-/// * `is_connect` - `reqwest::Error::is_connect()`，DNS / TCP / TLS 阶段就失败了
-/// * `raw` - 原始错误文本（`reqwest::Error` 的 Display，含底层 hyper / TLS 原因）
-///
-/// # 返回值
-/// 可直接展示在"失败原因"里的说明，末尾保留原始错误，便于回报问题时对得上号。
 ///
 /// # 为什么要按字符串再分一层
 /// `is_connect()` 把「域名解析不了」「端口没人监听」「TLS 被掐断」全归成一类，
@@ -390,14 +344,6 @@ struct ChallengeHeaders<'a> {
 
 /// 判断该响应是否为 Cloudflare 人机验证页
 ///
-/// # 参数
-/// * `status` - HTTP 状态码
-/// * `body` - 响应体原文
-/// * `headers` - 判定所需响应头
-///
-/// # 返回值
-/// 是挑战页返回 `true`，其余一律 `false`
-///
 /// # 为什么要单独判
 /// 挑战页是 `403` + 一段要求执行 JS 的 HTML。若归进「返回网页而非订阅内容」，
 /// 用户会以为源坏了或地址填错了，而真正该做的往往是**换实例**——这个判断
@@ -421,16 +367,6 @@ fn is_cloudflare_challenge(status: u16, body: &str, headers: &ChallengeHeaders<'
 }
 
 /// 构造非 2xx 响应的错误信息
-///
-/// # 参数
-/// * `status` - HTTP 状态码（如 403）
-/// * `reason` - 状态原因短语（如 "Forbidden"）
-/// * `body` - 响应体原文（内部会压缩空白并截断）
-/// * `url` - 本次请求的地址（判断是否 RSSHub 实例，决定能否解析上游失败）
-/// * `headers` - 判定 Cloudflare 挑战页所需的响应头
-///
-/// # 返回值
-/// 可直接展示给用户的错误字符串
 ///
 /// # 判定顺序
 /// Cloudflare 挑战 → RSSHub 上游失败 → 通用格式。挑战页必须排在最前：
@@ -501,14 +437,6 @@ fn http_error_message(
 /// - 像 HTML（`<!doctype html` / 含 `<html`）→ 提示"返回的是网页而非订阅内容"；
 /// - 像 JSON（`{` / `[` 开头）且本次走的是 XML 分支 → 提示"是 JSON 但 Content-Type 未标记"；
 /// - 其它 → 保留原解析错误并附响应体片段。
-///
-/// # 参数
-/// * `err` - 原始解析错误
-/// * `body` - 响应体原文
-/// * `json_branch` - 本次解析是否走的 JSON 分支
-///
-/// # 返回值
-/// 补全提示后的错误字符串
 fn enrich_parse_error(err: String, body: &str, json_branch: bool) -> String {
     let head = body_head(body, 200);
     let lower = head.to_ascii_lowercase();
@@ -525,13 +453,6 @@ fn enrich_parse_error(err: String, body: &str, json_branch: bool) -> String {
 }
 
 /// 取响应体的可读片段：跳过 BOM，把换行 / 连续空白压成单空格，截断到 `max_chars` 字符
-///
-/// # 参数
-/// * `body` - 响应体原文
-/// * `max_chars` - 最多保留的字符数（按 Unicode 标量计）
-///
-/// # 返回值
-/// 压平并截断后的单行片段
 fn body_snippet(body: &str, max_chars: usize) -> String {
     body.trim_start_matches('\u{feff}')
         .split_whitespace()
@@ -543,13 +464,6 @@ fn body_snippet(body: &str, max_chars: usize) -> String {
 }
 
 /// 取响应体开头（跳过 BOM 与前导空白），用于"是否像 HTML / JSON"的判断
-///
-/// # 参数
-/// * `body` - 响应体原文
-/// * `max_chars` - 最多保留的字符数
-///
-/// # 返回值
-/// 跳过 BOM 与空白、截断后的开头字符串（保留原始空白，仅用于前缀判断）
 fn body_head(body: &str, max_chars: usize) -> String {
     body.trim_start_matches('\u{feff}')
         .trim_start()
@@ -563,12 +477,6 @@ fn body_head(body: &str, max_chars: usize) -> String {
 /// 站点根路径的 `/favicon.ico` 是事实上的约定，绝大多数站点都支持；
 /// 这里只做字符串/URL 推导、不发网络请求，加载失败由前端回退首字母头像。
 /// 对 RSSHub 路由类地址，推导结果是 RSSHub 实例站点的图标，属可接受的降级表现。
-///
-/// # 参数
-/// * `feed_url` - Feed 的 URL 地址
-///
-/// # 返回值
-/// 形如 `https://example.com/favicon.ico` 的图标地址；URL 非法或非 http(s) 时返回 `None`
 pub fn fallback_icon(feed_url: &str) -> Option<String> {
     // 只认 http(s)：非标准地址（如测试用的裸字符串）推不出有意义的图标
     url::Url::parse(feed_url)
@@ -583,12 +491,6 @@ pub fn fallback_icon(feed_url: &str) -> Option<String> {
 /// 部分 RSS 2.0 feed 的 `<enclosure>` 不带 `type` 属性，前端又必须拿到一个
 /// 类型来决定渲染 `<audio>` 还是 `<video>`，于是用扩展名兜底。匹配不到时回退为
 /// `application/octet-stream`（前端按"未知附件"处理，仍给出下载入口）。
-///
-/// # 参数
-/// * `url` - 附件 URL
-///
-/// # 返回值
-/// 形如 `audio/mpeg` 的 MIME 类型字符串
 fn infer_enclosure_mime(url: &str) -> String {
     let lower = url.to_ascii_lowercase();
     if lower.ends_with(".mp3") {
@@ -616,12 +518,6 @@ fn infer_enclosure_mime(url: &str) -> String {
 /// "the input did not begin with an rss tag"（Feed 添加时表现为"该源无法解析"）。
 /// 本函数先轻量检测根元素名：`rss` → [`parse_rss_feed`]、`feed` → [`parse_atom_feed`]；
 /// 检测不出时两个解析器都试一遍取成功者，都失败则返回聚合两个分支原因的错误。
-///
-/// # 参数
-/// * `content` - Feed 原始 XML 文本
-///
-/// # 返回值
-/// 解析后的 Feed 数据；两个分支都失败时返回组合错误
 fn parse_xml_feed(content: &str) -> Result<ParsedFeed, String> {
     match detect_xml_root(content).as_deref() {
         Some("rss") => parse_rss_feed(content),
@@ -650,12 +546,6 @@ fn parse_xml_feed(content: &str) -> Result<ParsedFeed, String> {
 /// 依次跳过 UTF-8 BOM、空白、`<?xml ... ?>` 声明 / 处理指令、`<!-- ... -->` 注释与
 /// `<!DOCTYPE ...>`，然后读取首个元素的标签名。仅用于"分派给哪个解析器"的粗判，
 /// 不做完整 XML 校验——真正的合法性由两个解析库各自保证。
-///
-/// # 参数
-/// * `content` - Feed 原始 XML 文本
-///
-/// # 返回值
-/// 根元素名（小写）；空文档 / 非 `<` 开头 / 畸形而无法定位时返回 `None`
 fn detect_xml_root(content: &str) -> Option<String> {
     let bytes = content.as_bytes();
     let mut i = if content.starts_with('\u{feff}') { 3 } else { 0 };
@@ -708,12 +598,6 @@ fn detect_xml_root(content: &str) -> Option<String> {
 ///
 /// 使用 `rss` crate 读取 `<channel>`，逐条把 `<item>` 映射为 [`ParsedItem`]。
 /// 各字段都做了缺省兜底，单个条目的字段缺失不会导致整篇 Feed 解析失败。
-///
-/// # 参数
-/// * `content` - Feed 原始 XML 文本
-///
-/// # 返回值
-/// 解析后的 Feed 数据；文档结构非法时返回错误
 fn parse_rss_feed(content: &str) -> Result<ParsedFeed, String> {
     let channel = rss::Channel::read_from(Cursor::new(content))
         .map_err(|e| format!("RSS 解析失败: {}", e))?;
@@ -803,12 +687,6 @@ fn parse_rss_feed(content: &str) -> Result<ParsedFeed, String> {
 /// - 时间：优先 `published()`，兜底 `updated()`
 /// - enclosure：`<link rel="enclosure">` 的 href；mime 取 link 的 `type`，
 ///   缺省时按 URL 扩展名兜底（与 RSS 路径行为一致）
-///
-/// # 参数
-/// * `content` - Feed 原始 XML 文本
-///
-/// # 返回值
-/// 解析后的 Feed 数据；文档结构非法时返回错误
 fn parse_atom_feed(content: &str) -> Result<ParsedFeed, String> {
     let feed = atom_syndication::Feed::read_from(Cursor::new(content))
         .map_err(|e| format!("Atom 解析失败: {}", e))?;
@@ -909,12 +787,6 @@ fn parse_atom_feed(content: &str) -> Result<ParsedFeed, String> {
 /// `content_html`、回退 `summary`，时间优先 `date_published`、回退 `date_modified`。
 ///
 /// `items` 缺失或类型不符时不报错，返回空条目列表——视为"源当前无内容"。
-///
-/// # 参数
-/// * `content` - Feed 原始 JSON 文本
-///
-/// # 返回值
-/// 解析后的 Feed 数据；JSON 语法错误时返回错误信息
 fn parse_json_feed(content: &str) -> Result<ParsedFeed, String> {
     let data: serde_json::Value =
         serde_json::from_str(content).map_err(|e| format!("JSON 解析失败: {}", e))?;
@@ -1035,12 +907,6 @@ fn parse_json_feed(content: &str) -> Result<ParsedFeed, String> {
 /// Feed 里的时间格式极不统一，故按命中率从高到低依次尝试 RFC 2822（RSS 规定格式）、
 /// RFC 3339 / ISO 8601、两种常见的无时区写法，最后退到纯日期。
 /// 全部失败时返回当前时间：宁可时间不准，也不要丢掉这条文章。
-///
-/// # 参数
-/// * `s` - 待解析的日期字符串
-///
-/// # 返回值
-/// UTC 时区的时间；无法识别时返回当前时间
 fn parse_date(s: &str) -> DateTime<Utc> {
     // 尝试多种日期格式
     if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(s) {
@@ -1090,16 +956,6 @@ fn parse_date(s: &str) -> DateTime<Utc> {
 /// 若不剥离，前端即便用 `max-width:100%` 也会被固有像素尺寸撑破布局、产生横向滚动条。
 /// 因此在清洗时通过 `attribute_filter` 直接丢弃 `img` 的 `width` / `height`，
 /// 让图片在前端只受 CSS 约束（自适应容器宽度、等比缩放），既美观又不会溢出。
-///
-/// # 参数
-/// * `html` - 待清洗的 HTML 片段
-///
-/// # 返回值
-/// 清洗后的安全 HTML 字符串
-///
-/// 可见性标注为 `pub(crate)`：除本模块入库清洗外，[`crate::ai`] 的翻译链路
-/// 也需要把模型返回的 HTML 译文做同样的安全清洗（保留标签结构、剥离脚本），
-/// 因此提升为模块间共享，避免逻辑重复。
 pub(crate) fn sanitize_html(html: &str) -> String {
     Builder::default()
         // 放行 <video> / <source>（Twitter 源的原生视频直链，见函数文档）。
@@ -1135,12 +991,6 @@ pub(crate) fn sanitize_html(html: &str) -> String {
 /// 比对，因此 `https://video.twimg.com@evil.com/`（userinfo 欺骗）、
 /// `https://video.twimg.com.evil.com/`（子域绕过）、`https://VIDEO.TWIMG.COM./x`
 /// （大小写 / 尾点 FQDN）等变体都会解析出不同主机名而被拒绝。
-///
-/// # 参数
-/// * `value` - `<video>` / `<source>` 的 `src` 属性原值
-///
-/// # 返回值
-/// 受信返回 `true`；不可解析或主机名不符返回 `false`
 fn is_trusted_twimg_video_src(value: &str) -> bool {
     match url::Url::parse(value.trim()) {
         Ok(u) => u.scheme() == "https" && u.host_str() == Some("video.twimg.com"),
@@ -1155,18 +1005,6 @@ fn is_trusted_twimg_video_src(value: &str) -> bool {
 /// [`Article::batch_insert`] 内部完成（`INSERT OR IGNORE` + 单次最多 30 条）。
 /// 入库前会一次性加载启用中的过滤规则与源的文件夹，
 /// 供 [`Article::batch_insert`] 对**新建**文章求值并施加动作（规则引擎）。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `feed_id` - 订阅源 ID
-/// * `feed_name` - 订阅源名称（供 `field=feed` 的规则匹配）
-/// * `items` - 解析后的文章列表
-///
-/// # 返回值
-/// 新插入的文章数量（已存在于库中的条目不计入）
-///
-/// # 错误
-/// 数据库写入失败时返回错误信息
 pub async fn store_items(
     pool: &SqlitePool,
     feed_id: i64,

@@ -151,14 +151,6 @@ const BROWSER_ERROR_NEEDLES: [&str; 5] = [
 
 /// 判断一个非 2xx 响应是不是「路由级」故障
 ///
-/// # 参数
-/// * `status` - HTTP 状态码
-/// * `body` - 响应体（仅在非 2xx 时读取）
-///
-/// # 返回值
-/// 命中浏览器特征串 → [`RouteFailure::BrowserRequired`]；
-/// 404 → [`RouteFailure::NotFound`]；其余一律 [`ProbeOutcome::Unreachable`]。
-///
 /// # 为什么靠 body 特征串判定
 /// RSSHub 对「路由内部抛异常」（含 Chromium 启动失败）和「实例自身故障」都回 503，
 /// 状态码本身分不开这两件事。唯一能区分的是响应体：puppeteer / playwright 的启动失败
@@ -177,12 +169,6 @@ fn classify_error_response(status: u16, body: &str) -> ProbeOutcome {
 }
 
 /// 汇总一轮探测：所有候选是否给出了**同一个**明确的路由级拒绝
-///
-/// # 参数
-/// * `outcomes` - 每个候选的探测结果，按候选顺序
-///
-/// # 返回值
-/// 全部为 [`ProbeOutcome::RouteFailed`] 且理由一致时返回该理由，否则 `None`。
 ///
 /// # 为什么要"全部且一致"
 /// 只要有一个实例没答上来（超时 / 断网），就不能断言"这条路由到哪儿都跑不了"；
@@ -204,12 +190,6 @@ fn unanimous_failure(outcomes: &[ProbeOutcome]) -> Option<RouteFailure> {
 }
 
 /// 解析 RSSHub 错误页，提取「实例自己抓上游失败」的信息
-///
-/// # 参数
-/// * `body` - 非 2xx 响应的正文（HTML 错误页）
-///
-/// # 返回值
-/// 认得出错误页格式并定位到上游地址时返回 [`UpstreamFailure`]，否则 `None`
 ///
 /// # 为什么值得单独解析
 /// RSSHub 的 503 有两种完全不同的处境：**实例自身故障**，或**实例活着但它去抓
@@ -282,13 +262,6 @@ pub struct UpstreamFailure {
 
 /// 在 [`unanimous_failure`] 之上，再判断这个一致结论是否足以拦住用户
 ///
-/// # 参数
-/// * `outcomes` - 已探测候选的结果
-/// * `budget_exhausted` - 是否因 [`TOTAL_BUDGET`] 耗尽而提前结束探测
-///
-/// # 返回值
-/// 可以据此拒绝时返回理由，否则 `None`。
-///
 /// # 为什么预算耗尽只放行"缺浏览器"
 /// 预算耗尽意味着还有候选没探过。**缺浏览器是所有公共实例的共性**——它们都不装
 /// Chromium，没探到的实例不会给出不同答案，所以结论仍然可靠；而**"路由不存在"
@@ -341,12 +314,6 @@ fn cache_slot() -> &'static Mutex<Option<CacheEntry>> {
 
 /// 规范化实例地址：去首尾空白与尾部斜杠
 ///
-/// # 参数
-/// * `instance` - 原始实例地址，可能带尾斜杠或空白（用户在设置里手输）
-///
-/// # 返回值
-/// 规范化后的地址；输入无有效内容时返回空串
-///
 /// # 说明
 /// 对 `crate::lib` 公开：`normalize_feed_url` 写回设置前需要用它判断
 /// "探测结果是否真的与当前设置不同"，避免每次添加都白写一次库。
@@ -355,14 +322,6 @@ pub fn normalize_instance(instance: &str) -> String {
 }
 
 /// 列出本次可用的 RSSHub 实例，按优先级排列
-///
-/// # 参数
-/// * `configured` - 设置项 `rsshub_base_url` 的值（可为空）
-///
-/// # 返回值
-/// 去重后的实例地址列表。用户配置的实例排在最前（体现"用户指定优先"），
-/// 其后是 [`DEFAULT_INSTANCE`] 与 [`FALLBACK_INSTANCES`]。
-/// 配置为空或与内置实例重复时，结果即内置清单本身。
 ///
 /// # 为什么不允许返回空列表
 /// 调用方需要"至少有一个实例可拼"。把 [`DEFAULT_INSTANCE`] 无条件纳入，
@@ -386,12 +345,6 @@ pub fn candidate_instances(configured: &str) -> Vec<String> {
 }
 
 /// 提取 URL 的主机名（小写、去 `www.`、去 userinfo 与端口）
-///
-/// # 参数
-/// * `url` - 任意 http(s) URL；不是完整 URL 时按"整串就是主机"处理
-///
-/// # 返回值
-/// 主机名；无法解析出非空主机时返回 `None`
 pub fn host_of(url: &str) -> Option<String> {
     let (host, _) = split_host_path(url);
     if host.is_empty() {
@@ -402,14 +355,6 @@ pub fn host_of(url: &str) -> Option<String> {
 }
 
 /// 把 URL 拆成"主机名"与"路径"两段
-///
-/// # 参数
-/// * `url` - 任意 http(s) URL，或裸主机名
-///
-/// # 返回值
-/// `(主机名, 路径)`。主机名已去 userinfo、端口与 `www.` 前缀并转小写；
-/// 路径保留首个 `/`（无路径时为空串），且**不含** query 与 fragment——
-/// 调用方只关心路径上的路由段，查询参数对"来源判定"没有意义。
 ///
 /// # 为什么不用 `url` crate
 /// 该函数也要处理"用户在设置里填的实例前缀"这种可能缺协议头的字符串，
@@ -435,13 +380,6 @@ pub fn split_host_path(url: &str) -> (String, String) {
 
 /// 判断一个主机名是否属于 RSSHub 实例
 ///
-/// # 参数
-/// * `host` - 待判定的主机名（大小写不敏感）
-/// * `configured` - 设置项 `rsshub_base_url` 的值，用于纳入手工配置的私有/自建实例
-///
-/// # 返回值
-/// 属于 RSSHub 实例返回 `true`
-///
 /// # 判定规则
 /// 1. 精确命中 [`candidate_instances`] 中的实例主机名（含用户自定义实例）；
 /// 2. 或以 `rsshub.` 开头且**总段数不超过 3**。
@@ -466,12 +404,6 @@ pub fn is_rsshub_host(host: &str, configured: &str) -> bool {
 }
 
 /// 只凭主机名判断「这看起来是 RSSHub 实例」——不依赖设置项
-///
-/// # 参数
-/// * `host` - 待判定的主机名（大小写不敏感）
-///
-/// # 返回值
-/// 像是 RSSHub 实例返回 `true`
 ///
 /// # 与 [`is_rsshub_host`] 的分工
 /// `is_rsshub_host` 需要 `configured` 才能认出用户自建的实例，但它只能在有数据库
@@ -500,12 +432,6 @@ pub fn looks_like_rsshub_host(host: &str) -> bool {
 }
 
 /// 列出全部候选实例的主机名（小写）
-///
-/// # 参数
-/// * `configured` - 设置项 `rsshub_base_url` 的值（可为空）
-///
-/// # 返回值
-/// 候选实例的主机名列表，供 [`is_rsshub_host`] 做精确匹配
 pub fn instance_hosts(configured: &str) -> Vec<String> {
     candidate_instances(configured)
         .iter()
@@ -517,15 +443,6 @@ pub fn instance_hosts(configured: &str) -> Vec<String> {
 ///
 /// 发一次 GET 到 `{instance}{route}`，只读响应状态码、不读 body——
 /// 本函数只关心"这个实例现在能不能服务这条路由"，正文由后续正式抓取负责。
-///
-/// # 参数
-/// * `instance` - 实例地址（无尾斜杠），如 `https://rsshub.app`
-/// * `route` - 以 `/` 开头的路由，如 `/anthropic/research`
-///
-/// # 返回值
-/// 2xx → [`ProbeOutcome::Served`]；
-/// 非 2xx 且能认出是路由级故障 → [`ProbeOutcome::RouteFailed`]（理由见 [`classify_error_response`]）；
-/// 超时 / 连接失败 / 认不出的错误 → [`ProbeOutcome::Unreachable`]。
 ///
 /// # 为什么成功时不读 body
 /// 探测只需要知道"能用"，成功分支把整份 feed 拉下来纯属浪费；只有失败时才读，
@@ -559,25 +476,6 @@ pub async fn probe(instance: &str, route: &str) -> ProbeOutcome {
     classify_error_response(code, &body)
 }
 
-/// 选取可用于指定路由的 RSSHub 实例
-///
-/// # 参数
-/// * `configured` - 设置项 `rsshub_base_url` 的值（可为空）
-/// * `route` - 以 `/` 开头的 RSSHub 路由
-///
-/// # 返回值
-/// 顺序为：命中缓存 → 按 [`candidate_instances`] 顺序探测出的第一个可用实例 →
-/// 全部失败时的首个候选实例。前两种为 `Ok`，第三种见下。
-///
-/// 当**每个候都明确回答"这条路由跑不了"且理由一致**时返回 `Err`，内容是可以直接
-/// 显示给用户的原因说明。这是本模块唯一会给"添加订阅"制造失败的分支，
-/// 因为那类问题换任何实例都一样，让订阅落库只会变成一个永远抓不到内容的空源。
-///
-/// # 副作用
-/// - 会发起最多"候选数"次网络探测（受 [`TOTAL_BUDGET`] 约束）；
-/// - 结果写入进程内缓存，供后续调用复用。**失败（`Err`）不写缓存**：
-///   路由级故障与具体路由绑定，而缓存键里的 `configured` 是全局共享的，
-///   写进去会连带污染其它路由的实例选择。
 pub async fn resolve(configured: &str, route: &str) -> Result<String, String> {
     let candidates = candidate_instances(configured);
     // 候选列表保证非空（DEFAULT_INSTANCE 恒定纳入），无需再处理 None
@@ -625,14 +523,6 @@ pub async fn resolve(configured: &str, route: &str) -> Result<String, String> {
 /// 而旧实现会把它原样放过：订阅静默落库、之后永远抓不到内容。
 /// 偏偏"直接粘官网示例里的完整地址"是最常见的添加方式，这道检查必须覆盖到。
 ///
-/// # 参数
-/// * `url` - 用户输入的完整 http(s) 地址
-/// * `configured` - 设置项 `rsshub_base_url` 的值（用于识别用户自己的实例）
-///
-/// # 返回值
-/// 该实例明确拒绝这条路由时返回原因说明（可直接显示给用户）；
-/// 不是 RSSHub 实例、探测不通、或探测成功时一律 `Ok(())`——保持原有的宽容语义。
-///
 /// # 为什么只探测 URL 里那一个实例
 /// 用户指定了实例，就按这个实例的答复办事。遍历候选会引入"某个镜像能跑"的误导，
 /// 而用户粘的地址根本不会指向那个镜像。代价是每次这类添加多一次探测（通常几百毫秒）。
@@ -668,9 +558,6 @@ fn unavailable_slot() -> &'static Mutex<Vec<(String, Instant)>> {
 
 /// 记录某实例主机当前不可用
 ///
-/// # 参数
-/// * `host` - 实例主机名（大小写不敏感）
-///
 /// # 说明
 /// 写入时顺带清理过期项：这张表只用于短期降噪，没有保留历史的必要。
 /// 锁中毒时取回内部值继续用——记不上一条冷却记录只会让下次多探一次，
@@ -689,13 +576,6 @@ pub fn mark_host_unavailable(host: &str) {
     }
 }
 
-/// 判断某实例主机是否处于"不可用"冷却期
-///
-/// # 参数
-/// * `host` - 实例主机名（大小写不敏感）
-///
-/// # 返回值
-/// 仍在 [`UNAVAILABLE_TTL`] 内返回 `true`
 fn host_is_cooling(host: &str) -> bool {
     let host = host.trim().to_lowercase();
     let guard = unavailable_slot()
@@ -713,15 +593,6 @@ fn host_is_cooling(host: &str) -> bool {
 /// 下线后，挂在它下面的每个源都永久失败，用户唯一的自救方式是删掉重加。
 /// 本函数让抓取链路能把源自己搬到一个还活着的实例上，从此源不再被某个主机钉死。
 ///
-/// # 参数
-/// * `url` - 订阅源里存的完整地址
-/// * `configured` - 设置项 `rsshub_base_url` 的值（用于认出用户自建实例）
-///
-/// # 返回值
-/// - `Ok(Some(new_url))`：换到了可用实例，且拼出的地址与原地址不同
-/// - `Ok(None)`：不需要或无法迁移（不是 RSSHub 地址 / 没有路由 / 候选都在冷却期）
-/// - `Err(reason)`：候选都试过仍拿不到内容，`reason` 可直接展示给用户
-///
 /// # 与 [`resolve`] 的分工
 /// `resolve` 服务"添加订阅时选实例"，会写自己那份缓存。这里**不碰那份缓存**：
 /// 迁移是失败后的补救动作，把补救结论写进缓存会让后续添加误以为那条路由可用。
@@ -738,11 +609,6 @@ pub async fn relocate(url: &str, configured: &str) -> Result<Option<String>, Str
 /// 单独拆出来是为了可测。迁移会**自动改写用户存的地址**，属于本模块风险最高的动作，
 /// 只靠纯函数覆盖不到"到底有没有挑中那个真能返回内容的实例"——测试需要能塞进
 /// 两个假实例，而 `candidate_instances` 返回的是写死的公网清单。
-///
-/// # 参数
-/// * `url` - 订阅源里存的完整地址
-/// * `configured` - 设置项 `rsshub_base_url`（仅用于认定"这确实是 RSSHub 地址"）
-/// * `candidates` - 按优先级排好的候选实例
 async fn relocate_among(
     url: &str,
     configured: &str,
@@ -800,12 +666,6 @@ async fn relocate_among(
 
 /// 取 URL 的 `协议://主机[:端口]` 前缀
 ///
-/// # 参数
-/// * `url` - 形如 `https://host:port/a/b?c=1` 的完整地址
-///
-/// # 返回值
-/// 实例地址形态的前缀；缺协议头时返回 `None`
-///
 /// # 用途
 /// 迁移成功后要把新实例写回设置项 `rsshub_base_url`（与添加订阅时的行为一致），
 /// 而手里只有一个完整 URL，得把路由部分剥掉。
@@ -814,27 +674,12 @@ pub fn origin_of(url: &str) -> Option<String> {
 }
 
 /// 把 URL 拆成 `(origin, path+query)` 两段
-///
-/// # 参数
-/// * `url` - 形如 `https://host:port/a/b?c=1` 的完整地址
-///
-/// # 返回值
-/// `origin` 为 `协议://主机[:端口]`，`route` 为其后的部分原样保留
-/// （含查询串，以便探测的就是用户真正给定的那个地址）；缺协议头时返回 `None`。
 fn split_origin_path(url: &str) -> Option<(String, String)> {
     let (scheme, rest) = url.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     Some((format!("{}://{}", scheme, &rest[..end]), rest[end..].to_string()))
 }
 
-/// 读取缓存的解析结果
-///
-/// # 参数
-/// * `configured` - 当前设置项 `rsshub_base_url` 的值（须与写入缓存时一致）
-/// * `route` - 本次要探测的路由（须与写入缓存时一致）
-///
-/// # 返回值
-/// 缓存命中且未过期时返回实例地址，否则 `None`
 fn cached(configured: &str, route: &str) -> Option<String> {
     let guard = cache_slot().lock().ok()?;
     let entry = guard.as_ref()?;
@@ -852,13 +697,6 @@ fn cached(configured: &str, route: &str) -> Option<String> {
     Some(entry.resolved.clone())
 }
 
-/// 写入解析结果缓存
-///
-/// # 参数
-/// * `configured` - 当前的设置项值（作为缓存键的一部分）
-/// * `route` - 本次探测的路由（作为缓存键的一部分）
-/// * `resolved` - 选中的实例地址
-/// * `fallback` - 是否为"全部失败后的兜底值"（决定 TTL 长短）
 fn store_cache(configured: &str, route: &str, resolved: &str, fallback: bool) {
     if let Ok(mut guard) = cache_slot().lock() {
         *guard = Some(CacheEntry {
@@ -1022,10 +860,6 @@ mod tests {
     ///
     /// 按请求路径给出不同的状态码与响应体，用来验证「同样是非 2xx，
     /// 响应体不同则判定结果必须不同」这条核心分界。
-    ///
-    /// # 返回值
-    /// 实例 origin（`http://127.0.0.1:端口`），同时也可当作 `configured` 传入——
-    /// 这样 [`is_rsshub_host`] 会把它认作"用户自己的实例"。
     async fn spawn_fake_instance() -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

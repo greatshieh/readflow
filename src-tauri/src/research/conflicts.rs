@@ -112,19 +112,6 @@ fn relative_gap(a: f64, b: f64) -> f64 {
     (a - b).abs() / denom * 100.0
 }
 
-/// 检测数据冲突
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `days` - 只看最近 N 天入库的财务数据（1–3650）
-/// * `min_gap_pct` - 相对差阈值（百分比，0–100）
-/// * `limit` - 最多返回多少处冲突
-///
-/// # 返回值
-/// 按相对差从大到小的冲突列表。同一 `article_id` 的重复抽取只算一个来源。
-///
-/// # 错误
-/// 查询失败时返回错误信息
 pub async fn detect(
     pool: &SqlitePool,
     days: i64,
@@ -250,13 +237,6 @@ pub async fn detect(
 }
 
 /// 把冲突渲染成一段 markdown（覆盖档案用）
-///
-/// # 参数
-/// * `entity_id` - 只取该实体的冲突
-/// * `conflicts` - [`detect`] 的结果
-///
-/// # 返回值
-/// 无冲突时返回空串（调用方据此决定是否加这一节，避免出现空标题）
 pub fn render_section(entity_id: i64, conflicts: &[MetricConflict]) -> String {
     let mine: Vec<&MetricConflict> = conflicts
         .iter()

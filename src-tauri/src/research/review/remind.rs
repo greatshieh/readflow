@@ -104,15 +104,6 @@ async fn reminder_enabled(pool: &SqlitePool) -> bool {
 /// - B 区（结构有偏）：只收含 `high` 级命中的。`mid` / `low` 留在页面上看，
 ///   但不值得把人从别的应用里拽出来——周节律的通知预算只有一条，
 ///   用在中等级问题上，高危问题就会被稀释。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 去重后的候选集合（按论点 ID 升序，便于测试与日志比对）
-///
-/// # 错误
-/// 读取复盘数据或提醒记录失败
 pub async fn candidates(pool: &SqlitePool) -> Result<RemindBatch, String> {
     let ov = overview(pool).await?;
 
@@ -185,15 +176,6 @@ fn has_high_hit(card: &ReviewCard) -> bool {
 /// （窗口聚焦 / 总开关关闭 / 无桌面环境），这属于"没发出去但已消费掉本周窗口"，
 /// 是可接受的（用户正盯着应用，页面本身就是提醒）；反过来先发后落库则可能
 /// 通知发了、时间戳没写，下一分钟又提醒一次。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// [`RemindOutcome`]：关闭 / 无料 / 已发（含条数明细）
-///
-/// # 错误
-/// 读取候选或写入提醒记录失败
 pub async fn notify_review(pool: &SqlitePool) -> Result<RemindOutcome, String> {
     // 开关判断放在最前：关掉时连候选都不查，也**不动时间戳**。
     // 若关了开关还写时间戳，等于白吃掉一周窗口——用户重新打开开关后
@@ -241,15 +223,6 @@ fn remind_body(batch: &RemindBatch) -> String {
 }
 
 /// 自动化任务执行器（被 [`crate::research::run_task_once`] 调用）
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// - 关闭：`Success("复盘提醒已关闭")`——这不是失败，别在任务健康度里标红；
-/// - 无料：`Success("本期无需复盘")`；
-/// - 已发：`Success("已提醒 N 条待复查判断")`；
-/// - 出错：`Failed`。
 pub async fn run_review_task(pool: &SqlitePool) -> TaskOutcome {
     match notify_review(pool).await {
         Ok(RemindOutcome::Disabled) => TaskOutcome::Success("复盘提醒已关闭".into()),

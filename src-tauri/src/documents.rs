@@ -461,12 +461,6 @@ pub async fn read_bytes(
 ///
 /// 只打开存储目录内的副本，不碰用户的原文件：这样"在应用里打开一份 docx"
 /// 不会因为用户后来挪动或改名了源文件而失效。
-///
-/// # 参数
-/// * `id` - 文档库行 id
-///
-/// # 错误
-/// 文档不存在、副本已被手动清理、系统没有可用的打开方式
 pub async fn open_with_system(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
@@ -631,10 +625,6 @@ pub async fn annotation_delete(pool: &SqlitePool, id: i64) -> Result<(), String>
 /// 文件在应用外被改名 / 移动时，索引会新增一行、删除一行。批注挂在 `note_id` 上，
 /// 不搬就等于静默丢失——用户在 Obsidian 里整理一次目录，高亮全没了，而且没有任何
 /// 提示。这里按 frontmatter 的 `readflow_id` 认亲（见 `notes::scan`）。
-///
-/// # 参数
-/// * `old_id` - 旧笔记行 id
-/// * `new_id` - 新笔记行 id
 pub async fn rebind_annotations(
     pool: &SqlitePool,
     old_id: i64,

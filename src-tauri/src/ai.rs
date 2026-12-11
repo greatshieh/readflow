@@ -66,11 +66,6 @@ static CLIENT: crate::net::ClientSlot = crate::net::ClientSlot::new();
 
 /// 取共享的 AI HTTP 客户端（首次调用时构建，代理变更后自动重建）
 ///
-/// # 返回值
-/// 带超时配置的客户端。构建失败时退化为不带超时的默认客户端并打印日志——
-/// 构建失败只可能源于不合法的 TLS 后端配置，此时任何请求都会立刻失败并回传可读错误，
-/// 不值得为此让所有 AI 命令都改成 `Result` 返回。
-///
 /// # 为什么复用 `net` 而不在本模块自己建
 /// 代理配置只有一处真源（`net::proxy_url`）。AI 请求若绕过它，用户会遇到
 /// "订阅能抓、摘要报错"这种半通不通的状态，比两边都不通更难理解。
@@ -85,16 +80,6 @@ pub(crate) fn client() -> Client {
 /// 会在解析成 `String` 的过程中把它们丢掉。但 HTTP 层不能因此出现第二份实现：
 /// 凭据怎么传、状态码怎么校验、代理与超时怎么取，都只能有一处真源。
 /// 所以这里只做"发出去、校验状态、拿回 JSON"，结构解析交给调用方。
-///
-/// # 参数
-/// * `provider` - 提供商配置（端点、密钥、模型名由调用方写进 body）
-/// * `body` - 完整请求体（含 model / messages / tools / stream）
-///
-/// # 返回值
-/// 服务端响应体反序列化后的 JSON
-///
-/// # 错误
-/// 网络不可达、HTTP 非 2xx、响应体不是合法 JSON 时返回可读错误
 pub(crate) async fn post_chat_raw(
     provider: &AIProvider,
     body: &serde_json::Value,
@@ -261,22 +246,6 @@ pub struct AIProvider {
 /// 与内置默认相比，差别只在 prompt 由调用方传入而非写死在模块里：
 /// 这样 Feed 级别的"配方系统"才能在不修改 ai.rs 内部默认行为的前提下，
 /// 为特定订阅源注入个性化指令。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-/// * `provider` - AI 提供商配置
-/// * `custom_prompt` - 调用方已组装好的完整 prompt（含指令 + 正文）
-/// * `on_delta` - 流式增量回调
-///
-/// # 返回值
-/// 生成的摘要文本（已写回数据库）
-///
-/// # 错误
-/// - `Article not found`：文章不存在
-/// - 网络不可达 / DNS 失败 / 连接被拒等 reqwest 错误
-/// - 响应体不符合 [`ChatResponse`] / [`StreamChunk`] 结构时的反序列化错误
-/// - 回写数据库的 sqlx 错误
 pub async fn generate_summary_custom(
     pool: &SqlitePool,
     article_id: i64,
@@ -310,25 +279,6 @@ pub async fn generate_summary_custom(
 /// 翻译文章内容
 ///
 /// 读取文章原文，交由大模型翻译成目标语言，并把译文写回数据库。
-///
-/// # 副作用
-/// 成功后会执行 `UPDATE articles SET has_ai_translation = 1, ai_translation = ?, ai_model = ?`。
-/// 注意 `ai_model` 是与摘要共用的列，因此摘要与翻译由不同模型完成时，
-/// 该列最终记录的是后一次调用的模型。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `article_id` - 文章 ID
-/// * `provider` - AI 提供商配置
-/// * `target_language` - 目标语言（自然语言串，例如 "中文"，会被直接填入 prompt）
-/// * `on_delta` - 流式增量回调；译文通常很长，这条链路的流式收益最大
-///
-/// # 返回值
-/// 模型生成的译文全文（已消毒）
-///
-/// # 错误
-/// - `Article not found`：文章不存在
-/// - 网络层错误、响应反序列化错误、回写数据库错误（与摘要链路同一套错误面）
 pub async fn translate_article(
     pool: &SqlitePool,
     article_id: i64,
@@ -409,12 +359,6 @@ pub async fn translate_article(
 /// 真正的请求地址需要拼上 `/chat/completions`。本函数做两件事：
 /// 1. 去掉末尾多余的斜杠，避免拼出 `//`；
 /// 2. 若已带有 `/chat/completions` 则原样返回（兼容用户直接粘贴完整地址的情况）。
-///
-/// # 参数
-/// * `base` - 用户配置的 Base URL
-///
-/// # 返回值
-/// 可直接用于 `client.post()` 的完整端点字符串
 fn build_endpoint(base: &str) -> String {
     let base = base.trim_end_matches('/');
     if base.ends_with("/chat/completions") {
@@ -518,17 +462,6 @@ impl SseParser {
         Self::default()
     }
 
-    /// 喂入一段原始字节，返回本次新增的正文
-    ///
-    /// # 参数
-    /// * `chunk` - 本次从响应体读到的原始字节（可能是半行、整行，乃至多个事件）
-    ///
-    /// # 返回值
-    /// 本次新解析出的正文增量；无新增（心跳、注释行、空 delta 帧）时为空串
-    ///
-    /// # 错误
-    /// `data:` 行不是合法 JSON 时返回解析错误——宁可明确失败，也不要把协议异常
-    /// 静默吞掉，让用户拿到一段缺字的译文却看不出哪里出了问题
     fn push(&mut self, chunk: &[u8]) -> Result<String, String> {
         if self.done {
             return Ok(String::new());
@@ -590,25 +523,6 @@ impl SseParser {
 /// 2. **增量合并**：攒够 [`DELTA_FLUSH_CHARS`] 个字符才回调一次，流结束时冲刷残余。
 /// 3. **空结果即失败**：`trim()` 后为空一律返回 `Err`，交由调用方决定不落库。
 ///    这条与既有铁律一致——把空文本写成"已生成"，会让该文章的功能永久失效。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置（端点、密钥、模型）
-/// * `messages` - 完整对话消息数组，按时间顺序排列（末条应为待回答的 `user` 消息）
-/// * `temperature` - 采样温度；`None` 时不携带该字段（服务端默认）
-/// * `on_delta` - 增量回调；不需要中间态时传空闭包
-/// * `request_id` - 取消标记的键；`Some` 时每个数据块到达后都检查一次
-///   [`CANCELLED`] 登记，命中即中断请求。仅支持真取消的链路（文章追问）传
-///   `Some`，其余单轮链路传 `None`——整包 JSON 路径与传 `None` 时均不可取消。
-///
-/// # 返回值
-/// 模型生成的完整文本（已去除首尾空白）
-///
-/// # 错误
-/// - 网络不可达 / DNS 失败 / 连接被拒等 reqwest 错误
-/// - HTTP 状态非 2xx（如密钥失效、额度用尽、模型名错误）
-/// - 响应不符合 OpenAI 兼容结构（整包或 SSE 帧）时的反序列化错误
-/// - 返回内容为空
-/// - 被取消时返回 [`CANCELLED_MSG`]
 pub async fn chat_with_messages(
     provider: &AIProvider,
     messages: &[Message],
@@ -725,11 +639,6 @@ pub async fn chat_with_messages(
 /// [`chat_with_messages`] 是全模块唯一的 HTTP 出口（摘要 / 翻译 / 简报 / 提取 /
 /// 追问全部经过它），在这里记一笔就不会漏场景，也不用每个调用方各自记账。
 /// 研究 Agent 走自己的 `agent/llm.rs`，它的用量已经记在 `agent_traces`。
-///
-/// # 参数
-/// * `scene` - 场景标签（中文，直接显示在设置页）
-/// * `model` - 模型名，便于换模型后对比
-/// * `usage` - 服务商返回的用量；`None` 时不记行
 async fn record_usage(scene: &str, model: &str, usage: Option<Usage>) {
     let Some(u) = usage else { return };
     let Ok(pool) = crate::db_pool().await else {
@@ -751,18 +660,6 @@ async fn record_usage(scene: &str, model: &str, usage: Option<Usage>) {
 /// 把一段完整提示词包装成单条 `user` 消息后委托给 [`chat_with_messages`]。
 /// 摘要 / 翻译 / 简报 / 提取这些"一问一答"场景继续走这里，从而与多轮追问共用
 /// 同一条 HTTP 出口——凭据传递、状态码校验、空结果判定仍然只有一份实现。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置（端点、密钥、模型）
-/// * `prompt` - 发送给模型的完整提示词
-/// * `temperature` - 采样温度；`None` 时不携带该字段（服务端默认）
-/// * `on_delta` - 增量回调；不需要中间态时传空闭包
-///
-/// # 返回值
-/// 模型生成的完整文本（已去除首尾空白）
-///
-/// # 错误
-/// 与 [`chat_with_messages`] 完全一致（网络错误 / 非 2xx / 反序列化失败 / 空结果）
 async fn chat_stream(
     provider: &AIProvider,
     prompt: &str,
@@ -784,13 +681,6 @@ async fn chat_stream(
 /// 刻意用字符而非字节计数：中文正文里一个汉字占 3 字节，按字节切会把最后一个字
 /// 劈成半个 UTF-8 序列，`&s[..n]` 会直接 panic。`chars().take()` 天然落在字符
 /// 边界上，是唯一安全且无需额外处理的写法。
-///
-/// # 参数
-/// * `text` - 原始文本
-/// * `max_chars` - 保留的最大字符数
-///
-/// # 返回值
-/// 元组 `(截断后的文本, 是否被截断)`；未超限时原样返回且第二项为 `false`
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> (String, bool) {
     if text.chars().count() <= max_chars {
         return (text.to_string(), false);
@@ -804,13 +694,6 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> (String, bool) {
 /// 这里把标题明确降为背景材料，并要求输出带事实/数字/因果的要点，
 /// 让没打开原文的人也能知道文章讲了什么。
 /// 纯函数：prompt 组装可单测，不必起数据库或发网络请求。
-///
-/// # 参数
-/// * `title` - 文章标题（仅作背景，不作为摘要素材）
-/// * `content` - 已剥标签的正文纯文本（可能为空）
-///
-/// # 返回值
-/// 可直接送模型的完整 prompt
 pub(crate) fn build_summary_prompt(title: &str, content: &str) -> String {
     let body = if content.trim().is_empty() {
         "（没有可用正文，无法生成内容摘要，请如实说明信息不足，不要依据标题猜测）"
@@ -877,12 +760,6 @@ const ROLE_INSTRUCTION: &str = "你是这篇文章的阅读助手，帮助读者
 ///
 /// 空段落（该文章没有命中实体 / 没有研究事件）**整段省略**，不写"（无）"这类占位
 /// 文本——那既会被模型当成一条真实信息，也白白占用 token。
-///
-/// # 参数
-/// * `ctx` - 上下文素材（标题 / 正文 / 命中实体 / 研究事件）
-///
-/// # 返回值
-/// 可直接作为 `system` 消息内容的提示词
 pub(crate) fn build_article_chat_prompt(ctx: &ArticleChatContext<'_>) -> String {
     let mut sections: Vec<String> = Vec::new();
 
@@ -924,12 +801,6 @@ pub(crate) fn build_article_chat_prompt(ctx: &ArticleChatContext<'_>) -> String 
 ///
 /// 实现说明：用简单的状态机逐字符扫描（遇到 `<` 进入标签态、遇到 `>` 退出），
 /// 不引入额外依赖；实体只解码最常见的几个，足以覆盖 RSS 正文场景。
-///
-/// # 参数
-/// * `html` - 原始 HTML 片段
-///
-/// # 返回值
-/// 去标签、去冗余空白后的纯文本
 pub(crate) fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
@@ -964,22 +835,6 @@ pub(crate) fn html_to_text(html: &str) -> String {
 /// [`chat_stream`] 的薄封装：入参是调用方自己组装好的 `prompt`，
 /// 适用于简报生成、问答、翻译扩展等场景。
 /// 本函数**不回写数据库**，仅返回模型生成的文本——调用方自行决定持久化策略。
-///
-/// # 参数
-/// * `pool` - 数据库连接池（目前未使用，保留以与 [`generate_summary_custom`] 签名对齐，
-///           未来可在 prompt 构建阶段读取历史对话或上下文时用到）
-/// * `provider` - AI 提供商配置（端点、密钥、模型）
-/// * `prompt` - 发送给模型的完整提示词
-///
-/// # 返回值
-/// 模型生成的文本内容（已去除首尾空白）
-///
-/// # 错误
-/// - 网络不可达 / DNS 失败 / 连接被拒等 reqwest 错误
-/// - HTTP 状态非 2xx（如密钥失效、额度用尽、模型名错误）
-/// - 响应体不符合 [`ChatResponse`]（整包）或 [`StreamChunk`]（SSE 帧）结构
-/// - 返回内容为空：调用方（如日报生成）无法区分"空内容"与"成功"，
-///   故一律按失败处理，避免把空结果当成有效产物继续下游流程
 pub async fn generate_chat(
     _pool: &SqlitePool,
     provider: &AIProvider,
@@ -997,22 +852,6 @@ pub async fn generate_chat(
 /// 与 [`generate_chat`] 的区别仅在可显式指定 `temperature`：
 /// 信息提取要求输出确定且格式稳定，传 0~0.1 可显著提升 JSON 遵从度；
 /// 摘要 / 翻译直接调用 [`chat_stream`] 并传 `None`（不携带温度字段，保持既有行为）。
-///
-/// # 参数
-/// * `provider` - AI 提供商配置
-/// * `prompt` - 完整提示词（任务约束 + 输入内容一体）
-/// * `temperature` - 采样温度；`None` 时不携带该字段（服务端默认）
-/// * `scene` - 用量记账的场景标签（起标题 / 指标提取 / 周期报告 …）
-///
-/// # 返回值
-/// 模型生成的文本内容（已去除首尾空白）
-///
-/// # 错误
-/// - 网络不可达 / DNS 失败 / 连接被拒等 reqwest 错误
-/// - HTTP 状态非 2xx
-/// - 响应体不符合 [`ChatResponse`]（整包）或 [`StreamChunk`]（SSE 帧）结构
-/// - 返回内容为空：结构化提取拿不到内容时应当走"这批失败"而非"提取到 0 条"，
-///   故按失败返回，交由调用方决定是否跳过该条
 pub async fn chat_completion(
     provider: &AIProvider,
     prompt: &str,
@@ -1029,16 +868,6 @@ pub async fn chat_completion(
 /// settings 是扁平的 key-value 结构（键前缀 `ai_{id}_url/key/model`），
 /// 逐项取值而非聚合查询：任一项缺失即刻短路，错误信息可精确定位缺哪一项。
 /// 摘要 / 翻译 / 研究提取三条链路共用，保证装配语义一致。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-/// * `provider_id` - 提供商标识（如 `agnes`、`deepseek`）
-///
-/// # 返回值
-/// 装配好的提供商配置
-///
-/// # 错误
-/// url / key / model 任一未配置时返回错误信息
 pub async fn load_provider(
     pool: &SqlitePool,
     provider_id: &str,
@@ -1070,12 +899,6 @@ mod tests {
     use super::*;
 
     /// 构造一条 SSE 增量帧（`data:` 行 + 空行分隔）
-    ///
-    /// # 参数
-    /// * `text` - 本帧携带的正文
-    ///
-    /// # 返回值
-    /// 可直接喂给 [`SseParser::push`] 的完整帧文本
     fn frame(text: &str) -> String {
         format!(
             "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\n",
@@ -1086,13 +909,6 @@ mod tests {
     /// 按给定字节位置把原始文本切成多段依次喂入，返回累积正文
     ///
     /// 切点可以落在多字节字符中间——这正是要验证的场景。
-    ///
-    /// # 参数
-    /// * `raw` - 完整 SSE 文本
-    /// * `cuts` - 字节切点（需递增且不超过 `raw.len()`）
-    ///
-    /// # 返回值
-    /// 各次 `push` 返回值的拼接
     fn feed_split(raw: &str, cuts: &[usize]) -> String {
         let mut parser = SseParser::new();
         let bytes = raw.as_bytes();
