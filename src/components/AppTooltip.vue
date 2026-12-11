@@ -27,7 +27,7 @@
   </Teleport>
 </template>
 
-<!-- 普通 <script> 块（非 setup）：Vue 会把它原样保留在**模块作用域**。
+<!-- 普通 <script> 块（非 setup）：Vue 会把它原样保留在模块作用域。
      浮层 id 的自增计数器必须放在这里。<script setup> 的顶层代码会被 SFC 编译器整体
      放进 setup()，即每个组件实例都会重新执行 → 计数器被重置为 0 → 所有实例的 tipId
      恒为 app-tooltip-1（重复 DOM id，aria-describedby 指向歧义）。放在本块中才是真正的
