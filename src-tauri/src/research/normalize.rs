@@ -36,7 +36,7 @@ use super::ExtractedEvent;
 /// "全表载入 + 内存遍历"——一篇文章抽 10 条事件就要把实体表整读 10 遍。实体量级是
 /// 个人订阅场景的百级，一次载入建索引后按 key 命中即可，同时批量内新建的实体也能
 /// 立刻被后续事件复用（无需回查数据库）。
-struct EntityIndex {
+pub(crate) struct EntityIndex {
     /// 小写名称或别名 → 实体在 `entities` 中的下标
     by_key: HashMap<String, usize>,
     /// 全部实体（保持数据库中 id 升序，保证命中顺序与原实现一致）
@@ -51,7 +51,7 @@ struct EntityIndex {
 }
 
 impl EntityIndex {
-    async fn load(pool: &SqlitePool) -> Result<Self, String> {
+    pub(crate) async fn load(pool: &SqlitePool) -> Result<Self, String> {
         let entities = Entity::list_all(pool).await?;
         let blocked: std::collections::HashSet<String> =
             Entity::blocked_keys(pool).await?.into_iter().collect();
@@ -144,8 +144,29 @@ struct EventExtras {
     period: String,
 }
 
+/// 单篇入口：自己载入实体索引再归一化
+///
+/// 批量抽取请走 [`normalize_and_store_events_with_index`]：索引的载入要把实体表
+/// 整读一遍并逐个解析别名 JSON，一批文章共用一份即可。
 pub async fn normalize_and_store_events(
     pool: &SqlitePool,
+    article_id: i64,
+    events: &[ExtractedEvent],
+    source_model: &str,
+    provider: Option<&ai::AIProvider>,
+) -> Result<u64, String> {
+    let mut index = EntityIndex::load(pool).await?;
+    normalize_and_store_events_with_index(pool, &mut index, article_id, events, source_model, provider)
+        .await
+}
+
+/// 复用已载入的实体索引归一化并入库
+///
+/// 索引在多篇之间共享：本批新建的实体会就地登记进索引，后续文章能立刻命中，
+/// 与"每篇重新载入"读到的结果一致（后者只是多读一遍库）。
+pub async fn normalize_and_store_events_with_index(
+    pool: &SqlitePool,
+    index: &mut EntityIndex,
     article_id: i64,
     events: &[ExtractedEvent],
     source_model: &str,
@@ -156,12 +177,11 @@ pub async fn normalize_and_store_events(
     // 但 `rows` 已跳过空 canonical 的事件导致两个数组错位——财务/情感被挂到错误事件上。
     // 改为在构建 `rows` 的同一循环里同步收集，用同一下标索引天然对齐。
     let mut extras: Vec<EventExtras> = Vec::with_capacity(events.len());
-    let mut index = EntityIndex::load(pool).await?;
 
     // 兜底命名解析：先问一次"这些没命中的名字是不是已有实体的另一种写法"，
     // 结果直接改写索引（命中的）与返回的初始别名/归属（新实体）。
     // 放在循环之前是必需的：判定要一次覆盖全篇，逐条问会把同一批名字重复提交。
-    let new_entity_hints = resolve_unknown_names(pool, provider, &mut index, events).await;
+    let new_entity_hints = resolve_unknown_names(pool, provider, index, events).await;
 
     for event in events {
         let canonical = event.canonical_name.trim();

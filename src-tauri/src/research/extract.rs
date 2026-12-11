@@ -622,6 +622,9 @@ pub async fn extract_batch(
     // 收集本批抽取出的全部事件：P0-D 强情感预警与 P1-F 实体规则预警都在
     // notify 侧按各自门槛二次筛选，这里只负责原样回传，避免重复往返查库
     let mut all_events: Vec<ExtractedEvent> = Vec::new();
+    // 归一化用的实体索引整批读一次：载入它要把实体表整读一遍并逐个解析别名 JSON，
+    // 每篇重建等于把这件事做 N 遍。本批新建的实体由索引就地登记，后续文章照样命中。
+    let mut entity_index = super::normalize::EntityIndex::load(pool).await?;
     for article_id in candidates {
         match extract_article(
             pool, article_id, provider, None, &effective, &known, &topic_block,
@@ -634,8 +637,9 @@ pub async fn extract_batch(
                 // "这篇文章属于哪个主题"仍然成立，不该跟着一起丢
                 attach_topics(pool, article_id, &outcome.topics).await;
                 // 入库失败只影响本篇：标记留在未置位状态，下一轮会重试
-                match super::normalize::normalize_and_store_events(
+                match super::normalize::normalize_and_store_events_with_index(
                     pool,
+                    &mut entity_index,
                     article_id,
                     &events,
                     &provider.model,
@@ -750,6 +754,8 @@ pub async fn reextract_entity(pool: &SqlitePool, entity_id: i64) -> Result<Strin
 
     let mut processed = 0usize;
     let mut total_events: u64 = 0;
+    // 与批量抽取同理：整批共用一份实体索引
+    let mut entity_index = super::normalize::EntityIndex::load(pool).await?;
     for article_id in article_ids {
         match extract_article(
             pool,
@@ -770,8 +776,9 @@ pub async fn reextract_entity(pool: &SqlitePool, entity_id: i64) -> Result<Strin
                 if events.is_empty() {
                     continue;
                 }
-                match super::normalize::normalize_and_store_events(
+                match super::normalize::normalize_and_store_events_with_index(
                     pool,
+                    &mut entity_index,
                     article_id,
                     &events,
                     &provider.model,
