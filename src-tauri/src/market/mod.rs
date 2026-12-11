@@ -513,24 +513,43 @@ pub async fn event_reactions(
     }
 
     // ③ 一次性取这些 symbol 的日线（升序：二分前提）
+    // 用窗口函数把"每只取最近 400 条"压成一条 SQL：逐 symbol 查是 N 次往返，
+    // 而时间线一次涉及十几只股票。
     let mut series: HashMap<String, (Vec<String>, Vec<f64>)> = HashMap::new();
-    for sym in symbols {
-        let qs = list_quotes(pool, sym, 400).await?;
-        if qs.is_empty() {
+    let symbol_list: Vec<&str> = symbols.iter().map(|s| s.as_str()).collect();
+    let placeholders = vec!["?"; symbol_list.len()].join(",");
+    let sql = format!(
+        "SELECT symbol, trade_date, close FROM (\
+           SELECT symbol, trade_date, close, \
+                  ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY trade_date DESC) AS rn \
+           FROM market_quotes WHERE symbol IN ({placeholders})\
+         ) WHERE rn <= 400"
+    );
+    let mut query = sqlx::query(&sql);
+    for sym in &symbol_list {
+        query = query.bind(*sym);
+    }
+    let rows = query
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut dated_by_symbol: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+    for r in rows {
+        let symbol: String = r.get("symbol");
+        let Some(d) = normalize_date(&r.get::<String, _>("trade_date")) else {
             continue;
-        }
-        let mut dated: Vec<(String, f64)> = qs
-            .into_iter()
-            .filter_map(|q| {
-                let d = normalize_date(&q.trade_date)?;
-                Some((d, q.close))
-            })
-            .collect();
-        // list_quotes 返回的是倒序（最新在前），这里翻成升序
+        };
+        dated_by_symbol
+            .entry(symbol)
+            .or_default()
+            .push((d, r.get::<f64, _>("close")));
+    }
+    for (sym, mut dated) in dated_by_symbol {
         dated.sort_by(|a, b| a.0.cmp(&b.0));
         let dates: Vec<String> = dated.iter().map(|(d, _)| d.clone()).collect();
         let closes: Vec<f64> = dated.iter().map(|(_, c)| *c).collect();
-        series.insert(sym.clone(), (dates, closes));
+        series.insert(sym, (dates, closes));
     }
 
     // ④ 逐事件计算

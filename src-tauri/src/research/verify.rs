@@ -24,7 +24,7 @@
 //! 拿不准时归入「未核实」并在报告头交代，不静默放过；但也不为了"看起来严格"而
 //! 把明显是日期、编号的东西标出来——那样的报告没人愿意转发。
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// 未核实标记：插在数字后面，正文与导出件共用同一份文本
 pub const UNVERIFIED_MARK: &str = "〔未核实〕";
@@ -104,24 +104,21 @@ impl VerifyOutcome {
 
 pub fn verify(text: &str, corpus: &str) -> VerifyOutcome {
     let expected = extract(corpus);
-    // 素材侧的集合：(归一数值, 类别)。用格式化后的字符串做键，避开浮点相等
-    let mut pool: HashSet<(String, UnitClass)> = HashSet::new();
-    let mut bare: HashSet<String> = HashSet::new();
+    // 素材侧按归一数值分组，值用格式化后的字符串做键以避开浮点相等。
+    // 分组而不是平铺成集合：比对时同一个值要试遍它出现过的所有量纲，
+    // 平铺集合只能线性扫。
+    let mut pool: HashMap<String, Vec<UnitClass>> = HashMap::new();
     for t in &expected {
-        let key = num_key(t.base);
-        pool.insert((key.clone(), t.class));
-        if t.class == UnitClass::Empty {
-            bare.insert(key);
-        }
+        pool.entry(num_key(t.base)).or_default().push(t.class);
     }
 
     let tokens = extract(text);
     let mut hits: Vec<&NumberToken> = Vec::new();
     for t in &tokens {
         let key = num_key(t.base);
-        let matched = pool.contains(&(key.clone(), t.class))
-            || bare.contains(&key)
-            || matches_any_class(&pool, &key, t.class);
+        let matched = pool
+            .get(&key)
+            .is_some_and(|cs| cs.iter().any(|c| c.compatible(t.class)));
         if !matched {
             hits.push(t);
         }
@@ -156,16 +153,6 @@ pub fn verify(text: &str, corpus: &str) -> VerifyOutcome {
         unverified: hits.len(),
         samples,
     }
-}
-
-/// 素材侧是否有一个同值、类别相容的数字
-fn matches_any_class(
-    pool: &HashSet<(String, UnitClass)>,
-    key: &str,
-    class: UnitClass,
-) -> bool {
-    pool.iter()
-        .any(|(k, c)| k == key && c.compatible(class))
 }
 
 /// 归一数值的键：保留 6 位有效数字，避免 `1.2e8` 与 `120000000.0000001` 判不相等

@@ -446,14 +446,19 @@ impl Entity {
         if key.is_empty() {
             return Ok(None);
         }
-        for entity in Self::list_all(pool).await? {
-            if normalize_entity_key(&entity.name) == key {
-                return Ok(Some(entity));
+        // 只取比对用得上的三列，命中后再回表取完整行
+        let rows: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, name, aliases FROM entities ORDER BY id")
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        for (id, entity_name, aliases_json) in rows {
+            if normalize_entity_key(&entity_name) == key {
+                return Self::get(pool, id).await;
             }
-            let aliases: Vec<String> =
-                serde_json::from_str(&entity.aliases).unwrap_or_default();
+            let aliases: Vec<String> = serde_json::from_str(&aliases_json).unwrap_or_default();
             if aliases.iter().any(|a| normalize_entity_key(a) == key) {
-                return Ok(Some(entity));
+                return Self::get(pool, id).await;
             }
         }
         Ok(None)
@@ -2741,6 +2746,13 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
+    // 打开文章就按 article_id 取高亮并按位置排序，两列合成一条覆盖索引
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_highlights_article ON highlights(article_id, start_offset)",
+    )
+    .execute(pool)
+    .await?;
+
     // 标签表：用户自定义的自由标签（对齐 Inoreader/Folo 的 tag 维度）。
     // 与「关注实体」（entities）刻意分开：实体是给机器用的（参与 entity_score 评分、
     // 作为研究事件提取的目标），标签是给人用的整理维度（手工打标或规则自动打标），
@@ -3123,6 +3135,11 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
+    // 预警列表与首页待办都按 symbol 取数
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_market_alerts_symbol ON market_alerts(symbol)")
+        .execute(pool)
+        .await?;
+
     // ─── 周期报告（按日/周/月汇总全部文章）
     // 与旧研究报告的本质区别：旧报告是纯文件（列表靠解析文件名，元信息只有
     // size/mtime），周期报告需要「篇数/主题数/源数/引用源→article_id」这些结构化
@@ -3240,6 +3257,14 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (thesis_id) REFERENCES theses(id) ON DELETE CASCADE
         )"#,
+    )
+    .execute(pool)
+    .await?;
+
+    // 校准统计按论点做相关子查询计数，编年史按它取"改过几次"
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_thesis_revisions_thesis \
+         ON thesis_revisions(thesis_id, created_at DESC)",
     )
     .execute(pool)
     .await?;

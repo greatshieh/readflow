@@ -243,10 +243,11 @@ async fn push_review_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result
 async fn push_earnings_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<(), String> {
     // 只取「还没披露」的（actual_or_forecast = forecast）与今天的；
     // 已披露的不用提醒——那已经是历史，去事件时间线看。
-    let rows = sqlx::query_as::<_, (String, i64, String, String, String)>(
+    let rows = sqlx::query_as::<_, (String, i64, String, String, String, i64)>(
         r#"
         SELECT c.symbol, COALESCE(c.entity_id, 0), c.report_date,
-               COALESCE(c.report_type, ''), COALESCE(e.name, c.symbol)
+               COALESCE(c.report_type, ''), COALESCE(e.name, c.symbol),
+               CAST(julianday(c.report_date) - julianday(date('now','localtime')) AS INTEGER)
         FROM earnings_calendar c
         LEFT JOIN entities e ON e.id = c.entity_id
         WHERE date(c.report_date) >= date('now','localtime')
@@ -260,16 +261,7 @@ async fn push_earnings_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resu
     .await
     .map_err(|e| e.to_string())?;
 
-    for (symbol, entity_id, report_date, report_type, entity_name) in rows {
-        // 天数差：0 = 今天，1 = 明天
-        let days_left: i64 = sqlx::query_scalar(
-            "SELECT CAST(julianday(?) - julianday(date('now','localtime')) AS INTEGER)",
-        )
-        .bind(&report_date)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
+    for (symbol, entity_id, report_date, report_type, entity_name, days_left) in rows {
         let when = match days_left {
             0 => "今天".to_string(),
             1 => "明天".to_string(),
@@ -350,14 +342,12 @@ async fn push_alert_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<
 /// 走过复盘的标的，多数标的没有值，用它会导致大量标的一律不算陈旧。
 async fn push_coverage_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<(), String> {
     let rows = coverage::list(pool).await?;
+    let now = chrono::Utc::now();
     for row in rows {
-        let stale_days: i64 = sqlx::query_scalar(
-            "SELECT CAST(julianday('now') - julianday(?) AS INTEGER)",
-        )
-        .bind(&row.updated_at)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        // 库里 `CURRENT_TIMESTAMP` 是 UTC，`updated_at` 与 `now` 同口径，不必过 SQL
+        let stale_days = chrono::NaiveDateTime::parse_from_str(&row.updated_at, "%Y-%m-%d %H:%M:%S")
+            .map(|t| (now.naive_utc() - t).num_days())
+            .unwrap_or(0);
 
         // 「本月退出」档位：无论多久没动都提醒——这是用户自己标的"要退出了"
         // 「核心/观察」档位：超过 STALE 天才提醒
