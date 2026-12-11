@@ -1489,6 +1489,9 @@ impl ResearchEvent {
         events: &mut [ResearchEvent],
     ) -> Result<u64, String> {
         let mut inserted = 0u64;
+        // 整批放在一个事务里：既把 N 次落盘压成 1 次，也让 execute 与取 id 落在
+        // 同一条连接上——`last_insert_rowid` 是连接级状态，事务内用它才可靠。
+        let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
         for event in events.iter_mut() {
             // INSERT OR IGNORE + 影响行数计数：0 表示命中唯一索引被去重跳过
             let result = sqlx::query(
@@ -1503,30 +1506,32 @@ impl ResearchEvent {
             .bind(&event.fact)
             .bind(&event.evidence)
             .bind(&event.source_model)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
 
-            // 回填真实事件 id：新插入与命中唯一索引被跳过两种情形下，统一走唯一键
-            // 回查（而非 last_insert_rowid）——
-            // 连接池下 execute 与取 id 可能落在不同连接，last_insert_rowid 是连接级状态会指错；
-            // 唯一键 (article_id, entity_id, event_type, fact) 在 INSERT 之后必然存在，回查稳定。
-            let id = sqlx::query_scalar::<_, i64>(
-                "SELECT id FROM research_events \
-                 WHERE article_id = ? AND entity_id = ? AND event_type = ? AND fact = ?",
-            )
-            .bind(event.article_id)
-            .bind(event.entity_id)
-            .bind(&event.event_type)
-            .bind(&event.fact)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or(0);
-            event.id = id;
+            if result.rows_affected() > 0 {
+                event.id = result.last_insert_rowid();
+            } else {
+                // 被唯一键去重跳过：这一行不是本次插入的，last_insert_rowid 指的还是
+                // 上一条，得按唯一键 (article_id, entity_id, event_type, fact) 回查。
+                event.id = sqlx::query_scalar::<_, i64>(
+                    "SELECT id FROM research_events \
+                     WHERE article_id = ? AND entity_id = ? AND event_type = ? AND fact = ?",
+                )
+                .bind(event.article_id)
+                .bind(event.entity_id)
+                .bind(&event.event_type)
+                .bind(&event.fact)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0);
+            }
 
             inserted += result.rows_affected();
         }
+        tx.commit().await.map_err(|e| e.to_string())?;
         Ok(inserted)
     }
 

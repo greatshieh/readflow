@@ -390,19 +390,27 @@ pub async fn document_status(pool: &SqlitePool, doc_id: i64) -> Result<Option<Lo
 
 /// 列出全部已纳入的本机资料（列表页用，不读源文件所以 `stale` 恒为 false）
 pub async fn list(pool: &SqlitePool) -> Result<Vec<LocalStatus>, String> {
-    let rows: Vec<MappingRow> = sqlx::query_as(
-        "SELECT article_id, synced_hash FROM local_articles ORDER BY synced_at DESC",
+    // 一条 SQL 收口：`status_of` 那两条查询里的第一条读的是本表主键，外层已经扫过
+    // 这张表了，逐行再查一遍纯属重复；事件计数用相关子查询一次带回。
+    let rows: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
+        "SELECT l.article_id, l.kind, l.ref_key, COALESCE(l.synced_at, ''), \
+                (SELECT COUNT(*) FROM research_events re WHERE re.article_id = l.article_id) \
+         FROM local_articles l ORDER BY l.synced_at DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mut s = status_of(pool, row.article_id).await?;
-        s.stale = false;
-        out.push(s);
-    }
-    Ok(out)
+    Ok(rows
+        .into_iter()
+        .map(|(article_id, kind, ref_key, synced_at, event_count)| LocalStatus {
+            article_id,
+            kind,
+            ref_key,
+            synced_at,
+            stale: false,
+            event_count,
+        })
+        .collect())
 }
 
 /// 组装一条状态（不判 stale）
