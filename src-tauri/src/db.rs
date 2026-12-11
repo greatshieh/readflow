@@ -7005,16 +7005,10 @@ pub async fn batch_score_entities(
     // 等于把"文章数 × 实体数"次分配重做一遍（实测十万量级）
     let names_lower: Vec<String> = entities.iter().map(|e| e.name.to_lowercase()).collect();
 
-    // 写回分批：全量重算最多触及上万行，一次性事务持写锁数秒，期间任何别的写入
-    // 都会等满 `busy_timeout` 后报 `database is locked`。按 [`SCORE_BATCH`]
-    // 一批一个事务，锁持有时间降到几十毫秒；批间让出 [`SCORE_PAUSE_MS`]，
-    // 给排队的写者插进来的机会。
-    let mut changed = 0u64;
-    let total = articles.len();
-    for (i, chunk) in articles.chunks(SCORE_BATCH).enumerate() {
-        // 先在事务外算完这一批：计算是纯 CPU、不需要锁，放进事务只会让写锁
-        // 跨越整段计算时间（原实现正是如此——一次全量重算持锁期间在算上万篇）
-        let updates: Vec<(i64, i64)> = chunk
+    // 评分是 O(文章 × 实体) 的纯 CPU 计算，跑在 async 任务里会占住 tokio worker，
+    // 期间所有别的命令都排队。整段搬进 spawn_blocking，只把"哪些行要改成什么"带回来。
+    let updates_all: Vec<(i64, i64)> = tokio::task::spawn_blocking(move || {
+        articles
             .iter()
             .filter_map(|article| {
                 let text = format!("{} {}", article.title, article.summary).to_lowercase();
@@ -7028,12 +7022,23 @@ pub async fn batch_score_entities(
                 // 同时"未变化"也不计入返回值，让调用方拿到的是真正的「有变化的条数」。
                 (article.entity_score != Some(score)).then_some((article.id, score))
             })
-            .collect();
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // 写回分批：全量重算最多触及上万行，一次性事务持写锁数秒，期间任何别的写入
+    // 都会等满 `busy_timeout` 后报 `database is locked`。按 [`SCORE_BATCH`]
+    // 一批一个事务，锁持有时间降到几十毫秒；批间让出 [`SCORE_PAUSE_MS`]，
+    // 给排队的写者插进来的机会。
+    let mut changed = 0u64;
+    let total = updates_all.len();
+    for (i, updates) in updates_all.chunks(SCORE_BATCH).enumerate() {
         if updates.is_empty() {
             continue;
         }
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-        for (id, score) in &updates {
+        for (id, score) in updates {
             sqlx::query("UPDATE articles SET entity_score = ? WHERE id = ?")
                 .bind(*score)
                 .bind(*id)
