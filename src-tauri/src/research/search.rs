@@ -101,53 +101,6 @@ fn fts_query(raw: &str) -> Option<String> {
     Some(format!("\"{}\"", cleaned.replace('"', "\"\"")))
 }
 
-/// 一次性回填三张笔记索引
-///
-/// # 为什么每次都重建（而不是只在索引为空时重建）
-/// 判"索引为空"在外部内容表上**做不到**：`SELECT COUNT(*) FROM x_fts` 读的是
-/// **内容表**的行数，不是索引里的行数——数据早于索引存在时它照样报非零，
-/// 于是"该回填"的判断永远为假，升级后存量笔记永久搜不到。
-/// 用影子表（`x_fts_data`）判空属于依赖未文档化的内部结构，不能这么做。
-///
-/// 所以这里无条件重建。代价是每次启动重新分词一遍用户笔记——这是本应用里
-/// 唯一由用户手写的表，量级是"千条"而不是"百万条"，实测在毫秒级；
-/// 换来的是**索引永远与内容表一致**，不需要版本游标（本项目的铁律是不做
-/// 迁移代码），也不存在"某条写入路径忘了更新索引"这类静默失效。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 实际重建的索引数量（源表为空的跳过）
-///
-/// # 错误
-/// 计数或重建失败
-pub async fn backfill_note_index(pool: &SqlitePool) -> Result<u64, String> {
-    // (FTS 表名, 源表名)：两处都写全，避免用字符串拼表名去查（拼错就是运行期错）
-    const PAIRS: &[(&str, &str)] = &[
-        ("highlights_fts", "highlights"),
-        ("theses_fts", "theses"),
-        ("thesis_evidence_fts", "thesis_evidence"),
-    ];
-    let mut rebuilt = 0u64;
-    for (fts, src) in PAIRS {
-        let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {src}"))
-            .fetch_one(pool)
-            .await
-            .map_err(|e| format!("统计 {src} 失败：{e}"))?;
-        if total == 0 {
-            continue;
-        }
-        // 外部内容表的官方重建入口：按源表重读并重新分词
-        sqlx::query(&format!("INSERT INTO {fts}({fts}) VALUES('rebuild')"))
-            .execute(pool)
-            .await
-            .map_err(|e| format!("重建 {fts} 失败：{e}"))?;
-        rebuilt += 1;
-    }
-    Ok(rebuilt)
-}
-
 /// 统一检索笔记（高亮 / 论点 / 证据快照）
 ///
 /// 三类结果各自查询再拼接，而不是用 UNION：
@@ -708,34 +661,6 @@ mod tests {
         assert!(
             !search_notes(&pool, "出货将超", None).await.unwrap().iter().any(|h| h.kind == "thesis"),
             "归档的判断不该出现在检索结果里"
-        );
-    }
-
-    #[tokio::test]
-    async fn backfill_rebuilds_index_from_content_table() {
-        let pool = test_pool().await;
-        // 先断掉触发器再插数据，模拟"数据早于索引存在"的升级现场
-        sqlx::query("DROP TRIGGER theses_fts_ai").execute(&pool).await.unwrap();
-        seed_thesis(&pool, "储能出货将超预期").await;
-        assert!(
-            !search_notes(&pool, "出货将超", None).await.unwrap().iter().any(|h| h.kind == "thesis"),
-            "触发器缺失时索引是空的（正是升级现场）"
-        );
-
-        let rebuilt = backfill_note_index(&pool).await.unwrap();
-        assert!(rebuilt >= 1, "有数据的源表应当触发重建");
-        assert!(
-            search_notes(&pool, "出货将超", None).await.unwrap().iter().any(|h| h.kind == "thesis"),
-            "重建之后存量数据要能被搜到"
-        );
-
-        // 再重建一次：结果不重复（rebuild 是幂等的，不是把数据再插一遍）
-        backfill_note_index(&pool).await.unwrap();
-        let hits = search_notes(&pool, "出货将超", None).await.unwrap();
-        assert_eq!(
-            hits.iter().filter(|h| h.kind == "thesis").count(),
-            1,
-            "重复重建不能让同一条判断出现两次"
         );
     }
 

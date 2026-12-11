@@ -522,28 +522,31 @@ fn merge_into_existing(
 /// 因此这条校验同时起两个作用：**挡住跨对象覆盖**，并**强制 `readflow_id` 与文件名
 /// 一样以周期为键**（稳定性由校验反过来约束）。
 ///
-/// 旧文件没有 `readflow_id`（本轮改动之前写出的文件）时放行——它没有身份可比，而它
-/// 有标记块说明确实是我们的产物，按"升级路径"处理。
+/// 首次投影（旧文件不存在）时 `existing` 为空串，没有身份可比，直接放行；
+/// 一旦文件已存在，两边都必须带 `readflow_id` 且相等。
 ///
 /// # 参数
-/// * `existing` - 旧文件 frontmatter 内文
+/// * `existing` - 旧文件 frontmatter 内文（文件不存在时为空串）
 /// * `incoming` - 生成文档 frontmatter 内文
 /// * `path` - 目标路径（仅用于报错文案）
 ///
 /// # 错误
-/// 两边都有 `readflow_id` 但不相等时返回错误，附带两个 ID 与文件路径
+/// 旧文件已存在但两边 `readflow_id` 缺失或不相等时返回错误，附带两个 ID 与文件路径
 fn assert_same_identity(existing: &str, incoming: &str, path: &Path) -> Result<(), String> {
+    if existing.is_empty() {
+        return Ok(());
+    }
     let old = readflow_id_of(existing);
     let new = readflow_id_of(incoming);
     match (old, new) {
-        (Some(old), Some(new)) if old != new => Err(format!(
+        (Some(old), Some(new)) if old == new => Ok(()),
+        (old, new) => Err(format!(
             "目标文件已属于另一条记录（文件是 {}，本次要写 {}），\
              为避免两篇笔记互相覆盖，本次未写入：{}",
-            old,
-            new,
+            old.as_deref().unwrap_or("（无身份键）"),
+            new.as_deref().unwrap_or("（无身份键）"),
             path.display()
         )),
-        _ => Ok(()),
     }
 }
 
@@ -707,6 +710,9 @@ mod tests {
             tag,
             n
         ));
+        // 上一次失败的用例可能留下同名残留，project_document 见到已存在的文件
+        // 会走合并分支，夹具就不再是"全新文件"了
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("建临时目录失败");
         dir
     }
@@ -1096,37 +1102,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// 旧文件没有 `readflow_id`（本轮之前的产物）→ 按升级路径正常合并
+    /// 已存在的文件缺 `readflow_id` → 拒绝合并（没有身份可比，等于允许任意文档覆写）
     #[test]
-    fn legacy_file_without_id_is_upgraded() {
-        let dir = temp_dir("legacy");
+    fn existing_file_without_id_is_rejected() {
+        let dir = temp_dir("noid");
         let path = dir.join("报告.md");
-        let legacy = "---\ntype: research-daily\n---\n\n\
+        let orphan = "---\ntype: research-daily\n---\n\n\
                       <!-- readflow:begin:header -->\n# 旧标题\n<!-- readflow:end:header -->\n";
-        std::fs::write(&path, legacy).expect("写夹具失败");
+        std::fs::write(&path, orphan).expect("写夹具失败");
 
-        let outcome = project_document(&path, &doc_v1()).expect("旧文件应可升级");
+        let err = project_document(&path, &doc_v1()).expect_err("缺身份键的旧文件不该被合并");
+        assert!(err.contains("已属于另一条记录"), "报错应指明身份冲突：{err}");
         assert_eq!(
-            outcome,
-            ProjectOutcome::Merged {
-                replaced: 1,
-                appended: 1,
-                removed: 0
-            }
-        );
-
-        let after = std::fs::read_to_string(&path).expect("读回失败");
-        assert!(
-            after.contains("readflow_id: report:"),
-            "应补上身份键：{after}"
-        );
-        assert!(
-            after.contains("# 研究日报 · 2026-11-01"),
-            "旧块应被替换：{after}"
-        );
-        assert!(
-            after.contains("<!-- readflow:begin:body -->"),
-            "缺的块应被追加：{after}"
+            std::fs::read_to_string(&path).expect("读回失败"),
+            orphan,
+            "拒绝时文件必须逐字节不变"
         );
 
         std::fs::remove_dir_all(&dir).ok();
@@ -1203,7 +1193,8 @@ mod tests {
         let path = dir.join("报告.md");
         project_document(&path, &doc_v1()).expect("首次投影失败");
 
-        let broken = "---\ntype: research-daily\n---\n\n<!-- readflow:begin:body -->\n- 内容\n";
+        let broken = "---\ntype: research-daily\nreadflow_id: report:research-daily:2026-11-01\n---\n\n\
+                      <!-- readflow:begin:body -->\n- 内容\n";
         std::fs::write(&path, broken).expect("写回夹具失败");
 
         let err = project_document(&path, &doc_v1()).expect_err("应当报错");

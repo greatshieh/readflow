@@ -2771,11 +2771,6 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
         eprintln!("种子化默认自动化任务失败（不影响启动）: {}", e);
     }
 
-    // 存量库的一次性数据修正：停用旧的 08:00 周期日报（理由见函数文档）
-    if let Err(e) = disable_period_daily_once(&pool).await {
-        eprintln!("停用旧的周期日报定时任务失败（不影响启动）: {}", e);
-    }
-
     eprintln!("数据库初始化成功: {}", db_path);
 
     Ok(pool)
@@ -2969,55 +2964,6 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(())
-}
-
-/// 存量库：把「周期日报」的定时任务停用一次
-///
-/// [`seed_default_tasks`] 只在任务表为空时写入，已经跑过旧版本的库不会补种——
-/// 那条 08:00 的周期日报仍会每天自动生成。日报改为"早上手动生成、窗口锚在昨天"
-/// 之后，定时反而是在用户已经把图发出去之后再改一遍内容，所以这里关掉它。
-///
-/// # 为什么带标记
-/// 不带标记就得每次启动都 UPDATE：用户在「设置 → 自动化」里重新启用了定时汇总，
-/// 下次启动又被悄悄关掉。标记存在 settings 里，只在第一次执行。
-/// 这不是 schema 迁移（不改任何表结构），只是一次性的数据修正。
-///
-/// # 只关这一条
-/// 按 `task_type + name` 精确定位：用户自建的其它周期报告任务不该被波及。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 错误
-/// 读写失败时返回错误信息（调用方仅告警，不阻断启动）
-async fn disable_period_daily_once(pool: &SqlitePool) -> Result<(), String> {
-    const KEY: &str = "migration.period_daily_manual";
-    let done: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-        .bind(KEY)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    if done.is_some() {
-        return Ok(());
-    }
-
-    sqlx::query(
-        "UPDATE automation_tasks SET enabled = 0 \
-         WHERE task_type = 'period_report' AND name = '周期日报'",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    sqlx::query(
-        "INSERT INTO settings (key, value) VALUES (?, '1') \
-         ON CONFLICT(key) DO UPDATE SET value = '1'",
-    )
-    .bind(KEY)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -4142,8 +4088,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // 分词器同 `articles_fts`：`trigram`。默认 unicode61 会把整句中文当一词，
     // 搜"储能"什么都搜不到。代价是查询词至少 2 字符。
     //
-    // **不建触发器替代方案**：本项目的铁律是不写迁移代码，所以这里全靠
-    // `CREATE ... IF NOT EXISTS` + 启动时的空索引重建（`search::backfill_note_index`）。
+    // 索引的正确性全交给触发器：没有"某条写入路径忘了更新索引"这类静默失效。
     sqlx::query(
         "CREATE VIRTUAL TABLE IF NOT EXISTS highlights_fts USING fts5(\
          text, content='highlights', content_rowid='id', tokenize='trigram')",

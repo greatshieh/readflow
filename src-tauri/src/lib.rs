@@ -120,66 +120,6 @@ static DB_POOL: LazyLock<Mutex<Option<sqlx::SqlitePool>>> =
 /// 因此防重入状态放在 research 模块统一定义，此处不再重复维护。
 
 
-/// 一次性修复历史上"名称为 URL"的订阅源
-///
-/// # 背景
-/// 早期版本的"添加订阅源"在用户未填名称时直接把 URL 存为 `name`，
-/// 造成侧边栏显示一长串链接。本函数扫描 `name` 等于 `url`（或以 `http` 开头）的行，
-/// 抓取该源并读取 channel 的真实 `<title>` 后回写。
-///
-/// # 设计取舍
-/// - 单个源抓取失败（超时 / 源已失效）只跳过该行，不影响其它源；
-/// - 整体失败只记日志，不阻塞应用启动——这是纯"美化"性质的修复，不应影响可用性。
-///
-/// # 参数
-/// * `pool` - 数据库连接池
-///
-/// # 返回值
-/// 无；修复条数通过 stderr 日志输出
-///
-/// # 错误
-/// 数据库查询失败时返回错误信息（抓取失败不算错误）
-async fn repair_url_named_feeds(pool: &sqlx::SqlitePool) -> Result<(), String> {
-    // 找出所有"名称看起来就是链接"的订阅源
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, url FROM feeds WHERE name = url OR name LIKE 'http%'",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    if rows.is_empty() {
-        return Ok(());
-    }
-
-    let mut fixed = 0usize;
-    for (id, url) in rows {
-        // 抓取失败（源失效 / 网络不通）直接跳过，保持原标题不变
-        let parsed = match rss::fetch_feed(&url).await {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        let title = parsed.title.trim().to_string();
-        // 拿不到有效标题、或标题本身就是个链接时不做无意义覆盖
-        if title.is_empty() || title.starts_with("http") {
-            continue;
-        }
-
-        sqlx::query("UPDATE feeds SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-            .bind(&title)
-            .bind(id)
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-        fixed += 1;
-    }
-
-    if fixed > 0 {
-        eprintln!("已修复 {} 个订阅源的显示名称", fixed);
-    }
-    Ok(())
-}
-
 /// Tauri 应用入口：装配插件、异步初始化后台设施并注册全部命令
 ///
 /// # 启动流程
@@ -255,39 +195,6 @@ pub fn run() {
                         // 只能在启动阶段统一标成失败，否则列表里会挂一个永不完成的条目。
                         if let Err(e) = research::period::recover_orphans(&pool).await {
                             eprintln!("收尾未完成的周期报告失败: {}", e);
-                        }
-
-                        // 回填证据来源身份（TASK-00）。放在报告收尾之后、后台刷新之前：
-                        // 它只读本地库、不依赖网络与 AI，早跑完早安心。
-                        // 失败只记日志、不阻断启动 —— 回填是增益，不是启动的前提。
-                        //
-                        // 为什么必须尽早：来源随文章保留期消失且**不可回填**，
-                        // 而清理判据是 published_at（一篇旧文下次清理就没了），
-                        // 每天都在丢一批，趁源还在多跑一次就多救一批。
-                        if let Err(e) = research::review::backfill_evidence_sources(&pool).await {
-                            eprintln!("回填证据来源身份失败: {}", e);
-                        }
-
-                        // 回填笔记全文索引（阶段四）。建表只建空索引，
-                        // 所以升级后第一次启动要把存量高亮 / 论点 / 证据搬进去；
-                        // 之后索引非空即跳过，不在每次启动都重新分词一遍。
-                        // 失败只记日志：搜不到是降级，不该拦住用户打开应用。
-                        match research::search::backfill_note_index(&pool).await {
-                            Ok(0) => {}
-                            Ok(n) => eprintln!("已重建 {} 个笔记索引", n),
-                            Err(e) => eprintln!("回填笔记索引失败: {}", e),
-                        }
-
-                        // 一次性数据修复：补齐历史上"名称为 URL"的订阅源标题。
-                        // 早期版本的"添加订阅源"在用户未填名称时直接把 URL 存为 name，
-                        // 这里在后台静默抓取真实 channel 标题并回写；失败则保持原样。
-                        {
-                            let repair_pool = pool.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(e) = repair_url_named_feeds(&repair_pool).await {
-                                    eprintln!("修复订阅源名称失败: {}", e);
-                                }
-                            });
                         }
 
                         // 创建刷新管理器（pool 克隆一份给 AutomationManager 备用；
