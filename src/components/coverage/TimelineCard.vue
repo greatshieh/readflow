@@ -208,7 +208,7 @@ defineExpose({ reload: load })
 
 .tlc-note {
   margin: 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   line-height: var(--lh-modal-meta);
   color: var(--text-tertiary);
 }

@@ -736,7 +736,7 @@ onMounted(() => {
 .nl-empty-hint,
 .nl-guide-hint {
   margin: 0 0 var(--sp-3);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }

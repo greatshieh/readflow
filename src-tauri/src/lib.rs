@@ -1,7 +1,7 @@
 //! Tauri 命令入口点 - 前端与 Rust 后端之间的 IPC 边界
 //!
 //! # 职责
-//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **237 个命令**（当前数）。
+//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **241 个命令**（当前数）。
 //! 命令清单以 [`run`] 里的 `generate_handler!` 为准——那里按业务域分段并带注释，增删命令时只改那一处；
 //! 本文件头不再复制一份清单，避免两处漂移。
 //!
@@ -591,6 +591,10 @@ pub fn run() {
             watch_note_reopen,
             watch_note_link_thesis,
             watch_note_delete,
+            watch_item_add,
+            watch_item_update,
+            watch_item_delete,
+            watch_item_link_thesis,
             // 检索与分歧（阶段四）
             notes_search,
             research_palette_search,
@@ -5053,6 +5057,40 @@ async fn watch_note_link_thesis(id: i64, thesis_id: i64) -> Result<(), String> {
 async fn watch_note_delete(id: i64) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     research::watch::delete(&pool, id).await
+}
+
+// 跟踪点：一条备忘 = 一轮跟踪，点是"这轮要看的几件事"。
+// 点级「已看」不等于备忘落幕，点级 thesis_id 独立于备忘级——三个点成熟一个升一个。
+
+/// 给一轮跟踪加一个点
+#[tauri::command]
+async fn watch_item_add(input: research::watch::NewWatchItem) -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::item_add(&pool, input).await
+}
+
+/// 改一个点：文字 / 结论 / 已看状态（所属备忘已落幕时拒绝，要改先 `watch_note_reopen`）
+#[tauri::command]
+async fn watch_item_update(
+    id: i64,
+    patch: research::watch::WatchItemPatch,
+) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::item_update(&pool, id, patch).await
+}
+
+/// 删掉一个点（剩下自动重排顺序）
+#[tauri::command]
+async fn watch_item_delete(id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::item_delete(&pool, id).await
+}
+
+/// 把一个点挂到它升级出来的论点上（只关联，不改状态、不自动标已看）
+#[tauri::command]
+async fn watch_item_link_thesis(id: i64, thesis_id: i64) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::watch::item_link_thesis(&pool, id, thesis_id).await
 }
 
 /// 统一检索自己写的三类东西（高亮 / 论点 / 证据快照）

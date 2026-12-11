@@ -224,13 +224,15 @@
             </div>
 
             <div v-if="addingNote" class="dash-note-form">
-              <input
+              <textarea
                 v-model="noteTitle"
-                class="form-input"
+                class="form-input form-textarea"
+                rows="2"
                 maxlength="200"
                 placeholder="要跟踪什么？例：下季度看毛利率守不守得住"
-                @keydown.enter.prevent="submitNote"
-              />
+                @keydown.ctrl.enter.prevent="submitNote"
+                @keydown.meta.enter.prevent="submitNote"
+              ></textarea>
               <div class="dash-note-form-row">
                 <input
                   v-model="noteDue"
@@ -254,9 +256,17 @@
             <ul v-if="watchNotes.length" class="dash-notes">
               <li v-for="n in watchNotes" :key="n.id" class="dash-note">
                 <span class="dash-note-due" :class="noteDueClass(n)">{{ noteDueLabel(n) }}</span>
+                <span v-if="formatDateUtc(n.createdAt)" class="dash-note-at">
+                  记于 {{ formatDateUtc(n.createdAt) }}
+                </span>
                 <span class="dash-note-main">
                   <span class="dash-note-title">{{ n.title }}</span>
                   <span v-if="n.detail" class="dash-note-detail">{{ n.detail }}</span>
+                  <!-- 点进度只报"还剩几个"：这张卡是速览，点的勾选与结论在「待跟」段里做。
+                       不在这里渲染子列表——那会把仪表盘撑成第二个待跟页。 -->
+                  <span v-if="n.items.length" class="dash-note-detail">
+                    {{ pendingItems(n) > 0 ? `还剩 ${pendingItems(n)} 个点没看` : '点都看过了' }}
+                  </span>
                 </span>
                 <button
                   class="btn btn-default btn-sm"
@@ -387,6 +397,7 @@ import { useWatchStore, type WatchNote } from '@/stores/watch'
 import { showPrompt } from '@/stores/modal'
 import { entityTypeLabel as labelOf } from '@/utils/entityLabels'
 import { metricLabel } from '@/utils/metricLabel'
+import { formatDateUtc } from '@/utils/format'
 import { navigateToArticle } from '@/utils/navigateToArticle'
 import type { EventSentiment, FinancialData, CrossReferenceEntry, ArticlePreview, ResearchEventWithContext } from '@/types'
 
@@ -566,6 +577,11 @@ function noteDueClass(n: WatchNote): string {
   const d = n.overdueDays
   if (d === null || d < 0) return 'is-normal'
   return d === 0 ? 'is-today' : 'is-overdue'
+}
+
+/** 还没看的点数（这张卡只报进度，点的勾选与结论在「待跟」段里做） */
+function pendingItems(n: WatchNote): number {
+  return n.items.filter((i) => i.resolvedAt === null).length
 }
 
 /** 记一条待跟（到期日可空：空着比编一个更诚实） */
@@ -1120,7 +1136,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: var(--r-md);
 }
 .dash-reextract-hint {
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   line-height: var(--lh-modal-meta);
   color: var(--text-tertiary);
 }
@@ -1233,6 +1249,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   background: color-mix(in srgb, var(--warning) 16%, transparent);
   color: var(--warning-text);
 }
+/* 记录时间：与「待跟」页同一措辞与色调（中性、无底色），
+   同一件事在两处写法不同会被读成两个字段。 */
+.dash-note-at {
+  flex-shrink: 0;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .dash-note-main {
   flex: 1 1 auto;
   min-width: 0;
@@ -1244,10 +1269,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: var(--fs-modal-label);
   line-height: var(--lh-modal-label);
   color: var(--text-primary);
+  white-space: pre-wrap;
 }
 .dash-note-detail {
   font-size: var(--fs-modal-meta);
   line-height: var(--lh-modal-meta);
   color: var(--text-tertiary);
+  white-space: pre-wrap;
 }
 </style>

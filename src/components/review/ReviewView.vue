@@ -516,7 +516,7 @@ function backToArticles(): void {
 }
 .rv-zone-desc {
   margin: 0 0 var(--sp-1);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-secondary);
   max-width: 34em;
@@ -525,7 +525,7 @@ function backToArticles(): void {
 .rv-idle,
 .rv-note {
   margin: 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-md);
   color: var(--text-secondary);
 }
 .rv-note {
@@ -772,7 +772,7 @@ function backToArticles(): void {
 }
 .rv-cal-drift-desc {
   margin: 0 0 var(--sp-1);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
   line-height: 1.6;
 }

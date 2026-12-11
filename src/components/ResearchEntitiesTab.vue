@@ -1181,7 +1181,7 @@ onMounted(() => {
 }
 .dup-hint {
   margin: 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   line-height: var(--lh-modal-meta);
   color: var(--text-tertiary);
 }
@@ -1249,8 +1249,8 @@ onMounted(() => {
 }
 .blocked-hint {
   margin: var(--sp-1) 0 var(--sp-2);
-  font-size: var(--fs-modal-meta);
-  line-height: var(--lh-modal-meta);
+  font-size: var(--fs-modal-body);
+  line-height: var(--lh-modal-body);
   color: var(--text-tertiary);
 }
 .blocked-item {

@@ -211,7 +211,7 @@ import AppSelect from '@/components/AppSelect.vue'
 import { useEntitiesStore } from '@/stores/entities'
 import { useThesesStore, STATUS_META, CONFIDENCE_HINT, type ThesisStatus } from '@/stores/theses'
 import { useToastStore } from '@/stores/toast'
-import { showPrompt } from '@/stores/modal'
+import { showConfirm, showPrompt } from '@/stores/modal'
 import { useContextMenuStore } from '@/stores/contextMenu'
 import { CTX_ICONS } from '@/utils/ctxIcons'
 
@@ -229,6 +229,13 @@ const entities = useEntitiesStore()
  */
 const emit = defineEmits<{
   (e: 'goto-review'): void
+  /**
+   * 请求「改判断」：打开详情并直接进编辑态
+   *
+   * 不在这里自己 `openThesis` 再想办法让详情进编辑态——详情是 `v-if` 挂载的，
+   * 编辑意图必须在挂载前就传进去，只有容器（`ThesisPanel`）同时管得了这两件事。
+   */
+  (e: 'edit', id: number): void
 }>()
 
 /** 状态筛选档位。`activeOnly` 是默认：归档的与已推翻的平时不用占视线 */
@@ -304,6 +311,10 @@ function onItemKey(e: KeyboardEvent, id: number) {
  * 变更记录里留一句理由，三个月后回看才知道当时为什么不跟了——这就是
  * 判据台账存在的意义之一。理由为空时不做任何改动，而不是静默归档。
  *
+ * # 为什么删除不写在这里的原因
+ * 删除走 `showConfirm` 而不是 `showPrompt`：这是二元决策，让用户打字是多余的摩擦。
+ * 归档要理由是因为理由会**留在变更记录里**，删除留不下任何东西。
+ *
  * @param t - 被右键的论点
  * @param e - contextmenu 事件
  * @returns 无返回值
@@ -317,6 +328,7 @@ function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
     anchor: e.currentTarget as HTMLElement,
     items: [
       { key: 'open', label: '打开论点', icon: CTX_ICONS.dashboard },
+      { key: 'edit', label: '改判断', icon: CTX_ICONS.edit },
       { key: 'copy', label: '复制判断句', icon: CTX_ICONS.copy },
       { key: 'sep-1', separator: true },
       {
@@ -326,9 +338,11 @@ function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
         danger: true,
         disabled: archived,
       },
+      { key: 'delete', label: '删除', icon: CTX_ICONS.trash, danger: true },
     ],
     actions: {
       open: () => store.openThesis(t.id),
+      edit: () => emit('edit', t.id),
       copy: async () => {
         await navigator.clipboard.writeText(t.statement)
         toast.show('已复制判断句')
@@ -342,6 +356,18 @@ function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
         if (!reason?.trim()) return
         await store.update(t.id, { status: 'archived', reason: reason.trim() })
         toast.show('已归档')
+      },
+      delete: async () => {
+        const ok = await showConfirm({
+          title: '删除论点',
+          message:
+            `将删除「${t.statement.slice(0, 40)}${t.statement.length > 40 ? '…' : ''}」，` +
+            '连同它的证据、变更记录、判据、复盘条目、审查记录，以及由它升级上来的那条备忘。' +
+            '这个动作不能撤销。',
+        })
+        if (!ok) return
+        await store.remove(t.id)
+        toast.show('已删除')
       },
     },
   })
@@ -429,7 +455,7 @@ onMounted(() => {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-md);
   background: var(--fill);
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-body);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -676,7 +702,7 @@ onMounted(() => {
 /* 字段级说明（如"还没有实体"）：与错误分开——它是引导，不是失败 */
 .cf-note {
   margin: 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   line-height: 1.6;
   color: var(--warning-text);
 }

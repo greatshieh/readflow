@@ -736,11 +736,11 @@ fn field_label(field: &str) -> &'static str {
     }
 }
 
-/// 删除论点（证据与变更记录随 CASCADE 删；未开外键时显式删）
+/// 删除论点（连同证据、判据、复盘条目、审查记录与升级上来的备忘一起删）
+///
+/// 全部子表都显式删：`PRAGMA foreign_keys` 未开启时 `ON DELETE CASCADE` 不生效，
+/// 建表语句里的 CASCADE 只是声明，运行时不会触发（项目已在 report_sources 上踩过）。
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
-    // 显式删子表：PRAGMA foreign_keys 未开启时 ON DELETE CASCADE 不生效，
-    // 会留下一堆孤儿证据（项目已在 report_sources 上踩过同一个坑）
-    //
     // 顺序是"子表的子表 → 子表 → 主表"，三级都不能反：`thesis_evidence_source`
     // 靠 `thesis_evidence.id` 定位，一旦证据行先被删掉，这条 IN 子查询就查不到
     // 任何行，孤儿行永远留下且**不报错**。
@@ -762,12 +762,61 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .execute(pool)
         .await
         .map_err(|e| format!("删除变更记录失败：{e}"))?;
+    // 判据：含 verdict（判据结论），漏删会让校准口径把已删论点的判据算进去
+    sqlx::query("DELETE FROM thesis_falsifiers WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除判据失败：{e}"))?;
+    // 复盘条目按 thesis_id 关联，但 `thesis_reviews`（复盘会话）不动：
+    // 一次复盘可能覆盖多条论点，会话本身与单条论点无关
+    sqlx::query("DELETE FROM thesis_review_items WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除复盘条目失败：{e}"))?;
+    sqlx::query("DELETE FROM thesis_reminders WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除提醒记录失败：{e}"))?;
     // 三席审查记录同属旁路数据：不依赖 CASCADE，漏删只会留下查不到的孤儿行
     sqlx::query("DELETE FROM thesis_debates WHERE thesis_id = ?")
         .bind(id)
         .execute(pool)
         .await
         .map_err(|e| format!("删除审查记录失败：{e}"))?;
+    // 由备忘升级上来的那条备忘一并删：它已经不再"待跟"，留着的只是一条指向
+    // 不存在论点的死记录（用户 2026-12-10 明确要求连带删除）。
+    //
+    // 三步的顺序不能换：
+    // 1. 先解除点级关联——点在别的备忘名下时不该被这条判断带走；
+    // 2. 再删 doomed 备忘名下的点——备忘删掉后 `note_id` 就查不到了，点会变孤儿；
+    // 3. 最后删备忘本身。
+    sqlx::query("UPDATE watch_note_items SET thesis_id = NULL WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("解除跟踪点的论点关联失败：{e}"))?;
+    sqlx::query(
+        "DELETE FROM watch_note_items \
+         WHERE note_id IN (SELECT id FROM watch_notes WHERE thesis_id = ?)",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("删除升级上来的备忘的跟踪点失败：{e}"))?;
+    sqlx::query("DELETE FROM watch_notes WHERE thesis_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除升级上来的备忘失败：{e}"))?;
+    // 待办静默：主键是 (kind, target_id)，不删会留下永远不会再触发的静默行
+    sqlx::query("DELETE FROM todo_snooze WHERE kind = 'thesis_due' AND target_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除待办静默失败：{e}"))?;
     sqlx::query("DELETE FROM theses WHERE id = ?")
         .bind(id)
         .execute(pool)
@@ -1184,6 +1233,34 @@ mod tests {
                 model TEXT NOT NULL DEFAULT '', legs_left INTEGER NOT NULL DEFAULT 0,
                 legs_total INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '',
                 payload TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)"#,
+            // 下面四张同样是 `delete` 显式清理的对象。字段与 db.rs::create_tables 逐字对齐
+            // （本模块测试只需要论点族，故保留手抄；一旦结构变更，两处同改）。
+            r#"CREATE TABLE thesis_review_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER NOT NULL,
+                thesis_id INTEGER NOT NULL, action TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '', from_value TEXT NOT NULL DEFAULT '',
+                to_value TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(review_id, thesis_id))"#,
+            r#"CREATE TABLE thesis_reminders (
+                thesis_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'review',
+                last_reminded_at DATETIME NOT NULL, remind_count INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (thesis_id, kind))"#,
+            r#"CREATE TABLE watch_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, entity_id INTEGER NOT NULL,
+                title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', due_at TEXT,
+                status TEXT NOT NULL DEFAULT 'open', thesis_id INTEGER,
+                resolved_note TEXT NOT NULL DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, closed_at DATETIME)"#,
+            r#"CREATE TABLE watch_note_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
+                seq INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL,
+                resolved_note TEXT NOT NULL DEFAULT '', resolved_at DATETIME,
+                thesis_id INTEGER, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"#,
+            r#"CREATE TABLE todo_snooze (
+                kind TEXT NOT NULL, target_id INTEGER NOT NULL, until_at DATETIME NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (kind, target_id))"#,
         ] {
             sqlx::query(ddl).execute(&pool).await.expect("建论点表失败");
         }
@@ -1475,6 +1552,162 @@ mod tests {
             (0, 0, 0),
             "子表要显式清掉（外键 CASCADE 不可依赖）"
         );
+    }
+
+    /// 判据 / 复盘条目 / 提醒 / 升级上来的备忘 / 待办静默也必须跟着论点消失
+    ///
+    /// 这五样都是"声明了 CASCADE 但外键未开"的表：漏删不会报错，只会留下
+    /// 一批查不到的孤儿行。判据尤其危险——`thesis_falsifiers.verdict` 会被校准
+    /// 口径统计进去，一条已删论点的判据会让"我判断得准不准"的分母失真。
+    #[tokio::test]
+    async fn delete_clears_falsifier_review_reminder_watch_and_snooze() {
+        let pool = test_pool().await;
+        let (eid, _) = seed(&pool).await;
+        let id = create(&pool, NewThesis { statement: "判断".into(), entity_id: eid, confidence: None })
+            .await
+            .expect("新建失败");
+        // 另一条论点：它的备忘**不该**被误删（按 thesis_id 删，不是按实体删）
+        let other = create(&pool, NewThesis { statement: "另一条".into(), entity_id: eid, confidence: None })
+            .await
+            .expect("新建失败");
+
+        sqlx::query(
+            "INSERT INTO thesis_falsifiers (thesis_id, statement, window_kind, verdict)
+             VALUES (?, '毛利率跌破 20%', 'date', 'verified')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("插入判据失败");
+        sqlx::query(
+            "INSERT INTO thesis_review_items (review_id, thesis_id, action, reason)
+             VALUES (1, ?, 'confidence', '看错了')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("插入复盘条目失败");
+        sqlx::query(
+            "INSERT INTO thesis_reminders (thesis_id, kind, last_reminded_at) VALUES (?, 'review', '2026-12-01')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("插入提醒失败");
+        // 两条备忘：一条由本论点升级而来（该删），一条挂在别的论点上（不该删）
+        let mut note_ids = Vec::new();
+        for tid in [id, other] {
+            let nid: i64 = sqlx::query_scalar(
+                "INSERT INTO watch_notes (entity_id, title, status, thesis_id) \
+                 VALUES (?, '待跟', 'done', ?) RETURNING id",
+            )
+            .bind(eid)
+            .bind(tid)
+            .fetch_one(&pool)
+            .await
+            .expect("插入备忘失败");
+            note_ids.push(nid);
+        }
+        // 点级升级的判断被删：点挂在**别的**备忘名下，不能被这条判断带走，
+        // 只该退回"还没升级"
+        let item_id: i64 = sqlx::query_scalar(
+            "INSERT INTO watch_note_items (note_id, seq, text, thesis_id) \
+             VALUES (?, 0, '毛利率守不守得住', ?) RETURNING id",
+        )
+        .bind(note_ids[1])
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("插入跟踪点失败");
+        // doomed 备忘自己名下的点：备忘被删时它必须一起走，不能留成孤儿
+        let doomed_item: i64 = sqlx::query_scalar(
+            "INSERT INTO watch_note_items (note_id, seq, text) VALUES (?, 0, ' doomed 备忘的点') RETURNING id",
+        )
+        .bind(note_ids[0])
+        .fetch_one(&pool)
+        .await
+        .expect("插入跟踪点失败");
+        // 静默行的 kind 必须与 `delete` 里写的一致，否则删不掉且不报错
+        sqlx::query("INSERT INTO todo_snooze (kind, target_id, until_at) VALUES ('thesis_due', ?, '2026-12-20')")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("插入静默失败");
+        sqlx::query("INSERT INTO todo_snooze (kind, target_id, until_at) VALUES ('thesis_due', ?, '2026-12-20')")
+            .bind(other)
+            .execute(&pool)
+            .await
+            .expect("插入另一条静默失败");
+
+        delete(&pool, id).await.expect("删除失败");
+
+        for (table, what) in [
+            ("thesis_falsifiers", "判据"),
+            ("thesis_review_items", "复盘条目"),
+            ("thesis_reminders", "提醒"),
+        ] {
+            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE thesis_id = ?"))
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计失败");
+            assert_eq!(n, 0, "{what}应随论点一起删掉");
+        }
+
+        let watch: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watch_notes WHERE thesis_id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("统计失败");
+        assert_eq!(watch, 0, "由本论点升级上来的备忘应连带删除");
+
+        let other_watch: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watch_notes WHERE thesis_id = ?")
+            .bind(other)
+            .fetch_one(&pool)
+            .await
+            .expect("统计失败");
+        assert_eq!(other_watch, 1, "别的论点的备忘不能被误删");
+
+        // 点级升级的判断被删：点留着，只退回"还没升级"
+        let item_thesis: Option<i64> =
+            sqlx::query_scalar("SELECT thesis_id FROM watch_note_items WHERE id = ?")
+                .bind(item_id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计失败");
+        assert_eq!(item_thesis, None, "点级关联要解除，而不是把点删掉");
+        let item_alive: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watch_note_items WHERE id = ?")
+            .bind(item_id)
+            .fetch_one(&pool)
+            .await
+            .expect("统计失败");
+        assert_eq!(item_alive, 1, "点本身属于某一轮跟踪，删判断不该牵连它");
+
+        let doomed_alive: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM watch_note_items WHERE id = ?")
+                .bind(doomed_item)
+                .fetch_one(&pool)
+                .await
+                .expect("统计失败");
+        assert_eq!(
+            doomed_alive, 0,
+            "被删备忘名下的点必须一起走：外键未开，漏删就是孤儿"
+        );
+
+        let snooze: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todo_snooze WHERE kind = 'thesis_due' AND target_id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("统计失败");
+        assert_eq!(snooze, 0, "静默行要删：留着是一条永远不会触发的死记录");
+
+        let other_snooze: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM todo_snooze WHERE kind = 'thesis_due' AND target_id = ?")
+                .bind(other)
+                .fetch_one(&pool)
+                .await
+                .expect("统计失败");
+        assert_eq!(other_snooze, 1, "别的论点的静默不能被误删");
     }
 
     #[tokio::test]

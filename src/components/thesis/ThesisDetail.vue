@@ -79,13 +79,13 @@
       <!-- 改判断：单独一个小表单，不挤占详情阅读区 -->
       <div v-if="editing" class="td-edit">
         <textarea v-model="editText" class="td-edit-input" rows="3" maxlength="400"></textarea>
-        <input
+        <textarea
           v-model="editReason"
           class="td-edit-reason"
-          type="text"
+          rows="2"
           maxlength="120"
           placeholder="为什么改？（可留空，但半年后你会想看到它）"
-        />
+        ></textarea>
         <div class="td-edit-foot">
           <button class="btn btn-default btn-sm" type="button" @click="editing = false">取消</button>
           <button class="btn btn-primary btn-sm" type="button" :disabled="!editText.trim()" @click="saveEdit">保存</button>
@@ -100,15 +100,16 @@
       <span class="td-pending-what">
         {{ pendingChange.kind === 'status' ? '改状态' : `置信改为 ${pendingChange.value} 分` }}
       </span>
-      <input
+      <textarea
         v-model="pendingReason"
         class="td-pending-input"
-        type="text"
+        rows="2"
         maxlength="120"
         placeholder="为什么？（可留空，但半年后你会想看到它）"
-        @keydown.enter.prevent="commitPending"
+        @keydown.ctrl.enter.prevent="commitPending"
+        @keydown.meta.enter.prevent="commitPending"
         @keydown.esc.prevent="cancelPending"
-      />
+      ></textarea>
       <button class="btn btn-default btn-sm" type="button" @click="cancelPending">取消</button>
       <button class="btn btn-primary btn-sm" type="button" @click="commitPending">确认</button>
     </div>
@@ -349,10 +350,14 @@
       </section>
     </div>
 
-    <!-- 删除确认：删除连带证据一起没，必须明确说 -->
+    <!-- 删除确认：删除连带证据一起没，必须明确说。
+         只有证据与变更记录在详情数据里（`thesis_detail` 就返回这两样），能报出条数；
+         判据、复盘条目、审查记录、由它升级上来的备忘都不在详情里，只说清"会被一起删"，
+         不编条数——编出来的数字用户没法核对，反而更不可信。 -->
     <BaseModal :open="confirmDelete" title="删除论点" size="sm" @close="confirmDelete = false">
       <p class="cf-text">
-        将删除「{{ t.statement }}」以及它的 {{ evidence.length }} 条证据和 {{ revisions.length }} 条变更记录。
+        将删除「{{ t.statement }}」以及它的 {{ evidence.length }} 条证据和
+        {{ revisions.length }} 条变更记录，连同判据、复盘条目、审查记录与由它升级上来的备忘。
         这个动作不能撤销。
       </p>
       <div class="cf-foot">
@@ -393,6 +398,14 @@ import {
 const props = defineProps<{
   /** 论点 ID */
   thesisId: number
+  /**
+   * 打开后直接进入「改判断」态
+   *
+   * 列表右键「改判断」用：用户在那里已经表达了编辑意图，再让他在详情里找一次按钮
+   * 是多余的。消费一次后由 `edit-consumed` 通知外壳复位，否则下一次打开别的论点
+   * 会跟着自动进编辑态。
+   */
+  autoEdit?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -407,6 +420,8 @@ const emit = defineEmits<{
   (e: 'open-article', articleId: number, meta: { scrollTop: number; thesis: ThesisLabelInput }): void
   /** 论点被删除 */
   (e: 'deleted'): void
+  /** `autoEdit` 已消费：外壳据此复位，避免下一条论点跟着自动进编辑态 */
+  (e: 'edit-consumed'): void
 }>()
 
 const store = useThesesStore()
@@ -830,6 +845,13 @@ async function bootstrap() {
   await loadTimeline()
   await nextTick()
   titleRef.value?.focus()
+  // 列表右键「改判断」：数据到位后直接进编辑态，并立刻通知外壳复位。
+  // 放在 bootstrap 末尾而不是 watch 里：编辑表单要预填 `t.statement`，
+  // 详情没加载完时预填的是空串。
+  if (props.autoEdit && detail.value) {
+    startEdit()
+    emit('edit-consumed')
+  }
 }
 
 watch(() => props.thesisId, () => void bootstrap(), { immediate: true })
@@ -866,6 +888,8 @@ onMounted(() => {
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text-primary);
+  line-height: 1.5;
+  resize: vertical;
 }
 .td-pending-input:focus {
   outline: none;
@@ -1019,6 +1043,8 @@ onMounted(() => {
   background: var(--surface);
   color: var(--text-primary);
   margin-top: var(--sp-05);
+  line-height: 1.5;
+  resize: vertical;
 }
 .td-edit-reason:focus {
   outline: none;
@@ -1095,7 +1121,7 @@ onMounted(() => {
 }
 .td-sec-tip {
   margin: 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   color: var(--text-tertiary);
 }
 .td-ev-list,
@@ -1189,6 +1215,8 @@ onMounted(() => {
 .td-rev-reason {
   color: var(--text-tertiary);
   font-style: italic;
+  /* 变更理由是多行输入，换行要显示出来 */
+  white-space: pre-wrap;
 }
 .td-tl {
   display: flex;

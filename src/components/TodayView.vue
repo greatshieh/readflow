@@ -753,7 +753,7 @@ function openShareCard() {
 .tv-hint {
   margin: 0;
   padding: 0 var(--sp-1);
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   color: var(--text-tertiary);
   line-height: var(--lh-modal-body);
 }

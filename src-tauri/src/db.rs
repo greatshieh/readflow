@@ -1091,7 +1091,17 @@ impl Entity {
             .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
-        // 待跟踪备忘录显式删：与 thesis::delete 同一条口径，删除不依赖 CASCADE
+        // 待跟踪备忘录显式删：与 thesis::delete 同一条口径，删除不依赖 CASCADE。
+        // 跟踪点必须**先**删——它靠 `note_id` 定位，备忘行没了这条 IN 子查询就查不到
+        // 任何行，孤儿点永远留下且不报错（与 thesis_evidence_source 同一个坑）。
+        sqlx::query(
+            "DELETE FROM watch_note_items \
+             WHERE note_id IN (SELECT id FROM watch_notes WHERE entity_id = ?)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
         sqlx::query("DELETE FROM watch_notes WHERE entity_id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -1157,7 +1167,15 @@ impl Entity {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;
-            // 与单条 delete 同口径：备忘录显式删，不依赖 CASCADE
+            // 与单条 delete 同口径：跟踪点先删、备忘录后删，都不依赖 CASCADE
+            sqlx::query(
+                "DELETE FROM watch_note_items \
+                 WHERE note_id IN (SELECT id FROM watch_notes WHERE entity_id = ?)",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
             sqlx::query("DELETE FROM watch_notes WHERE entity_id = ?")
                 .bind(id)
                 .execute(&mut *tx)
@@ -3986,6 +4004,46 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_watch_notes_due ON watch_notes(status, due_at)")
+        .execute(pool)
+        .await?;
+
+    // ─── 待跟踪备忘录的跟踪点（模块 21 · 子表）────────────────────────────────
+    //
+    // 一条备忘 = **一轮跟踪**（共享标的与到期日），下面挂若干跟踪点。
+    // "下季度财报出来要看三件事"是常态：三个点各有一句结论、成熟时间也不同，
+    // 塞进 `watch_notes.title` 一句话里，结论与升级就都没地方放了。
+    //
+    // # 为什么 `thesis_id` 挂在点上而不是只挂在备忘上
+    // 备忘级 `watch_notes.thesis_id` 是**单值**：三个点里成熟一个、升级成判断之后，
+    // 另两个还得继续跟——单值字段表达不了"这条备忘带出了三条判断"。
+    // 备忘级字段保留，是为了"整条备忘就是一个观点"（没有点）的旧路径与存量数据。
+    //
+    // # 点级只有两态，不做三档
+    // `resolved_at IS NULL` = 还没看；非空 = 看过了（结论写在 `resolved_note`，可空）。
+    // 不引入 `dropped`：点"不看了"就是把它删掉，留一行已死的记录没有意义。
+    //
+    // # 点级「已看」不等于备忘落幕
+    // 部分看完继续跟是常态。整条落幕仍走 `watch::close`，`done` 必须写总结论。
+    //
+    // ⚠️ 与父表同一条口径：删除**不依赖** CASCADE，删备忘/删实体/删论点都要显式处理本表。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS watch_note_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL,                  -- 属于哪一轮跟踪
+            seq INTEGER NOT NULL DEFAULT 0,            -- 展示顺序（同一轮里先看哪个）
+            text TEXT NOT NULL,                        -- 一句话：这一条要跟什么
+            resolved_note TEXT NOT NULL DEFAULT '',    -- 看过了之后的一句结论（可空）
+            resolved_at DATETIME,                      -- 什么时候看的；NULL = 还没看
+            thesis_id INTEGER,                         -- 这一条升级成的论点
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (note_id) REFERENCES watch_notes(id) ON DELETE CASCADE
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    // 唯一的读取路径是"按备忘取它名下的点"，且永远带 `ORDER BY seq, id`
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_watch_note_items_note ON watch_note_items(note_id, seq)")
         .execute(pool)
         .await?;
 

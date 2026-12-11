@@ -44,6 +44,8 @@ export interface WatchNote {
   closedAt: string | null
   /** 到期天数：负数 = 还没到，0 = 今天到期，正数 = 已逾期；无到期日时为 null */
   overdueDays: number | null
+  /** 这一轮挂的跟踪点；没有点时是空数组（不是 null） */
+  items: WatchItem[]
 }
 
 /** 新建入参（内层 snake_case） */
@@ -53,6 +55,8 @@ export interface NewWatchNote {
   detail?: string
   /** `YYYY-MM-DD`；不传或空串 = 不定期 */
   due_at?: string | null
+  /** 一并建出来的跟踪点（空行会被后端丢掉） */
+  items?: string[]
 }
 
 /** 更新入参（不传的字段不改；`due_at` 传空串表示清空到期日） */
@@ -69,6 +73,42 @@ export interface CloseWatchInput {
   status: 'done' | 'dropped'
   /** done 必须写一句结论（后端会拒空的） */
   resolved_note?: string
+}
+
+/**
+ * 一个跟踪点（与 Rust `watch::WatchItem` 对齐）
+ *
+ * 一条备忘 = 一轮跟踪，点是"这轮要看的几件事"。三个点各有一句结论、
+ * 成熟时间也不同，塞进 `title` 一句话里就都没地方放了。
+ */
+export interface WatchItem {
+  id: number
+  noteId: number
+  seq: number
+  /** 一句话：这一条要跟什么 */
+  text: string
+  /** 看过了之后的一句结论（可空） */
+  resolvedNote: string
+  /** 什么时候看的；null = 还没看 */
+  resolvedAt: string | null
+  /** 这一条升级成的论点 */
+  thesisId: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 跟踪点的新建入参（内层 snake_case） */
+export interface NewWatchItem {
+  note_id: number
+  text: string
+}
+
+/** 跟踪点的更新入参（不传的字段不改） */
+export interface WatchItemPatch {
+  text?: string
+  resolved_note?: string
+  /** true = 标为已看；false = 取消已看（后端会连带清空结论） */
+  resolved?: boolean
 }
 
 /** 状态中文名（与 Rust `watch::status_label` 同一套措辞） */
@@ -152,6 +192,40 @@ export const useWatchStore = defineStore('watch', () => {
     await load()
   }
 
+  // ─── 跟踪点 ───────────────────────────────────────────────────────────────
+  //
+  // 点级「已看」不等于备忘落幕：部分看完继续跟是常态。
+  // 点级 thesisId 独立于备忘级——三个点成熟一个升一个。
+
+  /** 给一轮跟踪加一个点 */
+  async function addItem(input: NewWatchItem): Promise<number> {
+    const id = await invoke<number>('watch_item_add', { input })
+    await load()
+    return id
+  }
+
+  /**
+   * 改一个点：文字 / 结论 / 已看状态
+   *
+   * 所属备忘已落幕时后端会拒绝——要改先 `reopen`。
+   */
+  async function updateItem(id: number, patch: WatchItemPatch) {
+    await invoke('watch_item_update', { id, patch })
+    await load()
+  }
+
+  /** 删掉一个点（剩下自动重排顺序） */
+  async function removeItem(id: number) {
+    await invoke('watch_item_delete', { id })
+    await load()
+  }
+
+  /** 把一个点挂到它升级出来的论点上（只关联，不改状态、不自动标已看） */
+  async function linkItemThesis(id: number, thesisId: number) {
+    await invoke('watch_item_link_thesis', { id, thesisId })
+    await load()
+  }
+
   return {
     notes,
     loading,
@@ -163,6 +237,10 @@ export const useWatchStore = defineStore('watch', () => {
     reopen,
     linkThesis,
     remove,
+    addItem,
+    updateItem,
+    removeItem,
+    linkItemThesis,
   }
 })
 

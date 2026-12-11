@@ -156,7 +156,7 @@ async function rescan(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-modal-label);
   line-height: 1.7;
   color: var(--text-secondary);
 }

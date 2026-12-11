@@ -104,16 +104,23 @@
             </label>
             <label class="cv-field">
               <span>为什么盯（一句话）</span>
-              <input v-model="draftReason" class="form-input" maxlength="200" placeholder="例：储能出货拐点，产能先于价格" />
+              <textarea
+                v-model="draftReason"
+                class="form-input form-textarea"
+                rows="2"
+                maxlength="200"
+                placeholder="例：储能出货拐点，产能先于价格"
+              ></textarea>
             </label>
             <label class="cv-field">
               <span>退出条件（什么情况下不盯了）</span>
-              <input
+              <textarea
                 v-model="draftExit"
-                class="form-input"
+                class="form-input form-textarea"
+                rows="2"
                 maxlength="300"
                 placeholder="例：连续两个季度出货低于 80GWh，或价格战导致毛利转负"
-              />
+              ></textarea>
             </label>
             <label class="cv-field">
               <span>产业链位置（手写，不自动推断）</span>
@@ -457,7 +464,7 @@ watch(
 }
 .cv-tip {
   margin: var(--sp-2) 0 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   color: var(--text-tertiary);
   line-height: 1.5;
 }
@@ -480,7 +487,7 @@ watch(
 }
 .cv-add-hint {
   margin: var(--sp-2) 0 0;
-  font-size: var(--fs-modal-meta);
+  font-size: var(--fs-modal-label);
   color: var(--text-tertiary);
 }
 
@@ -574,6 +581,9 @@ watch(
   font-size: var(--fs-modal-label);
   color: var(--text-secondary);
   line-height: 1.6;
+  /* 「为什么盯」「退出条件」是多行输入，默认的 white-space: normal 会把换行折叠
+     成空格——存进库了却显示成一整行，等于输入时白换行。 */
+  white-space: pre-wrap;
 }
 .cv-line b {
   display: inline-block;

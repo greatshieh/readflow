@@ -121,7 +121,7 @@ pub struct CoverageRow {
 pub struct TimelineItem {
     /// 发生时刻（库里原始时间串，UTC）
     pub at: String,
-    /// coverage / thesis / revision / review / evidence / debate / watch / watch_close
+    /// coverage / thesis / revision / review / evidence / debate / watch / watch_close / watch_item
     pub kind: String,
     /// 一句话标题
     pub title: String,
@@ -439,6 +439,12 @@ WITH ev AS (
     UNION ALL
     SELECT w.closed_at, 'watch_close', w.title, w.status, w.resolved_note, '', w.thesis_id
       FROM watch_notes w WHERE w.entity_id = ?1 AND w.closed_at IS NOT NULL
+    UNION ALL
+    -- 跟踪点「看过了」：一轮跟踪里逐点看完的痕迹。
+    -- 只取 `resolved_at IS NOT NULL`——还没看的点没有时刻可上时间线。
+    SELECT i.resolved_at, 'watch_item', i.text, i.resolved_note, w.title, '', i.thesis_id
+      FROM watch_note_items i JOIN watch_notes w ON w.id = i.note_id
+     WHERE w.entity_id = ?1 AND i.resolved_at IS NOT NULL
 )
 SELECT ev.at, ev.kind, ev.a, ev.b, ev.c, ev.d, ev.thesis_id,
        COALESCE(t.statement, '') AS thesis_statement
@@ -449,7 +455,7 @@ ORDER BY ev.at DESC, ev.kind ASC
 /// 一个标的的判断编年史
 ///
 /// 回答的是三个问题：**什么时候开始关注的**（`coverage_history` 的首次加入行）、
-/// **期间怎么变化的**（判断、证据、复查、审查、备忘录八类痕迹）、
+/// **期间怎么变化的**（判断、证据、复查、审查、备忘录、跟踪点九类痕迹）、
 /// **后来对了没有**（头部 summary，对错口径走 `calibration::resolve_outcome`）。
 ///
 /// # 为什么 `thesis_review_items` 必须进来
@@ -669,6 +675,23 @@ fn render_timeline_item(kind: &str, a: &str, b: &str, c: &str, d: &str) -> (Stri
                 one_line(c, 200)
             };
             (title, detail)
+        }
+        "watch_item" => {
+            // a = 点的文字，b = 结论，c = 所属备忘的标题
+            //
+            // 带上"属于哪一轮"是必要的：同一标的可以有好几轮跟踪，
+            // 只写点的文字，半年后看到"毛利率守住了"会不知道说的是哪一轮。
+            let ctx = if c.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" · 属于「{}」", one_line(c, 60))
+            };
+            let detail = if b.trim().is_empty() {
+                format!("（没写结论）{ctx}")
+            } else {
+                format!("{}{ctx}", one_line(b, 200))
+            };
+            (format!("看完一个点：{}", one_line(a, 100)), detail)
         }
         // 未来新增的来源不会让整条查询失败，但必须让人看出来它没被渲染
         other => (format!("（未识别的痕迹：{other}）"), String::new()),
@@ -1517,6 +1540,7 @@ mod tests {
                 title: "等新厂投产".into(),
                 detail: String::new(),
                 due_at: Some("2026-12-31".into()),
+                items: Vec::new(),
             },
         )
         .await
@@ -1544,6 +1568,59 @@ mod tests {
         assert!(closed.title.starts_with("已跟完"), "状态文案走 watch::status_label");
         assert_eq!(closed.detail, "投产推迟到明年二季度");
         assert_eq!(tl.summary.watch_open, 0, "已落幕的不算在跟");
+    }
+
+    /// 跟踪点「看过了」进时间线，且带上"属于哪一轮"
+    ///
+    /// 只取已看的点：还没看的点没有时刻，上不了时间线。
+    #[tokio::test]
+    async fn timeline_includes_resolved_watch_items() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+
+        let id = crate::research::watch::create(
+            &pool,
+            crate::research::watch::NewWatchNote {
+                entity_id: eid,
+                title: "下季度财报看三件事".into(),
+                detail: String::new(),
+                due_at: None,
+                items: vec!["毛利率守不守得住".into(), "海外占比".into()],
+            },
+        )
+        .await
+        .unwrap();
+        let notes = crate::research::watch::list(&pool, Some(eid)).await.unwrap();
+        let note = notes.iter().find(|n| n.id == id).unwrap();
+        let seen = note.items[0].id;
+        let unseen = note.items[1].id;
+
+        crate::research::watch::item_update(
+            &pool,
+            seen,
+            crate::research::watch::WatchItemPatch {
+                resolved: Some(true),
+                resolved_note: Some("守住了".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let tl = timeline(&pool, eid).await.unwrap();
+        let items: Vec<_> = tl.items.iter().filter(|i| i.kind == "watch_item").collect();
+        assert_eq!(items.len(), 1, "只有看过的点该上时间线");
+        assert!(items[0].title.contains("毛利率守不守得住"));
+        assert!(items[0].detail.contains("守住了"), "结论要显示出来");
+        assert!(
+            items[0].detail.contains("下季度财报看三件事"),
+            "必须带上属于哪一轮：同一标的可以有好几轮跟踪"
+        );
+        assert!(
+            !tl.items.iter().any(|i| i.title.contains("海外占比")),
+            "还没看的点不该出现在时间线上"
+        );
+        assert_eq!(unseen, note.items[1].id, "未看的点仍在（sanity）");
     }
 
     /// 移出覆盖后编年史照常出得来

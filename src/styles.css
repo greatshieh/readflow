@@ -1666,6 +1666,17 @@ select:focus-visible {
   /* 输入框不继承字体是浏览器默认行为，显式 inherit 才能跟随界面字体 */
   font-family: inherit;
 }
+/* 多行输入：与 `.form-input` 搭配用（`class="form-input form-textarea"`）。
+   `.form-input` 的 `height: 36px` 与 `padding: 0` 是给单行写的，textarea 直接套会
+   被压成一行且文字贴上下边——必须在这里覆盖掉。
+   `min-height` 保住空态时的视觉高度与单行框一致，展开后靠 `rows` 和拖拽控制。 */
+.form-textarea {
+  height: auto;
+  min-height: 36px;
+  padding: var(--sp-15);
+  line-height: 1.5;
+  resize: vertical;
+}
 .form-input:focus { border-color: var(--primary); }
 .form-input::placeholder { color: var(--text-tertiary); }
 .form-hint { font-size: var(--fs-xs); color: var(--text-tertiary); margin-top: var(--sp-1); }

@@ -264,7 +264,7 @@ async function remove(t: Topic) {
    不写这句，用户会把定义当成随便填的备注 */
 .tp-tip {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-modal-body);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -292,7 +292,7 @@ async function remove(t: Topic) {
 .tp-empty-desc {
   margin: 0;
   max-width: 460px;
-  font-size: 12px;
+  font-size: var(--fs-modal-body);
   line-height: 1.7;
   color: var(--text-secondary);
 }

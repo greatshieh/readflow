@@ -45,18 +45,21 @@
         <button type="button" class="ha-btn ha-btn-quiet" @click="gotoReview">看证据 →</button>
       </div>
 
-      <!-- 理由输入：就地展开一行，不弹窗。回车提交，Esc 收起 -->
+      <!-- 理由输入：就地展开，不弹窗。Ctrl/Cmd+Enter 提交，Esc 收起。
+           多行是因为理由常常不止一句——"已证伪"要写清是哪个条件没兑现。 -->
       <form v-else class="ha-reason" @submit.prevent="submitVerdict(c)">
-        <input
+        <textarea
           :ref="setReasonInput"
           v-model="reasonDraft"
           class="ha-input"
           :class="{ invalid: reasonInvalid }"
-          type="text"
+          rows="2"
           maxlength="200"
-          :placeholder="`为什么判${pendingStatus === 'refuted' ? '已证伪' : '已证实'}？（必填，一句话）`"
+          :placeholder="`为什么判${pendingStatus === 'refuted' ? '已证伪' : '已证实'}？（必填）`"
+          @keydown.ctrl.enter.prevent="submitVerdict(c)"
+          @keydown.meta.enter.prevent="submitVerdict(c)"
           @keydown.esc.stop.prevent="cancelVerdict"
-        />
+        ></textarea>
         <button type="submit" class="ha-btn ha-btn-primary" :disabled="busyId === c.thesisId">确认</button>
         <button type="button" class="ha-btn" @click="cancelVerdict">取消</button>
       </form>
@@ -184,10 +187,10 @@ const reasonInvalid = ref(false)
 /** 理由输入框引用：展开后自动聚焦。
  *  用函数 ref 而不是 `ref<HTMLInputElement>`：输入框写在 `v-for` 里，
  *  模板 ref 会自动变成数组，取值处就得处理"空数组 / 单元素"两种形态。 */
-const reasonInput = ref<HTMLInputElement | null>(null)
+const reasonInput = ref<HTMLTextAreaElement | null>(null)
 
 function setReasonInput(el: unknown) {
-  reasonInput.value = (el as HTMLInputElement) ?? null
+  reasonInput.value = (el as HTMLTextAreaElement) ?? null
 }
 /** 「不再盯」的二次确认对象 */
 const confirmDropId = ref(0)
@@ -560,6 +563,9 @@ void reviewStore.refresh().catch(() => {
   color: var(--text-primary);
   font-size: var(--fs-sm);
   font-family: inherit;
+  /* textarea：多行理由要能撑开并可拖拽 */
+  line-height: 1.5;
+  resize: vertical;
 }
 .ha-input:focus {
   outline: none;

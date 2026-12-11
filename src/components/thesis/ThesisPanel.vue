@@ -21,11 +21,13 @@
       v-else-if="store.detail"
       ref="detailRef"
       :thesis-id="store.detail.thesis.id"
+      :auto-edit="autoEdit"
       @back="back"
       @open-article="onOpenArticle"
       @deleted="onDeleted"
+      @edit-consumed="autoEdit = false"
     />
-    <ThesisList v-else @goto-review="emit('goto-review')" />
+    <ThesisList v-else @goto-review="emit('goto-review')" @edit="onEdit" />
   </div>
 </template>
 
@@ -85,6 +87,14 @@ const segment = defineModel<ThesisSegment>('segment', { default: 'theses' })
 /** 详情组件实例：只为取它的滚动容器（恢复位置用） */
 const detailRef = ref<InstanceType<typeof ThesisDetail> | null>(null)
 
+/**
+ * 「打开即进入编辑态」的一次性意图
+ *
+ * 来自列表右键「改判断」。详情消费后抛 `edit-consumed` 把它复位——不复位的话，
+ * 用户接着打开别的论点会跟着自动进编辑态，而那时他只是想看一眼。
+ */
+const autoEdit = ref(false)
+
 const emit = defineEmits<{
   /**
    * 需要打开原文：交给外壳决定是关弹窗跳主屏，还是就地预览
@@ -104,6 +114,7 @@ const emit = defineEmits<{
  * 只抛事件不清 store 会一直停在详情页（父组件"收下事件但界面没动"）。
  */
 function back() {
+  autoEdit.value = false
   store.closeThesis()
 }
 
@@ -123,7 +134,21 @@ function onOpenArticle(
 
 /** 论点被删除后回列表 */
 function onDeleted() {
+  autoEdit.value = false
   store.closeThesis()
+}
+
+/**
+ * 列表右键「改判断」
+ *
+ * 先置意图再开详情：详情是 `v-if` 挂载的，`autoEdit` 必须在 `bootstrap` 跑之前
+ * 就已经为 true，否则详情挂载时读到的是 false，意图白费。
+ *
+ * @param id - 要编辑的论点 ID
+ */
+function onEdit(id: number) {
+  autoEdit.value = true
+  void store.openThesis(id)
 }
 
 /**

@@ -466,13 +466,23 @@ async fn push_silence_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Resul
 async fn push_watch_items(pool: &SqlitePool, out: &mut Vec<TodoItem>) -> Result<(), String> {
     for note in watch::due(pool, WATCH_DUE_LIMIT).await? {
         let overdue_days = note.overdue_days.unwrap_or(0);
+        // 进度只报"还剩几个没看"，不报"共几个"：到期那一刻用户只关心还剩什么，
+        // 总数在列表页看得见。
+        let pending = note.items.iter().filter(|i| i.resolved_at.is_none()).count();
+        let tail = if pending > 0 {
+            format!(" · 还剩 {pending} 个点没看")
+        } else if !note.items.is_empty() {
+            " · 点都看过了，可以收尾".to_string()
+        } else {
+            String::new()
+        };
         out.push(TodoItem {
             kind: "watch_due".into(),
             title: format!("该看了：{}", note.title),
             detail: if overdue_days > 0 {
-                format!("{} · 已逾期 {} 天", note.entity_name, overdue_days)
+                format!("{} · 已逾期 {} 天{tail}", note.entity_name, overdue_days)
             } else {
-                format!("{} · 今天到期", note.entity_name)
+                format!("{} · 今天到期{tail}", note.entity_name)
             },
             priority: if overdue_days > 0 { "mid" } else { "low" }.into(),
             target: "watch".into(),
@@ -787,6 +797,7 @@ mod tests {
                 title: "等新厂投产".into(),
                 detail: String::new(),
                 due_at: Some("2000-01-01".into()),
+                items: Vec::new(),
             },
         )
         .await
@@ -798,6 +809,7 @@ mod tests {
                 title: "等这笔并购落地".into(),
                 detail: String::new(),
                 due_at: Some("2000-01-02".into()),
+                items: Vec::new(),
             },
         )
         .await
