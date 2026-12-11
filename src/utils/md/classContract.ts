@@ -3,7 +3,7 @@
  *
  * # 为什么逐 token 覆写而不是改 CSS
  * `styles/report-content.css` 有 328 行是按旧渲染器的产出写的，`.md-p` / `.md-ul` /
- * `.md-table-wrap` / `.md-pre` / `.md-li-children` 这些类名是**契约**。换渲染库时
+ * `.md-table-wrap` / `.md-pre` / `.md-li-children` 这些类名是契约。换渲染库时
  * 改 CSS 会让"报告页、笔记预览、导出 HTML、AI 回答"四处同时漂移；覆写渲染规则
  * 只动一个文件，产出与旧版逐像素一致。
  *
@@ -34,11 +34,6 @@ const NO_BREAK_BEFORE = new Set([
   'callout_close',
 ])
 
-/**
- * 注册类名契约
- *
- * @param md - markdown-it 实例
- */
 export function installClassContract(md: MarkdownIt): void {
   const rules = md.renderer.rules
   /** 列表嵌套深度：>1 时给内层补 `.md-li-children` 包裹 */

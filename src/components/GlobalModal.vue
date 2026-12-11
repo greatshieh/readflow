@@ -106,10 +106,8 @@ const { activeModal } = storeToRefs(modalStore)
 // closeWithResult 是函数（非响应式），直接从 store 解构即可
 const { closeWithResult } = modalStore
 
-/** prompt 输入框的当前值 */
 const inputValue = ref('')
 
-/** 对消息中的 HTML 实体进行转义，防止 XSS */
 const escapedMessage = ref('')
 
 /**
@@ -132,7 +130,6 @@ watch(
   }
 )
 
-/** HTML 实体转义，防止 v-html 注入攻击 */
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -144,8 +141,6 @@ function escapeHtml(text: string): string {
 
 /**
  * 确认弹窗：用户点击"确定"
- *
- * @returns 无返回值；副作用为 closeWithResult(true)
  */
 function handleConfirm() {
   closeWithResult(true)
@@ -153,8 +148,6 @@ function handleConfirm() {
 
 /**
  * 确认弹窗：用户点击"取消"
- *
- * @returns 无返回值；副作用为 closeWithResult(false)
  */
 function handleCancel() {
   closeWithResult(false)
@@ -162,8 +155,6 @@ function handleCancel() {
 
 /**
  * 输入弹窗：用户点击"确定"或按 Enter
- *
- * @returns 无返回值；副作用为 closeWithResult(inputValue)
  */
 function handlePromptConfirm() {
   closeWithResult(inputValue.value)
@@ -171,8 +162,6 @@ function handlePromptConfirm() {
 
 /**
  * 输入弹窗：用户点击"取消"
- *
- * @returns 无返回值；副作用为 closeWithResult(null)
  */
 function handlePromptCancel() {
   closeWithResult(null)
@@ -180,8 +169,6 @@ function handlePromptCancel() {
 
 /**
  * 提示弹窗：用户点击"确定"
- *
- * @returns 无返回值；副作用为 closeWithResult(undefined)
  */
 function handleAlertConfirm() {
   closeWithResult(undefined)
@@ -189,8 +176,6 @@ function handleAlertConfirm() {
 
 /**
  * 通用关闭：confirm/prompt 的取消路径（Esc / 遮罩 / × / 取消按钮），alert 的确定路径
- *
- * @returns 无返回值
  */
 function handleClose() {
   if (activeModal.value?.type === 'alert') {
@@ -204,7 +189,7 @@ function handleClose() {
 <style scoped>
 /* 面板外壳（遮罩 / 圆角 / 投影 / 宽度 / 入场动画）由 BaseModal 提供，不再自绘。 */
 
-/* ─── 弹窗头部 ──────────────────────────────────────────── */
+/* ─── 弹窗头部  */
 .modal-header {
   display: flex;
   align-items: center;
@@ -243,7 +228,7 @@ function handleClose() {
   color: var(--text-primary);
 }
 
-/* ─── 弹窗内容 ──────────────────────────────────────────── */
+/* ─── 弹窗内容  */
 .modal-body {
   padding: var(--sp-4);
   /* confirm / prompt / alert 三态共用。面板是 max-height:86vh + overflow:hidden，
@@ -263,7 +248,7 @@ function handleClose() {
   white-space: pre-wrap;
 }
 
-/* ─── prompt 输入框 ─────────────────────────────────────── */
+/* ─── prompt 输入框  */
 .modal-input-wrap {
   padding: 0 var(--sp-4) var(--sp-3);
   flex: 0 0 auto;
@@ -295,7 +280,7 @@ function handleClose() {
   margin: var(--sp-05) 0 0;
 }
 
-/* ─── 弹窗底部按钮 ──────────────────────────────────────── */
+/* ─── 弹窗底部按钮  */
 .modal-footer {
   display: flex;
   justify-content: flex-end;

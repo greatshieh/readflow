@@ -30,7 +30,6 @@
 
 withDefaults(
   defineProps<{
-    /** 占位行数 */
     rows?: number
   }>(),
   { rows: 7 },

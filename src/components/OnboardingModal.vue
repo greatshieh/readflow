@@ -112,9 +112,6 @@ function prev(): void {
  * 派发某一步对应的 window 事件，打开真实弹窗
  *
  * 事件名与命令面板/菜单里的入口同构，保证引导跳过去的就是用户之后会自己用的那个界面。
- *
- * @param event - window 事件名（如 `open-add-feed`）
- * @returns 无返回值；副作用为 dispatch 一个 CustomEvent
  */
 function jump(event: string): void {
   window.dispatchEvent(new CustomEvent(event))

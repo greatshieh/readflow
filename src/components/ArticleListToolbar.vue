@@ -105,9 +105,9 @@
  * 2026-11-26 起，原独立的排序栏（ArticleSortBar）并入本行，列表栏少一行 chrome。
  *
  * # 为什么是「直接写 store + 事件回调」的混合边界
- * - 搜索词、视图筛选（viewFilter）**只改 store 状态**：父组件的范围键 watcher 会据此重新
+ * - 搜索词、视图筛选（viewFilter）只改 store 状态：父组件的范围键 watcher 会据此重新
  *   拉取列表，因此这里直接读写 store 更短，也避免把两个双向绑定再透传一层；
- * - 排序 / 分组切换、刷新、全部已读、清空搜索、退出标签视图**要触发父组件的动作**
+ * - 排序 / 分组切换、刷新、全部已读、清空搜索、退出标签视图要触发父组件的动作
  *   （重载列表 / 清缩略图缓存 / 弹提示 / 复位后端结果），一律 emit 出去，
  *   由父组件决定怎么做——组件不掌握"重新取数"这件事。
  *
@@ -127,7 +127,6 @@ import type { Tag } from '@/types'
 const props = defineProps<{
   /** 当前生效的标签范围（null 表示不按标签筛选）；由父组件从 tags 目录反查后传入 */
   activeTag: Tag | null
-  /** 当前范围内的未读总数，决定「全部已读」是否可用 */
   unreadInScope: number
   /** 书签视图的分组维度（父组件持有，经本组件透传给分组下拉） */
   groupMode: 'tag' | 'time'
@@ -138,13 +137,10 @@ const emit = defineEmits<{
   (e: 'clear-search'): void
   /** 请求退出标签视图（回到全部文章） */
   (e: 'clear-tag-scope'): void
-  /** 请求刷新当前范围 */
   (e: 'refresh'): void
-  /** 请求把当前范围全部标记为已读 */
   (e: 'mark-all'): void
   /** 切换排序方式；清缓存与重载逻辑在父组件 */
   (e: 'change-sort', key: ArticleSortKey): void
-  /** 切换书签视图的分组维度 */
   (e: 'update:groupMode', mode: 'tag' | 'time'): void
 }>()
 
@@ -161,7 +157,6 @@ const SORT_OPTIONS: SelectOption[] = [
   { value: 'title', label: '名称' }
 ]
 
-/** 书签视图分组维度下拉的可选项 */
 const GROUP_OPTIONS: SelectOption[] = [
   { value: 'tag', label: '按标签分组' },
   { value: 'time', label: '按时间分组' }

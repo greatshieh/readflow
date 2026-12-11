@@ -160,7 +160,7 @@
  * # 职责
  * 标记已读/未读、收藏、标签浮层、目录浮层、译文、专注、导出、更多菜单，
  * 以及导出/复制的短暂反馈。所有"看一眼文章就能自己做完"的动作都在组件内部完成，
- * 只有会改动**宿主渲染结果**的两个动作向外抛：
+ * 只有会改动宿主渲染结果的两个动作向外抛：
  * - `toggle-translation`：`showTranslation` 决定正文渲染的是原文还是译文；
  * - `open-url`：会在宿主里打开内嵌网页视图（`webViewUrl`）。
  *
@@ -187,7 +187,6 @@ import { useScopedTimers } from '@/composables/useScopedTimers'
 import type { Article } from '@/types'
 
 const props = defineProps<{
-  /** 当前正在阅读的文章 */
   article: Article
   /** 正文目录条目（由宿主从已渲染的正文 DOM 里取） */
   tocItems: TocItem[]
@@ -235,15 +234,12 @@ const returnTitle = computed(() => {
   return `回到今日要闻 · 第 ${r.index + 1} 条 / 共 ${r.total} 条（${kbd}）`
 })
 
-/** 更多菜单展开态 */
 const showMore = ref(false)
-/** 标签浮层展开态 */
 const showTags = ref(false)
 /** 标签按钮所在容器（点击外部关闭浮层时用于判断命中范围） */
 const tagsWrapRef = ref<HTMLElement | null>(null)
 /** 目录浮层容器（同样加进外点关闭的判断范围） */
 const tocWrapRef = ref<HTMLElement | null>(null)
-/** 目录浮层是否展开 */
 const showToc = ref(false)
 /** 当前文章的标签数（驱动按钮点亮与角标） */
 const tagCount = computed<number>(() => props.article.tags?.length ?? 0)
@@ -267,21 +263,17 @@ watch(
   }
 )
 
-/** 导出到 Obsidian 的反馈 */
 const exportMsg = ref('')
 const exportMsgError = ref(false)
-/** 复制反馈 */
 const copyMsg = ref('')
 
 /** 复制反馈等延时复位：句柄随组件卸载统一清理（见 useScopedTimers） */
 const { schedule } = useScopedTimers()
 
-/** 切换当前文章已读/未读 */
 async function toggleRead() {
   await articlesStore.setRead(props.article.id, !props.article.is_read)
 }
 
-/** 切换收藏 */
 async function handleToggleBookmark() {
   await articlesStore.toggleBookmark(props.article.id)
 }
@@ -291,15 +283,12 @@ async function handleToggleBookmark() {
  *
  * 展开时顺带重载一次标签目录：文章数（chip 右侧计数）会随打标/删标变化，
  * 用挂载时的旧快照会让用户看到过时数字。目录只有几十条，重载成本可忽略。
- *
- * @returns 无返回值；翻转 showTags
  */
 function toggleTags() {
   showTags.value = !showTags.value
   if (showTags.value) tagsStore.loadTags()
 }
 
-/** 导出到 Obsidian */
 async function handleExportObsidian() {
   exportMsg.value = ''
   exportMsgError.value = false
@@ -333,15 +322,12 @@ function flashCopy(msg: string) {
  *
  * 先收起菜单（它是本组件的内部状态），再请宿主切换到网页视图；
  * 宿主那边只管 webViewUrl，不再回头重置本组件的菜单态。
- *
- * @returns 无返回值
  */
 function openOriginal() {
   showMore.value = false
   emit('open-url')
 }
 
-/** 复制链接到剪贴板 */
 async function copyLink() {
   const url = props.article.link
   showMore.value = false
@@ -354,7 +340,6 @@ async function copyLink() {
   }
 }
 
-/** 复制标题到剪贴板 */
 async function copyTitle() {
   const title = props.article.title
   showMore.value = false
@@ -371,8 +356,6 @@ async function copyTitle() {
  * 手动重新生成 AI 摘要
  *
  * 与自动摘要共用 store 的调用；作为「AI 摘要」开关关掉后的手动出口存在。
- *
- * @returns 无返回值；结果由 store 写入 ai_summary / aiError
  */
 async function regenerateSummary() {
   showMore.value = false
@@ -389,8 +372,6 @@ async function regenerateSummary() {
  *
  * 用 document 级监听而非全屏透明遮罩：遮罩会吞掉滚轮事件导致正文无法滚动，
  * 而监听只判断点击目标，不影响任何滚动或文本选择行为。
- *
- * @param e - 鼠标事件
  */
 function onDocumentClick(e: MouseEvent) {
   const target = e.target as Node | null
@@ -405,11 +386,6 @@ function onDocumentClick(e: MouseEvent) {
   }
 }
 
-/**
- * Esc 收起浮层
- *
- * @param e - 键盘事件
- */
 function onDocumentKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (showTags.value) showTags.value = false
@@ -491,7 +467,7 @@ html[data-theme='dark'] .content-toolbar {
 .tb-btn:disabled { opacity: 0.5; cursor: default; }
 .tb-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 
-/* ── 返回今日要闻 ───────────────────────────────────────────────────────
+/* ── 返回今日要闻
    不套 .tb-btn：那套是"对这篇文章做什么"的动作按钮（方底 + 边框 + 选中态），
    而这条是"从哪来的"。给它同一套外观会把导航读成第八个操作。
    只让箭头带主色，文字用正文色、计数用三级色——一眼能分出"回哪 / 第几条"。

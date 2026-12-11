@@ -42,11 +42,9 @@ import MarkdownPreviewModal from '@/components/MarkdownPreviewModal.vue'
 import type { Dossier } from '@/stores/coverage'
 
 const props = defineProps<{
-  /** 是否打开 */
   open: boolean
   /** 组装结果；为空且不在加载中时显示失败态 */
   dossier: Dossier | null
-  /** 是否正在生成 */
   loading: boolean
   /** 生成失败原因 */
   error: string

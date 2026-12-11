@@ -98,7 +98,6 @@ import SelectionBox from '@/components/SelectionBox.vue'
 import type { Feed } from '@/types'
 
 const props = defineProps<{
-  /** 要渲染的订阅源 */
   feed: Feed
   /** 是否为当前选中源（驱动主色指示条与文字高亮） */
   active: boolean
@@ -118,7 +117,6 @@ const emit = defineEmits<{
   (e: 'select'): void
   /** 右键 / 键盘 Shift+F10·菜单键：父组件在事件坐标处弹出配置菜单 */
   (e: 'contextmenu', event: MouseEvent | KeyboardEvent): void
-  /** 批量模式下勾选 / 取消勾选该行 */
   (e: 'toggle'): void
 }>()
 
@@ -127,8 +125,6 @@ const emit = defineEmits<{
  *
  * 批量模式下不打开订阅源：用户正在挑要删/要移动的几行，跳转会让选择列表
  * 连同中栏一起被换掉，勾好的内容看起来"消失了"。
- *
- * @returns 无返回值；按模式抛 `toggle` 或 `select`
  */
 function onRowClick() {
   if (props.selectable) emit('toggle')
@@ -140,9 +136,6 @@ function onRowClick() {
  *
  * 批量模式内直接吞掉（模板已 prevent 原生菜单）：模式内出现"编辑订阅/取消订阅"
  * 会让人以为右键作用于整体选择，而它实际只作用于这一行。
- *
- * @param e - 右键 / 键盘菜单事件
- * @returns 无返回值
  */
 function onContextMenu(e: MouseEvent | KeyboardEvent) {
   if (props.selectable) return
@@ -162,9 +155,6 @@ function onContextMenu(e: MouseEvent | KeyboardEvent) {
  * 只在本行自身持有焦点时生效：行内还嵌着可聚焦的错误图标（AppTooltip 的 trigger），
  * 若把从它冒泡上来的按键也当成本行的语义，用户 Tab 到图标后按 Space 会意外切换订阅源
  * （列表被重置，阅读位置也一起丢），而预期只是看错误原因。
- *
- * @param e - keydown 事件
- * @returns 无返回值
  */
 function onKeydown(e: KeyboardEvent) {
   if (e.target !== e.currentTarget) return
@@ -190,8 +180,6 @@ function onKeydown(e: KeyboardEvent) {
  * 之所以改 DOM 而不清空 `feed.icon`：后者会污染 store 数据，且图标地址一旦为空，
  * 后续刷新再也拿不回来。模板上的 `:key="feed.icon"` 会在图标被刷新替换时重挂载
  * 该节点，从而自动清掉这里留下的隐藏状态。
- *
- * @param e - `<img>` 的 error 事件
  */
 function hideBrokenIcon(e: Event) {
   const img = e.target as HTMLImageElement | null

@@ -131,7 +131,7 @@
  * # 解决的是什么问题
  * 首页原来只有「待办列表 + 跳转按钮」，于是"推进一件事"的路径是：
  * 首页 → 切空间 → 找页签 → 找到那一条 → 处置。四步里三步是导航。
- * 本组件把那几类**不需要看原文就能下结论**的动作直接放到首页办掉。
+ * 本组件把那几类不需要看原文就能下结论的动作直接放到首页办掉。
  *
  * # 为什么只有这四类
  * 判据到期（有判据就有结论标准）、覆盖待定（要不要继续盯是纯决策）、
@@ -180,7 +180,6 @@ const error = ref('')
 const activeThesisId = ref(0)
 /** 待提交的状态：confirmed / refuted */
 const pendingStatus = ref<'confirmed' | 'refuted'>('refuted')
-/** 理由草稿 */
 const reasonDraft = ref('')
 /** 理由为空时的高亮（提交过一次才亮，避免一展开就报错） */
 const reasonInvalid = ref(false)
@@ -192,7 +191,6 @@ const reasonInput = ref<HTMLTextAreaElement | null>(null)
 function setReasonInput(el: unknown) {
   reasonInput.value = (el as HTMLTextAreaElement) ?? null
 }
-/** 「不再盯」的二次确认对象 */
 const confirmDropId = ref(0)
 
 /** 到期卡片（按逾期天数倒序，后端已排好） */
@@ -214,7 +212,6 @@ function dueLabel(days: number | null): string {
   return days === 0 ? '今天到期' : `逾期 ${days} 天`
 }
 
-/** 展开理由输入框 */
 async function beginVerdict(card: ReviewCard, status: 'confirmed' | 'refuted') {
   activeThesisId.value = card.thesisId
   pendingStatus.value = status
@@ -347,8 +344,6 @@ function openEntity(entityId: number) {
  *
  * 结论必填（后端会拒空的）："跟完了"和"忘了它"在半年后无法区分，
  * 这条记录就白记了。所以这里用输入弹窗要一句话，而不是点一下就落幕。
- *
- * @param item - 待办条目（`targetId` 是**备忘录 ID**，不是实体 ID）
  */
 async function finishWatch(item: TodoItem) {
   const note = await showPrompt({
@@ -377,8 +372,6 @@ async function finishWatch(item: TodoItem) {
  *
  * 走静默而不是改到期日：静默是"这两周先别提醒"，到期日仍然记着当初说的那天。
  * 改到期日会把"我原以为那天能知道"这个信息抹掉。
- *
- * @param item - 待办条目（`targetId` 是备忘录 ID，静默键按它算）
  */
 async function laterWatch(item: TodoItem) {
   busyId.value = item.targetId

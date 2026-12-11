@@ -128,14 +128,12 @@ import { computed, ref } from 'vue'
 import type { MarkAction, ReviewCard } from '@/stores/review'
 
 const props = defineProps<{
-  /** 卡片数据 */
   card: ReviewCard
   /** 有处置在途（防连点） */
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  /** 记一次处置 */
   (e: 'mark', action: MarkAction, payload: { confidence?: number; status?: string; reason?: string }): void
   /** 请求编辑判据（建议句可能为空串） */
   (e: 'edit-falsifier', suggestion: string): void
@@ -143,13 +141,12 @@ const emit = defineEmits<{
 
 /** 当前展开的面板：'' = 都收起 */
 const panel = ref<'' | 'confidence' | 'status'>('')
-/** 草稿置信 */
 const draftConfidence = ref(props.card.confidence)
 /**
  * 草稿状态
  *
  * 刻意用 `string` 而不是 `ReviewCard['status']`：归档不是卡片会出现的状态
- * （后端 `WHERE status <> 'archived'` 已排除），但它是**可选的目标状态**。
+ * （后端 `WHERE status <> 'archived'` 已排除），但它是可选的目标状态。
  * 用卡片的联合类型会让"归档"这个选项无法赋值。
  */
 const draftStatus = ref<string>(props.card.status)
@@ -168,11 +165,6 @@ const statusLabel = computed(
   () => STATUS_OPTIONS.find(s => s.value === props.card.status)?.label ?? props.card.status,
 )
 
-/**
- * 展开 / 收起某个面板
- *
- * @param next - 目标面板
- */
 function toggle(next: 'confidence' | 'status'): void {
   panel.value = panel.value === next ? '' : next
   reason.value = ''
@@ -185,7 +177,6 @@ function keep(): void {
   emit('mark', 'unchanged', {})
 }
 
-/** 提交改置信 */
 function submitConfidence(): void {
   if (draftConfidence.value === props.card.confidence) {
     // 值没变就不是"改置信"，按"保持"记：否则变更史上会出现一条 from==to 的空记录
@@ -197,7 +188,6 @@ function submitConfidence(): void {
   panel.value = ''
 }
 
-/** 提交改状态 */
 function submitStatus(): void {
   if (draftStatus.value === props.card.status) {
     keep()
@@ -212,9 +202,6 @@ function submitStatus(): void {
  * 把 `YYYY-MM-DD HH:MM:SS` 截成 `MM-DD`
  *
  * 卡片上只需要"多久以前"的量级，完整时间戳会把一行挤满。
- *
- * @param ts - 时间戳字符串
- * @returns 短日期；无法解析时原样返回
  */
 function shortDate(ts: string): string {
   const m = ts.match(/^(\d{4})-(\d{2})-(\d{2})/)

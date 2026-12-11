@@ -82,11 +82,9 @@ import { formatDistance } from '@/utils/format'
 defineProps<{
   /** 要闻条目（后端已排序、同源已去重） */
   items: TodayHighlight[]
-  /** 是否加载中 */
   loading: boolean
   /** 加载失败原因（空串表示没失败） */
   error: string
-  /** 今日文章总数，用于页脚的"共 N 篇" */
   total: number
 }>()
 

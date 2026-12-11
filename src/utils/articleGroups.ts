@@ -33,9 +33,6 @@ export interface ArticleGroup {
  * 依赖后端按 `published_at` 倒序返回：一旦分组标签交错出现（今天 / 更早 / 今天），
  * 分组头就不再表达「时间远近」，所以调用方必须只在时间序下使用本函数。
  * 时间戳无法解析的文章归入「更早」——宁可归到最旧一档，也不要凭空造出一个无意义的组。
- *
- * @param list - 已按发布时间倒序排好的文章
- * @returns 分组数组，顺序即 今天 → 昨天 → 本周 → 本月 → 更早（只含非空组）
  */
 export function groupByDate(list: Article[]): ArticleGroup[] {
   const now = new Date()
@@ -66,15 +63,11 @@ export function groupByDate(list: Article[]): ArticleGroup[] {
  * 把文章按标签分组（书签视图的「收藏夹」）
  *
  * 归组规则（与用户确认过的口径一致）：
- * - 多标签文章只出现在**最靠前**的那个标签组，不在多个组里重复出现；
+ * - 多标签文章只出现在最靠前的那个标签组，不在多个组里重复出现；
  *   "最靠前"用的是与组顺序同一套排序，避免出现"文章落在它所属却排得更后面的一组"。
  * - 没有标签的文章归入末尾的「未分类」组，该组恒置底——它是兜底桶而非真正的收藏夹。
  * - 目录里没有的标签（目录未加载 / 标签刚在别处被删）排到最后，名称与颜色取自文章自身的标签对象。
  * - 只输出非空组，因此不会出现点开就空的收藏夹。
- *
- * @param list - 当前视图下的文章（书签视图下已由后端按 `is_bookmarked` 过滤）
- * @param rank - 标签 ID → 名称序位置（由标签目录构造，见 `ArticleColumn` 的 `tagRank`）
- * @returns 分组数组，按标签名称序排列，「未分类」在末尾
  */
 export function groupByTag(list: Article[], rank: Map<number, number>): ArticleGroup[] {
   const order = (id: number) => rank.get(id) ?? Number.MAX_SAFE_INTEGER

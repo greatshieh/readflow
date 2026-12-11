@@ -9,15 +9,15 @@
  * 3. 阅读字号（font_size）：档位 → 根节点 --reading-scale 变量（仅阅读区）。
  *
  * # 关于字体族
- * 字体族（界面 / 内容）**不再由用户选择**：应用内置 Inter + Noto Sans SC，
+ * 字体族（界面 / 内容）不再由用户选择：应用内置 Inter + Noto Sans SC，
  * 由 styles.css 的 `--font` 统一声明，`--ui-font` 与 `--reading-font` 只是
  * 指向它的间接层。设置页已移除对应下拉，这里也不再写这两个变量——否则
  * 历史设置值（ui_font / content_font）会盖掉内置字体。
  *
  * # 设计意图
- * - **单一入口**：任何修改外观设置的代码只需调用 [`applyAppearance`]，
+ * - 单一入口：任何修改外观设置的代码只需调用 [`applyAppearance`]，
  *   无需关心变量名与映射关系；未来新增外观维度也只改本文件。
- * - **跟随系统**：theme 为 system 时监听系统配色变化并实时切换；
+ * - 跟随系统：theme 为 system 时监听系统配色变化并实时切换；
  *   监听器只在主题确为 system 时挂载，切换到 light/dark 时自动移除。
  */
 
@@ -49,12 +49,6 @@ const READING_SCALE: Record<string, string> = {
 /** 系统配色变化监听器（仅 theme=system 时挂载；用于卸载旧监听） */
 let systemThemeQuery: MediaQueryList | null = null
 
-/**
- * 按设置解析当前应使用的主题
- *
- * @param theme - 设置值：light / dark / system（其他值按 light 处理）
- * @returns 'light' 或 'dark'；system 时取系统当前配色
- */
 function resolveTheme(theme: string): 'light' | 'dark' {
   if (theme === 'dark') return 'dark'
   if (theme === 'system') {
@@ -70,9 +64,6 @@ function resolveTheme(theme: string): 'light' | 'dark' {
  * 一次调用同时处理：data-theme、--ui-zoom、--reading-scale。
  * 启动时（App.vue onMounted）与设置保存后（SettingsModal）都调用它，
  * 保证两处行为完全一致。
- *
- * @param settings - 已加载的设置 store（至少支持 getSetting）
- * @returns 无返回值；副作用为写 html 的 data-theme 与 CSS 变量、维护系统配色监听
  */
 export function applyAppearance(settings: AppearanceSettings): void {
   // ── 主题 ──
@@ -106,8 +97,6 @@ export function applyAppearance(settings: AppearanceSettings): void {
  * 直接读 html 当前的 data-theme 语义不够——需要按设置值重新解析，
  * 但设置值只能由 store 提供；此处从 html 上取回的 data-theme 是解析后的结果，
  * 因此改为读取本次会话缓存的设置值（挂在 dataset 上）再判断是否为 system。
- *
- * @returns 无返回值；副作用为 system 配色变化时切换 data-theme
  */
 function onSystemThemeChange(): void {
   // 仅当"设置意图"是 system 时才跟随变化；意图值由 applyAppearance 写入 dataset
@@ -121,17 +110,16 @@ function onSystemThemeChange(): void {
  * 读取当前界面的主题快照（供报告导出使用）
  *
  * # 为什么报告需要它
- * 研究报告是**离线单文件 HTML**，脱离 App 独立打开，读不到运行时的
+ * 研究报告是离线单文件 HTML，脱离 App 独立打开，读不到运行时的
  * `data-theme` 属性。报告侧只能靠 `@media (prefers-color-scheme)`
  * 猜系统主题，于是「应用里选了亮色、系统是暗色」这类组合会渲出另一套配色，
  * 与用户导出时看到的界面对不上。把此刻的主题与主色一并交给报告写进 `:root`，
  * 两处就严格同源；取不到时报告自动回退媒体查询，定时任务等无前端上下文的路径行为不变。
  *
  * # 为什么主色要读计算值
- * 明暗两套主题的主色不同（暗色提亮一档保证对比度），报告要跟随的是**当前主题**
+ * 明暗两套主题的主色不同（暗色提亮一档保证对比度），报告要跟随的是当前主题
  * 的实际取值，故读 `getComputedStyle` 的 --primary，而非写死的字面量。
  *
- * @returns `{ mode, accent }`：`mode` 为已解析的 'light' / 'dark'（system 已被 resolveTheme 解析），
  *          `accent` 为主色的十六进制值；读取失败时返回 null（调用方回退系统主题）
  */
 export function readThemeSnapshot(): { mode: string; accent: string } | null {
@@ -139,7 +127,7 @@ export function readThemeSnapshot(): { mode: string; accent: string } | null {
     const root = document.documentElement
     const mode = root.dataset.theme
     if (mode !== 'light' && mode !== 'dark') return null
-    // `getPropertyValue` 取的是变量**声明值**（可能是字面量或 var() 链），
+    // `getPropertyValue` 取的是变量声明值（可能是字面量或 var() 链），
     // 故再经 trim 规整；空值说明样式未加载完成，视为不可用。
     const accent = getComputedStyle(root).getPropertyValue('--primary').trim()
     if (!accent) return null

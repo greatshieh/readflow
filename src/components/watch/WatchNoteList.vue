@@ -454,7 +454,6 @@ const entities = useEntitiesStore()
 const theses = useThesesStore()
 const toast = useToastStore()
 
-/** 新建表单开关 */
 const adding = ref(false)
 const saving = ref(false)
 const addError = ref('')
@@ -484,9 +483,7 @@ const promoteTarget = ref<{
   kind: 'note' | 'item'
   /** 备忘 ID（两种 kind 都要：回填后要刷新，且表单挂在卡片里） */
   noteId: number
-  /** `kind='item'` 时是点 ID */
   itemId: number
-  /** 预填用的来源文字 */
   source: string
   entityId: number
 } | null>(null)
@@ -556,7 +553,6 @@ function toggleAdd() {
   addError.value = ''
 }
 
-/** 提交新建 */
 async function submitAdd() {
   if (!canAdd.value || saving.value) return
   saving.value = true
@@ -581,7 +577,6 @@ async function submitAdd() {
   }
 }
 
-/** 展开整条备忘的「写成判断」 */
 function openPromote(n: WatchNote) {
   if (promoteTarget.value?.kind === 'note' && promoteTarget.value.noteId === n.id) {
     promoteTarget.value = null
@@ -599,7 +594,6 @@ function openPromote(n: WatchNote) {
   promoteError.value = ''
 }
 
-/** 展开单个点的「写成判断」 */
 function openPromoteItem(n: WatchNote, it: WatchItem) {
   if (promoteTarget.value?.kind === 'item' && promoteTarget.value.itemId === it.id) {
     promoteTarget.value = null
@@ -626,7 +620,7 @@ const canPromote = computed(() => promoteStatement.value.trim().length > 0)
  * 提示用户手动去关联比把判断删掉好——判断是更贵的东西。
  *
  * 回填按 `kind` 分流：整条走 `linkThesis`（备忘级 `thesis_id`），
- * 点走 `linkItemThesis`（点级）。点级升级**不写**备忘级字段——
+ * 点走 `linkItemThesis`（点级）。点级升级不写备忘级字段——
  * 那会让"三个点各升一个"退化成"整条只认最后一条"。
  */
 async function submitPromote(n: WatchNote) {
@@ -658,7 +652,7 @@ async function submitPromote(n: WatchNote) {
   }
 }
 
-// ─── 跟踪点 ───────────────────────────────────────────────────────────────────
+// ─── 跟踪点
 
 /**
  * 标已看 / 取消已看
@@ -685,7 +679,6 @@ async function toggleItem(n: WatchNote, it: WatchItem) {
   }
 }
 
-/** 展开「写结论」 */
 function openItemNote(it: WatchItem) {
   if (notingItemId.value === it.id) {
     notingItemId.value = 0
@@ -699,7 +692,7 @@ function openItemNote(it: WatchItem) {
 /**
  * 存结论
  *
- * 写结论**不等于**标已看：有人是先写下"还没出结果"再等下一次。
+ * 写结论不等于标已看：有人是先写下"还没出结果"再等下一次。
  * 两种状态各自独立，用户想怎么记就怎么记。
  */
 async function saveItemNote(n: WatchNote, it: WatchItem) {
@@ -714,7 +707,6 @@ async function saveItemNote(n: WatchNote, it: WatchItem) {
   }
 }
 
-/** 展开「加一个点」 */
 function openAddItem(n: WatchNote) {
   addingItemNoteId.value = n.id
   newItemText.value = ''
@@ -740,7 +732,7 @@ async function submitAddItem(n: WatchNote) {
  * 删掉一个点
  *
  * 点没有"不跟了"档：删掉就是删掉，所以要二次确认。
- * 已经升级成判断的点，删点**不删判断**——判断是更贵的东西。
+ * 已经升级成判断的点，删点不删判断——判断是更贵的东西。
  */
 async function removeItem(n: WatchNote, it: WatchItem) {
   const ok = await showConfirm({
@@ -1069,7 +1061,7 @@ onMounted(() => {
   color: var(--danger-text);
 }
 
-/* ─── 跟踪点 ───
+/* ─── 跟踪点
    点的视觉层级必须低于备忘标题：它们是"这轮要看的几件事"，
    不是六条并列的备忘。缩进 + 左侧勾选框 + 小一号字三样一起降级。 */
 .wn-items {

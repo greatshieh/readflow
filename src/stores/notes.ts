@@ -8,7 +8,7 @@
  * # 边界：文件是真源，这里没有业务数据副本
  * 正文永远以磁盘上的 `.md` 为准。store 里的 `notes` 是后端索引的镜像，`draft` 是
  * 编辑器里的临时文本；任何时刻都可以丢弃它们重扫一遍恢复原状。这条边界决定了
- * 两件事：**保存失败不能让用户以为已经存上了**（见 `dirty`），以及**冲突时必须
+ * 两件事：保存失败不能让用户以为已经存上了（见 `dirty`），以及**冲突时必须
  * 停下来问**（见 `conflict`），而不是"最后写入者获胜"。
  *
  * # 自动保存的三个触发点
@@ -49,7 +49,6 @@ export const useNotesStore = defineStore('notes', () => {
 
   /** 笔记根目录（null = 未配置或目录已不存在） */
   const root = ref<string | null>(null)
-  /** 索引里的全部笔记 */
   const notes = ref<NoteMeta[]>([])
   /** 列表搜索关键字（本地过滤，笔记量级下不必往返后端） */
   const query = ref('')
@@ -85,7 +84,6 @@ export const useNotesStore = defineStore('notes', () => {
   /** 当前笔记是只读的（文章导出件） */
   const readOnly = computed(() => current.value?.kind === 'article')
 
-  /** 清掉待触发的自动保存 */
   function clearTimer(): void {
     if (saveTimer !== null) {
       clearTimeout(saveTimer)
@@ -93,7 +91,6 @@ export const useNotesStore = defineStore('notes', () => {
     }
   }
 
-  /** 读取根目录配置 */
   async function loadRoot(): Promise<void> {
     try {
       root.value = await invoke<string | null>('notes_root')
@@ -152,7 +149,6 @@ export const useNotesStore = defineStore('notes', () => {
   /**
    * 扫描磁盘再读列表
    *
-   * @param full - true 时忽略 mtime 全量重解析（"修复索引"入口用）
    *
    * 每次进入笔记空间都调一次（增量，mtime 未变不读盘）：用户可能在 Obsidian 里
    * 新建了文件，索引不扫就永远看不见。
@@ -203,9 +199,6 @@ export const useNotesStore = defineStore('notes', () => {
 
   /**
    * 立刻保存（若有未保存内容）
-   *
-   * @param force - true 时忽略 mtime 校验（用户在冲突提示里选了"仍然覆盖"）
-   * @returns 是否保存成功（无改动也算成功）
    */
   async function flush(force = false): Promise<boolean> {
     clearTimer()
@@ -256,7 +249,6 @@ export const useNotesStore = defineStore('notes', () => {
     }
   }
 
-  /** 新建笔记并打开 */
   async function create(title: string, folder = '', content?: string): Promise<string | null> {
     try {
       const relPath = await invoke<string>('notes_create', {
@@ -294,8 +286,6 @@ export const useNotesStore = defineStore('notes', () => {
    *
    * 后端只改索引的 `rel_path`，行 id 不变，批注与双链不断。
    * 成功后重新打开新路径，编辑器标题栏立即显示新名字。
-   *
-   * @returns 新的相对路径；失败返回 null（已 toast）
    */
   async function rename(newTitle: string): Promise<string | null> {
     const cur = current.value
@@ -368,7 +358,6 @@ export const useNotesStore = defineStore('notes', () => {
     }
   }
 
-  /** 汇编并落盘为笔记，返回新笔记的相对路径 */
   async function compileAndSave(articleId: number): Promise<string | null> {
     const draftDoc = await compileArticle(articleId)
     if (!draftDoc) return null

@@ -119,7 +119,7 @@
  * - 「打标签」的标签名存 `action_arg`：标签不存在时后端自动创建；标签被删除后，
  *   后端会清空引用它的规则参数，界面上显示为「打标签（未指定）」提示用户处理；
  * - 规则在文章入库时（rss::store_items）被求值，命中即施加动作，无需手动触发。
- *   注意：规则只作用于**新入库**的文章，不会回溯已存在的历史文章。
+ *   注意：规则只作用于新入库的文章，不会回溯已存在的历史文章。
  */
 
 import { ref, reactive, computed, onMounted, watch } from 'vue'
@@ -136,7 +136,6 @@ const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const feedsStore = useFeedsStore()
-/** 全局弹窗 store 实例 */
 const modalStore = useModalStore()
 /**
  * 标签 store 实例
@@ -156,21 +155,18 @@ const scopeOptions = [
   { value: 'feed', label: '指定订阅源' },
   { value: 'folder', label: '指定文件夹' },
 ]
-/** 匹配字段下拉选项 */
 const fieldOptions = [
   { value: 'title', label: '标题' },
   { value: 'content', label: '正文' },
   { value: 'author', label: '作者' },
   { value: 'feed', label: '来源名' },
 ]
-/** 匹配方式下拉选项 */
 const opOptions = [
   { value: 'contains', label: '包含' },
   { value: 'not_contains', label: '不包含' },
   { value: 'equals', label: '等于' },
   { value: 'not_equals', label: '不等于' },
 ]
-/** 动作下拉选项 */
 const actionOptions = [
   { value: 'mark_read', label: '自动标为已读' },
   { value: 'star', label: '收藏' },
@@ -186,13 +182,9 @@ const folderOptions = computed(() =>
   feedsStore.folders.map((f) => ({ value: f.id, label: f.name })),
 )
 
-/** 规则列表 */
 const rules = ref<FilterRule[]>([])
-/** 加载中标志 */
 const loading = ref(false)
-/** 保存中标志 */
 const saving = ref(false)
-/** 操作反馈信息 */
 const msg = ref('')
 /** 当前编辑中的规则（null 表示新增） */
 const editing = ref<FilterRule | null>(null)
@@ -234,11 +226,6 @@ watch(
   }
 )
 
-/**
- * 加载全部规则
- *
- * @returns 无返回值；结果写入 `rules`，`loading` 指示状态
- */
 async function loadRules() {
   loading.value = true
   msg.value = ''
@@ -361,7 +348,6 @@ function onScopeChange() {
   form.scope_id = 0
 }
 
-/** 复位表单副本 */
 function resetForm() {
   form.name = ''
   form.scope = 'all'
@@ -374,12 +360,11 @@ function resetForm() {
   form.priority = 0
 }
 
-/** 关闭弹窗 */
 function close() {
   emit('close')
 }
 
-// ─── 文案辅助 ───────────────────────────────────────────────
+// ─── 文案辅助
 function scopeText(r: FilterRule): string {
   if (r.scope === 'feed') {
     const f = feedsStore.feeds.find((x) => x.id === r.scope_id)

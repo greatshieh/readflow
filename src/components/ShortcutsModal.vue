@@ -49,12 +49,10 @@ import BaseModal from './BaseModal.vue'
 import { SHORTCUT_GROUPS, shortcutsOfGroup } from '@/utils/shortcuts'
 
 defineProps<{
-  /** 弹窗是否打开 */
   open: boolean
 }>()
 
 const emit = defineEmits<{
-  /** 用户按 Esc / 点遮罩 / 点 × 请求关闭 */
   (e: 'close'): void
 }>()
 

@@ -265,7 +265,7 @@ const cal = computed(() => store.calibration)
 /**
  * 三张分档表
  *
- * 空档位也要显示（置信五档由后端恒补齐），但**空数组**整张表不出现——
+ * 空档位也要显示（置信五档由后端恒补齐），但空数组整张表不出现——
  * 一个只有标题没有行的表，看起来像加载失败。
  */
 const slices = computed<{ title: string; rows: CalibrationSlice[] }[]>(() => {
@@ -328,13 +328,6 @@ onMounted(() => {
   void store.loadCalibration()
 })
 
-/**
- * 记录一次处置
- *
- * @param card - 目标卡片
- * @param action - 动作
- * @param payload - 动作参数
- */
 async function onMark(
   card: ReviewCardData,
   action: MarkAction,
@@ -356,12 +349,6 @@ async function onMark(
   }
 }
 
-/**
- * 打开判据编辑器
- *
- * @param card - 目标卡片
- * @param suggestion - 点候选句式时带入的草稿（空串 = 从零写）
- */
 function openEditor(card: ReviewCardData, suggestion: string): void {
   editorError.value = ''
   editing.value = {
@@ -421,7 +408,6 @@ async function saveEditor(): Promise<void> {
   }
 }
 
-/** 结束本次复盘 */
 async function onFinish(): Promise<void> {
   editing.value = null
   await store.finish()
@@ -433,7 +419,6 @@ async function onNewRound(): Promise<void> {
   await store.load()
 }
 
-/** 回到文章栏 */
 function backToArticles(): void {
   uiStore.setMainView('articles')
 }
@@ -671,7 +656,7 @@ function backToArticles(): void {
   gap: var(--sp-2);
 }
 
-/* ─── 判断校准 ─────────────────────────────────────────────────────────────
+/* ─── 判断校准
    底色用 surface 而不是 fill：它是"看数据的区域"，与上面可操作的卡片区分开。
    条形一律用主色（紫罗兰），不用红绿——红绿在本产品里是涨跌语义，
    借来表达"判断对错"会让用户条件反射地读成行情。 */

@@ -136,7 +136,7 @@
  *
  * # 保存模型
  * 四个字段全部即改即存：开关与两个文本走 `useSettingField`，API Key 因为
- * **只写不读**（打开不回填明文）单独处理——失焦或回车时提交一次，成功后立刻清空输入框，
+ * 只写不读（打开不回填明文）单独处理——失焦或回车时提交一次，成功后立刻清空输入框，
  * 状态改由标题后的「已配置」徽标表达。
  *
  * 清空即"不修改"：后端不会因为读到空串就把旧密钥覆盖掉，这一点与旧版一致。
@@ -176,8 +176,6 @@ const hasStoredKey = computed(
  *
  * 空值视为"不修改"，直接返回；成功后清空输入框——明文不留在屏幕上，
  * 状态由「已配置」徽标体现，用户不会误以为"输入框空了 = 没保存"。
- *
- * @returns 无返回值；失败由 store 记入 lastError（底栏红字）
  */
 async function commitApiKey(): Promise<void> {
   const next = apiKey.value.trim()
@@ -190,7 +188,7 @@ async function commitApiKey(): Promise<void> {
   }
 }
 
-/* ─── 本月用量 ──────────────────────────────────────────────────────────── */
+/* ─── 本月用量  */
 
 /** 单个场景的用量明细（与后端 `AiUsageScene` 的 camelCase 序列化对齐） */
 interface UsageScene {

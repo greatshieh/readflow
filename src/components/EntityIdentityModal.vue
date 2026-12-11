@@ -197,7 +197,6 @@ import { showConfirm } from '@/stores/modal'
 import type { Entity, EntityImpact } from '@/types'
 
 const props = defineProps<{
-  /** 弹窗显隐 */
   open: boolean
   /** 当前实体（别名主体 / 并入方） */
   entity: Entity | null
@@ -216,34 +215,24 @@ const entitiesStore = useEntitiesStore()
 
 /** 编辑中的别名表（保存前只在本组件里生效） */
 const aliases = ref<string[]>([])
-/** 新别名输入 */
 const newAlias = ref('')
 /** 主名输入（改名 / 把别名提升为主名） */
 const draftName = ref('')
-/** 改名进行中 */
 const renaming = ref(false)
-/** 改名结果提示 */
 const renameHint = ref('')
-/** 保存中 */
 const saving = ref(false)
-/** AI 补全请求中 */
 const aiLoading = ref(false)
-/** 合并进行中 */
 const merging = ref(false)
 /** 行内提示（AI 补全结果等中性信息） */
 const hint = ref('')
-/** 错误提示 */
 const error = ref('')
 /** 并入目标（保存实体 ID 的字符串形式，AppSelect 的值是 string | number） */
 const targetId = ref('')
-/** 目标实体的影响面 */
 const targetImpact = ref<EntityImpact | null>(null)
-/** 当前实体的影响面 */
 const selfImpact = ref<EntityImpact | null>(null)
 
 /** 归属下拉的当前值（'' = 不归属任何公司） */
 const parentValue = ref<string>('')
-/** 归属变更的行内提示 */
 const parentHint = ref('')
 
 /**
@@ -289,7 +278,6 @@ const parentOptions = computed<SelectOption[]>(() => [
     .map(e => ({ value: String(e.id), label: e.name })),
 ])
 
-/** 并入目标实体对象 */
 const target = computed(() => entitiesStore.entities.find(e => String(e.id) === targetId.value) ?? null)
 
 /**
@@ -371,9 +359,6 @@ async function loadImpacts() {
  * 解析别名 JSON
  *
  * 后端存的是 JSON 数组字符串；损坏时按空表处理（与 Rust 侧同一口径）。
- *
- * @param raw - 别名 JSON 字符串
- * @returns 别名列表
  */
 function parseAliases(raw: string): string[] {
   try {
@@ -388,9 +373,6 @@ function parseAliases(raw: string): string[] {
  * 把影响面说成一句人话
  *
  * 查不到时明确说"无法预估"，不能装作没有数据——那是让用户闭眼点确认。
- *
- * @param impact - 影响面；`null` 表示查询失败
- * @returns 可展示的一句话
  */
 function describeImpact(impact: EntityImpact | null): string {
   if (!impact) return '影响面查询失败，无法预估'
@@ -420,8 +402,6 @@ function addAlias() {
 
 /**
  * 从列表里移除一个别名（只改本地，保存后才落库）
- *
- * @param alias - 待移除的别名
  */
 function removeAlias(alias: string) {
   aliases.value = aliases.value.filter(a => a !== alias)
@@ -463,8 +443,6 @@ async function handleSuggest() {
  *
  * 归属是单值设置、没有"批量编辑"的语义，再要求点一次保存只会让人以为没生效。
  * 失败必须把下拉退回原值：库里没变而界面显示变了，是最容易误导的一类状态。
- *
- * @param value - 下拉值（'' = 取消归属，其余为上级实体 ID 的字符串）
  */
 async function handleParentChange(value: string | number) {
   const entity = props.entity
@@ -493,14 +471,12 @@ async function handleParentChange(value: string | number) {
  * 改主名（也就是"把某个别名提升为主名"，两者是同一件事）
  *
  * # 为什么先落盘别名
- * 改名以**库里的**别名表为基准（旧主名要并进去）。用户在下面刚加的写法如果
+ * 改名以库里的别名表为基准（旧主名要并进去）。用户在下面刚加的写法如果
  * 还没保存，会被这次改名整表覆盖掉。合并走的是同一条约定。
  *
  * # 为什么失败只提示、不关弹窗
  * 撞名是常见结果（新名已是别的实体的写法），用户需要就地换个名字再试，
  * 关掉弹窗等于让他从头再来。
- *
- * @param name - 新主名（来自输入框或某个别名胶囊）
  */
 async function handleRename(name: string) {
   const entity = props.entity

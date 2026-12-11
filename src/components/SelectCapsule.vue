@@ -48,7 +48,7 @@
  *
  * # 约束
  * - 宿主容器必须 `position: relative`；
- * - 本组件是宿主的**直接子元素**，且渲染在条目之前；
+ * - 本组件是宿主的直接子元素，且渲染在条目之前；
  * - 折叠 / 展开 / 窗口缩放后需再次调用 `sync()`，否则胶囊停在旧位置。
  */
 
@@ -81,12 +81,12 @@ const rootEl = ref<HTMLElement | null>(null)
 const ITEM_SELECTOR = '.feed-item, .tag-row, .article-item'
 
 /**
- * 主体滑动时**每跨一条**所用的时长（ms）
+ * 主体滑动时每跨一条所用的时长（ms）
  *
  * 主体是一条过渡走完全程，故这个值直接决定"每格感"：55ms 跨一条时，
  * 6条约 330ms 完成，节奏紧凑但不急促。
  *
- * 它比早期版本的"每格 130ms"小得多——不是因为偷工，而是因为**不再有停顿**：
+ * 它比早期版本的"每格 130ms"小得多——不是因为偷工，而是因为不再有停顿：
  * 旧方案主体每格都要停稳，那种"走一下停一下"的顿挫本身就是卡带来源，
  * 缩短间隔只会变成快放的卡带，并不会变顺。
  */
@@ -107,7 +107,7 @@ const STICKY_GAP = 34
 /**
  * 走完后额外等待（ms）才补回 hover 胶囊
  *
- * 主体是**一条过渡走完全程**，finishWalk 已在同一时长上触发，故这里只需留一点
+ * 主体是一条过渡走完全程，finishWalk 已在同一时长上触发，故这里只需留一点
  * 缓冲让最后那点收尾完全落下，不必再等一个完整的长过渡时长。
  */
 const SETTLE_PAD_MS = 90
@@ -134,7 +134,6 @@ const activeHeight = ref(0)
  */
 const hoverLastY = ref(0)
 const activeLastY = ref(0)
-/** 首帧 / 折叠重算 / 布局变化时跳过渡直接落位 */
 const hoverInstant = ref(false)
 const activeInstant = ref(false)
 /** 一次性定位脉冲（命令面板跳转后播一次，不常驻） */
@@ -154,14 +153,9 @@ let walkTimer: ReturnType<typeof setTimeout> | null = null
  * 位置用 `translateY`（合成器属性，不触发重排），高度用 `height`（胶囊内无内容，
  * 不影响条目文字排版）。曾用 scaleY 拉伸固定盒高来模拟高度，那会把圆角拉成椭圆、
  * 且让内容看起来没在框里居中——两者都是过度设计的产物。见样式表内的长注释。
- *
- * @param top - 条目相对定位基准的顶端偏移（px）；null 表示隐藏
- * @param height - 条目高度（px）
- * @param lastY - 上一次可见的位置，用于隐藏时保持原地淡出（避免闪跳）
- * @returns 可直接绑定的 CSSProperties
  */
 function box(top: number | null, height: number, lastY: number) {
-  // 隐藏时**仍须写出 transform 与 height**：只给 opacity 的话，Vue 会把上一次
+  // 隐藏时仍须写出 transform 与 height：只给 opacity 的话，Vue 会把上一次
   // 内联的这两项一并移除，胶囊在淡出的那一帧会跳回原点并缩成 0 高，
   // 表现为"消失时闪一下"。故隐藏时沿用最后的值，让它原地淡出。
   const y = top ?? lastY
@@ -181,22 +175,18 @@ const activeBox = computed(() => {
   return { ...style, '--walk-dur': `${walkDur.value}ms` }
 })
 
-/** 当前分别被两个胶囊指示的条目 */
 let currentHover: HTMLElement | null = null
 let currentActive: HTMLElement | null = null
 let observer: ResizeObserver | null = null
 
 /**
- * 把 hover 胶囊移到指定条目——**始终瞬时落位，不做过渡**
+ * 把 hover 胶囊移到指定条目——始终瞬时落位，不做过渡
  *
  * 为什么不给 hover 加滑动：指针扫过列表是连续的高频动作，胶囊若带 0.26s 过渡，
  * 会永远"追不上"指针，看起来像有几只胶囊在后面拖队。瞬时落位才是"跟手"的，
  * 也与视频里的表现一致（"整个后台都亮了"是即时的，只有点击才带位移感）。
  *
  * 需要滑动的只有选中胶囊——那是一次明确的、有意图的点击，见 `sync()`。
- *
- * @param el - 目标条目；传 null 表示指针不在条目上，胶囊淡出
- * @returns 无返回值
  */
 function hover(el: HTMLElement | null): void {
   if (!el) {
@@ -223,11 +213,8 @@ function hover(el: HTMLElement | null): void {
 /**
  * 把选中胶囊移到指定条目
  *
- * @param el - 目标条目；传 null 表示无选中项，胶囊淡出
- * @param sliding - true 表示**滑过去**（用户主动点击）；
  *   false 表示瞬时落位（首帧 / 折叠重算 / 换范围等布局变化）。
  *   默认 false：布局变化远多于点击，那些场景下带过渡会被看成卡顿。
- * @returns 无返回值
  */
 function sync(el: HTMLElement | null, sliding = false): void {
   if (!el) {
@@ -236,7 +223,7 @@ function sync(el: HTMLElement | null, sliding = false): void {
     return
   }
 
-  // 起点必须在改写 currentActive **之前**取：sync 的第一件事就是
+  // 起点必须在改写 currentActive 之前取：sync 的第一件事就是
   // currentActive = el，若放到之后再取，起点会等于终点，滑动会被误判为"无需移动"。
   const previous = currentActive
   currentActive = el
@@ -246,7 +233,7 @@ function sync(el: HTMLElement | null, sliding = false): void {
 
   if (!sliding) {
     // 瞬时落位（折叠重算、命令面板跳转等）：不要位移过渡。
-    // 先滚动再落位 —— 落位必须在滚动**之后**，否则读到的几何是滚动前的值，
+    // 先滚动再落位 —— 落位必须在滚动之后，否则读到的几何是滚动前的值，
     // 而 `measure` 返回的 top 含 scrollTop，顺序反了胶囊会停在旧位置。
     const base = props.container()
     if (base) ensureVisible(el, base)
@@ -260,22 +247,18 @@ function sync(el: HTMLElement | null, sliding = false): void {
 }
 
 /**
- * 测量条目相对定位基准的几何（结果已换算回 **未缩放**的 CSS 像素）
+ * 测量条目相对定位基准的几何（结果已换算回 未缩放的 CSS 像素）
  *
  * # 为什么要除以 zoom
  * 应用根容器 `.app` 上有 `zoom: var(--ui-zoom)`（界面字体缩放，默认 1）。
- * `getBoundingClientRect()` 返回的是**缩放后**的视觉尺寸，而胶囊的
+ * `getBoundingClientRect()` 返回的是缩放后的视觉尺寸，而胶囊的
  * `top` / `height` 是内联 CSS 值，处于未缩放的坐标系里。zoom ≠ 1 时两者
  * 直接相减会得到偏大的值，胶囊画得比实际条目大一号——表现为高亮框与内容
  * 错位（订阅源尤其明显，因为它条目矮、误差占的比例大）。
  *
  * 因此这里把差值除以 zoom 换算回去。用 `offsetTop` / `offsetHeight`
- * 也能避开缩放，但它们返回**整数**且不含 margin，在小高度条目上误差同样明显；
+ * 也能避开缩放，但它们返回整数且不含 margin，在小高度条目上误差同样明显；
  * rect 是浮点、含边框、除以 zoom 后即为精确值。
- *
- * @param el - 目标条目
- * @param base - 定位基准容器（列表滚动区）
- * @returns 相对基准的 top 与 height（未缩放的 CSS 像素）
  */
 function measure(el: HTMLElement, base: HTMLElement): { top: number; height: number } {
   const r = el.getBoundingClientRect()
@@ -294,22 +277,18 @@ function measure(el: HTMLElement, base: HTMLElement): { top: number; height: num
  * 目标条目不在可视区时，把它滚动进视野
  *
  * # 为什么需要这一步
- * 胶囊的落位只改`transform`，**不会**让浏览器自动滚动。若目标在视口外
+ * 胶囊的落位只改`transform`，不会让浏览器自动滚动。若目标在视口外
  * （典型场景：命令面板搜索出远端的文章后跳转），高亮会正确落在目标上，
  * 但用户眼前什么变化都没有——"高亮了却看不到"。
  *
  * # 为什么不用 scrollIntoView
- * `el.scrollIntoView()` 会连带滚动**所有**可滚祖先，在本应用里会把整个
+ * `el.scrollIntoView()` 会连带滚动所有可滚祖先，在本应用里会把整个
  * 三栏布局（乃至窗口）一起挪动，破坏"只滚列表"的直觉。这里改为直接写
  * `scrollTop`，把滚动范围严格限制在列表容器内。
  *
  * # 为什么要留顶部余量
  * 文章列表的日期分组头是 `position: sticky`，会盖住列表顶部。目标若刚好
  * 滚到最上缘会被它压住，故顶部留 `STICKY_GAP` 的余量。
- *
- * @param el - 目标条目
- * @param base - 列表滚动容器
- * @returns 无返回值；副作用为必要时修改 base.scrollTop
  */
 function ensureVisible(el: HTMLElement, base: HTMLElement): void {
   // 用视口坐标判断可见性：最直观，且不受条目margin / zoom 换算的干扰。
@@ -349,9 +328,6 @@ function ensureVisible(el: HTMLElement, base: HTMLElement): void {
  * 把选中胶囊的落位写到某个条目上
  *
  * 统一入口：`walkTo` 的整块滑动与各处瞬时落位都走这里，保证 lastY 与 top 同步更新。
- *
- * @param el - 目标条目
- * @returns 无返回值
  */
 function placeActive(el: HTMLElement): void {
   const base = props.container()
@@ -363,16 +339,12 @@ function placeActive(el: HTMLElement): void {
 }
 
 /**
- * 让胶囊滑向目标条目：**一条过渡连续滑完全程**
+ * 让胶囊滑向目标条目：一条过渡连续滑完全程
  *
  * # 为什么强调"连续"
- * 早期版本让主体"跳一格、停一下"逐格点亮，那种阶梯节奏**本身就是卡带来源**——
+ * 早期版本让主体"跳一格、停一下"逐格点亮，那种阶梯节奏本身就是卡带来源——
  * 无论每格多短都顿挫，缩短间隔只会变成快放的卡带。故改为一条过渡走完全程、
  * 全程匀速无停顿。顺滑由此而来，"经过了哪些中间项"交给滑过本身的视觉表达。
- *
- * @param target - 目标条目
- * @param from - 起点条目；null 表示此前没有选中项（首次点击）
- * @returns 无返回值
  */
 function walkTo(target: HTMLElement, from: HTMLElement | null): void {
   cancelWalk()
@@ -387,7 +359,7 @@ function walkTo(target: HTMLElement, from: HTMLElement | null): void {
 
   // 先把目标滚进可视区，再谈滑动。
   //
-  // 点击路径的目标通常本来就在视口内（用户点的），但**起点**可能已经滚出去了
+  // 点击路径的目标通常本来就在视口内（用户点的），但起点可能已经滚出去了
   //（例如选中后把列表滚到别处，再点另一条）。此时若不滚动，胶囊会从屏幕外
   // 飞进来，中途"消失再出现"；滚到位后则是列表与高亮一起平移，观感自然。
   ensureVisible(target, box)
@@ -399,17 +371,17 @@ function walkTo(target: HTMLElement, from: HTMLElement | null): void {
   const to = items.indexOf(target)
   // 起点下标。from 为 null（首次点击）时以首项为起点。
   //
-  // **fromIdx 可能是 -1**：from 是上一次选中的那个 DOM 元素，而列表在
+  // fromIdx 可能是 -1：from 是上一次选中的那个 DOM 元素，而列表在
   // 加载更多 / 换排序 / 删条目后会重渲染，旧元素已脱离文档、不在 items 里。
   // 此时不能退化成"以首项为起点"——那会让胶囊从列表顶部一路滑下来，
-  // 与用户心里的"从上一条移过去"完全不符。正确做法是**直接瞬时落位**。
+  // 与用户心里的"从上一条移过去"完全不符。正确做法是直接瞬时落位。
   const fromIdx = from ? items.indexOf(from) : 0
   const origin = fromIdx >= 0 ? items[fromIdx] : null
   const distance = to - fromIdx
 
   // 无法确定起点（from 已失效）或目标本身异常：瞬时落位。
   // 点同一个条目（distance === 0）也走这里——本来就是原地，无可滑。
-  // 相邻条目（|distance| === 1）**要滑**：点第 N 条后马上点 N+1 条时，
+  // 相邻条目（|distance| === 1）要滑：点第 N 条后马上点 N+1 条时，
   // 若判成"距离太近不值得滑"，这一次就完全没有位移反馈、看起来像"没反应"。
   if (origin === null || to < 0 || distance === 0) {
     activeInstant.value = false
@@ -431,13 +403,13 @@ function walkTo(target: HTMLElement, from: HTMLElement | null): void {
   walking.value = true
   walkDur.value = totalMs
 
-  // 先把胶囊**瞬时**放到起点，再在下一帧滑向终点。
+  // 先把胶囊瞬时放到起点，再在下一帧滑向终点。
   // 这一步不能省：胶囊当前停在"上一次选中的位置"（首次点击时停在 top:0），
   // 若直接写终点位置，浏览器会拿这个旧值做过渡起点——首次点击时等于从
   // top:0 滑到目标（正常），但连续点击时新旧两帧的过渡会串在一起，
   // 表现为"要点第二次才滑"。每帧各走一步、互不干扰。
   //
-  // 关键：必须分两步、且第一步要**等 DOM 真的更新完**再进第二步。
+  // 关键：必须分两步、且第一步要等 DOM 真的更新完再进第二步。
   // 浏览器的 transition 靠"两次样式计算之间的差异"触发，所以起点状态必须
   // 真正被渲染出来一次。若像原先那样在同一个 rAF 里既解除 instant 又写终点，
   // Vue 会把两处样式变更合并成一次 patch —— 浏览器从未见过"起点"这个状态，
@@ -462,8 +434,6 @@ function walkTo(target: HTMLElement, from: HTMLElement | null): void {
 
 /**
  * 走完：解除走动态，并恢复 hover 胶囊
- *
- * @returns 无返回值
  */
 function finishWalk(): void {
   walking.value = false
@@ -476,8 +446,6 @@ function finishWalk(): void {
  *
  * 快速连续点击时必须能打断：否则旧的定时器会继续把胶囊推向它的目标，
  * 与新的一次点击打架。
- *
- * @returns 无返回值
  */
 function cancelWalk(): void {
   if (walkTimer !== null) {
@@ -493,8 +461,6 @@ function cancelWalk(): void {
  *
  * 点击必然发生在指针已悬停的目标条目上，而指针通常不会再动（不会再来一次
  * mouseover）。若不在此补回，hover 胶囊会一直缺席到用户移开再移回。
- *
- * @returns 无返回值
  */
 function restoreHoverAfterWalk(): void {
   const base = props.container()
@@ -509,8 +475,6 @@ function restoreHoverAfterWalk(): void {
  *
  * 用于「从别处跳过来」的定位反馈：命令面板回车后，用户需要确认落在了哪一项。
  * 是一次性动效而非常驻状态。
- *
- * @returns 无返回值
  */
 function pulse(): void {
   if (!currentActive) return
@@ -526,7 +490,6 @@ function pulse(): void {
 /**
  * 布局变化（折叠 / 展开 / 缩放）后重算两个胶囊的位置
  *
- * @param keepScroll - true 表示只重算几何、**绝不滚动列表**。折叠/展开分组时必须
  *   传 true：选中文章若在可视区外（用户滚到别的实体去点开它），`sync()` 内部的
  *   ensureVisible 会把列表滚到那篇文章——用户点开的分组当场被滚走。
  *   "展开"的语义是原地向下展开，列表位置不该由胶囊维护逻辑擅自改变。
@@ -611,7 +574,7 @@ defineExpose({ hover, sync, pulse, reposition })
    只关掉 transform 的过渡，保留 opacity —— 否则胶囊显隐时会闪一下。 */
 .capsule.instant { transition: opacity 0.12s linear; }
 
-/* ── 主体滑动（点击后高亮连续滑向目标）─────────────────────────────
+/* ── 主体滑动（点击后高亮连续滑向目标）
    walking 期间覆盖 transition-duration 为本次滑动的总时长（--walk-dur），
    使主体成为**一条连续的过渡**：全程匀速、无任何停顿。
    这一点是"顺滑"的全部关键——早期版本让主体每格跳一格、停一下，
@@ -622,7 +585,7 @@ defineExpose({ hover, sync, pulse, reposition })
   filter: brightness(1.06);
 }
 
-/* ── hover 胶囊：只是"路过"，故两套主题同值、只给淡底 ────────────── */
+/* ── hover 胶囊：只是"路过"，故两套主题同值、只给淡底  */
 .capsule.hover.solid,
 .capsule.hover.accent {
   background: var(--cap-hover-bg);

@@ -21,9 +21,7 @@ export interface ContextMenuItem {
   danger?: boolean
   /** 禁用项：不可点、键盘导航跳过 */
   disabled?: boolean
-  /** 渲染为分隔线而非菜单项 */
   separator?: boolean
-  /** 子菜单项 */
   children?: ContextMenuItem[]
 }
 </script>
@@ -42,13 +40,13 @@ export interface ContextMenuItem {
  * 故必须 Teleport 到 body 脱离该坐标系——与 AppTooltip / 「更多」下拉同一处理。
  *
  * # 定位与 zoom 的前提（改动前必读）
- * `.app` 设有 `zoom: var(--ui-zoom)`。本菜单 Teleport 到 body，位于该 zoom 容器**之外**；
+ * `.app` 设有 `zoom: var(--ui-zoom)`。本菜单 Teleport 到 body，位于该 zoom 容器之外；
  * 调用方传入的 x / y 取自鼠标事件的视口坐标，与 body 级 `fixed` 参照系一致，故可直接定位。
  * 若日后取消 Teleport（菜单回到 zoom 容器内），坐标须先除以 zoom 换算回布局像素，
  * 否则在非 100% 界面缩放下会整体偏移（同 AppTooltip 的注释）。
  *
  * # 关闭策略
- * 不用全屏遮罩层，而是用 document 上的**捕获阶段**监听：
+ * 不用全屏遮罩层，而是用 document 上的捕获阶段监听：
  * 遮罩会吞掉落在其上的右键，导致「在另一个订阅源上再点右键」只是关掉菜单、需要点第二次。
  * 用监听则事件照常抵达目标元素——先关旧菜单、再由目标行的处理函数开新菜单，一次到位。
  */
@@ -72,11 +70,9 @@ const emit = defineEmits<{
 
 /** 菜单主体（Teleport 到 body，故需单独 ref） */
 const menuRef = ref<HTMLElement | null>(null)
-/** 子菜单主体 */
 const subRef = ref<HTMLElement | null>(null)
 /** 菜单落点（fixed 的 left / top，由 place() 算出并收拢进视口） */
 const pos = ref<Record<string, string>>({ left: `${props.x}px`, top: `${props.y}px` })
-/** 子菜单落点 */
 const subPos = ref<Record<string, string>>({})
 /** 当前键盘高亮项（鼠标 hover 也写它，两套输入共用同一份高亮） */
 const activeKey = ref('')
@@ -91,7 +87,6 @@ const SUB_GAP = 4
 /** 可被键盘选中的项（跳过分隔线与禁用项） */
 const selectable = computed(() => props.items.filter((i) => !i.separator && !i.disabled))
 
-/** 当前展开的子菜单里可选中的项 */
 const subSelectable = computed(() =>
   props.items.find((i) => i.key === openSubKey.value)?.children?.filter((c) => !c.disabled) ?? [],
 )
@@ -100,8 +95,6 @@ const subSelectable = computed(() =>
  * 全部项的扁平视图（父项 + 子项，跳过分隔线）
  *
  * 键盘高亮要跨两级查找：只看主菜单的话，箭头移进子菜单后 activeItem() 会找不到对象。
- *
- * @returns 扁平后的菜单项数组
  */
 const flatItems = computed<ContextMenuItem[]>(() => {
   const out: ContextMenuItem[] = []
@@ -118,8 +111,6 @@ const flatItems = computed<ContextMenuItem[]>(() => {
  *
  * 与触发点相比，右侧/下方越界时向左/向上收，始终保留 EDGE 边距——
  * 贴合屏幕右下角的订阅源右键时，菜单不会有一半在视口外。
- *
- * @returns 无返回值；结果写入 `pos`
  */
 async function place(): Promise<void> {
   await nextTick()
@@ -141,9 +132,6 @@ async function place(): Promise<void> {
  * 展开某个父项的子菜单
  *
  * 默认贴在父项右侧；右侧放不下时翻到左侧。纵向同样收拢进视口。
- *
- * @param item - 被展开的父项；无 children 时收起当前子菜单
- * @returns 无返回值
  */
 async function openSub(item: ContextMenuItem): Promise<void> {
   if (!item.children?.length) {
@@ -176,9 +164,6 @@ async function openSub(item: ContextMenuItem): Promise<void> {
  *
  * 叶子项上抛 key 交给父组件执行；带 children 的父项在鼠标路径下切换子菜单开合
  * （键盘路径由 onKeydown 直接展开，不走这里）。
- *
- * @param item - 被激活的菜单项
- * @returns 无返回值
  */
 function activate(item: ContextMenuItem): void {
   if (item.separator || item.disabled) return
@@ -195,9 +180,6 @@ function activate(item: ContextMenuItem): void {
  *
  * 高亮落在子菜单里就只在子菜单内走，否则走主菜单——两级各自成环，
  * 这样 ↑↓ 不会在用户看不见的层级间跳。
- *
- * @param delta - +1 向下、-1 向上
- * @returns 无返回值
  */
 function moveActive(delta: number): void {
   const list = currentList()
@@ -212,27 +194,15 @@ function moveActive(delta: number): void {
  *
  * 高亮落在子菜单里就用子菜单、否则用主菜单。↑↓ 与 Home/End 都读它，
  * 两处若各判一次，很容易改了一处漏一处。
- *
- * @returns 当前层级的可选项数组
  */
 function currentList(): ContextMenuItem[] {
   return subSelectable.value.some((i) => i.key === activeKey.value) ? subSelectable.value : selectable.value
 }
 
-/**
- * 找到当前高亮项对应的数据对象
- *
- * @returns 高亮项；无高亮或已失效时返回 null
- */
 function activeItem(): ContextMenuItem | null {
   return flatItems.value.find((i) => i.key === activeKey.value) ?? null
 }
 
-/**
- * 收起子菜单并把高亮交还父项
- *
- * @returns 无返回值
- */
 function exitSub(): void {
   const parent = openSubKey.value
   openSubKey.value = ''
@@ -244,9 +214,6 @@ function exitSub(): void {
  *
  * Esc 先收子菜单、再关菜单（两级返回，与文件管理器一致）；
  * ← / → 进出子菜单；↑ / ↓ / Home / End 移动；Enter / Space 激活。
- *
- * @param e - keydown 事件
- * @returns 无返回值
  */
 function onKeydown(e: KeyboardEvent): void {
   switch (e.key) {
@@ -304,7 +271,7 @@ function onKeydown(e: KeyboardEvent): void {
 
 /** 目标是否落在菜单内（含子菜单） */
 function isInside(target: Node): boolean {
-  // 子菜单与主菜单在模板里是**平级**节点（都挂在 body 下），不是主菜单的子元素，
+  // 子菜单与主菜单在模板里是平级节点（都挂在 body 下），不是主菜单的子元素，
   // 只判 menuRef 会漏——后果是按下子菜单项时先被当作"点击外部"关闭，
   // 元素随即卸载，随后的 click 根本不会触发，子菜单项整片失效。
   return !!menuRef.value?.contains(target) || !!subRef.value?.contains(target)
@@ -315,9 +282,6 @@ function isInside(target: Node): boolean {
  *
  * 捕获阶段先于目标元素自身的处理函数执行，因此「先关旧菜单、再由目标行开新菜单」
  * 能在同一次右键里完成，用户只需点一次。
- *
- * @param e - mousedown / contextmenu 事件
- * @returns 无返回值
  */
 function onDocDown(e: Event): void {
   const t = e.target as Node | null
@@ -505,7 +469,7 @@ onUnmounted(() => {
   cursor: default;
   background: none;
 }
-/* 危险项**常态即红**，不等 hover。
+/* 危险项常态即红，不等 hover。
    不可逆的动作要让人在移动鼠标之前就看见——此前只在悬停时变红，
    等于把「这一项会删东西」藏在了鼠标停留之后。 */
 .ctx-item.danger {

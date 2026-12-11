@@ -1,7 +1,7 @@
 //! RSS/Atom/JSON Feed 抓取与解析模块
 //!
 //! # 职责
-//! 本模块承担 ReadFlow 的**内容获取层**，把"远端 Feed 文本"转换为可入库的结构化数据：
+//! 本模块承担 ReadFlow 的内容获取层，把"远端 Feed 文本"转换为可入库的结构化数据：
 //! - 通过 HTTP 拉取 Feed 原文，并按 `Content-Type` 分派到 XML 或 JSON 解析器
 //!   （[`fetch_feed`]）
 //! - 解析 RSS 2.0 的 `<item>`（[`parse_xml_feed`]）与 JSON Feed 的 `items[]`
@@ -10,19 +10,19 @@
 //! - 将解析结果写入数据库（[`store_items`]）
 //!
 //! # 设计意图
-//! - **格式归一**：RSS / JSON Feed 的字段命名与可选性差异很大，模块对外只暴露
+//! - 格式归一：RSS / JSON Feed 的字段命名与可选性差异很大，模块对外只暴露
 //!   一份 [`ParsedItem`] 结构，让上层的刷新流程（scheduler）不必感知源格式。
-//! - **绝不因脏数据失败**：Feed 是外部不可信输入，缺标题、缺日期、缺 guid 都是常态。
+//! - 绝不因脏数据失败：Feed 是外部不可信输入，缺标题、缺日期、缺 guid 都是常态。
 //!   因此所有取值都用 `unwrap_or_default()` / 降级填充，而不是把错误抛给调用方；
 //!   只有"整个文档无法解析"才返回 `Err`。
-//! - **保留安全 HTML**：Feed 正文（content / description）来自不可信的第三方站点，
+//! - 保留安全 HTML：Feed 正文（content / description）来自不可信的第三方站点，
 //!   入库前统一经 [`sanitize_html`]（ammonia 白名单）清洗——保留 `p` / `strong` /
 //!   `a` / `img` / `h1`-`h6` / `ul` / `li` / `blockquote` 等排版标签以还原富文本样式，
 //!   同时剥离 `<script>`、内联事件处理器（`onclick` 等）与危险 URL 协议，
 //!   从而能在前端 `v-html` 渲染时既保留排版又杜绝脚本注入。
 //!   白名单另放行 `video` / `source` 两个标签，但媒体 `src` 仅当主机名恰为
 //!   `video.twimg.com` 时保留（Twitter 源的原生视频直链，见 [`sanitize_html`]）。
-//! - **失败可观测**：抓取链路中的错误一律转成 `String`，便于 Tauri command
+//! - 失败可观测：抓取链路中的错误一律转成 `String`，便于 Tauri command
 //!   直接回传前端提示，而调度器侧的失败只打印日志、不中断整体刷新。
 
 use sqlx::SqlitePool;
@@ -229,7 +229,7 @@ pub async fn fetch_feed(url: &str) -> Result<ParsedFeed, String> {
 /// 把 reqwest 的错误翻译成人话，并在失败点是 RSSHub 实例时点明
 ///
 /// # 为什么要单独点明实例
-/// RSSHub 源的错误里有两跳：**应用 → 实例** 与 **实例 → 原站**。只报「连接被中断」
+/// RSSHub 源的错误里有两跳：应用 → 实例 与 实例 → 原站。只报「连接被中断」
 /// 的话，用户会以为是原站挂了，跑去检查原站——而真正断掉的是实例那一跳。
 /// 把实例名写进错误里，用户才知道该换实例还是该配代理。
 fn network_error_message(err: &reqwest::Error, url: &str) -> String {
@@ -244,7 +244,7 @@ fn network_error_message(err: &reqwest::Error, url: &str) -> String {
 /// 拼装网络层错误文案（纯函数，便于单测）
 ///
 /// # 为什么要把「本次连接」写进去
-/// 「浏览器能开、应用不能」有一半成因是**应用实际走的路和用户以为的不一样**：
+/// 「浏览器能开、应用不能」有一半成因是应用实际走的路和用户以为的不一样：
 /// 隐式环境变量代理、TUN 只覆盖了部分流量、代理规则把某个域名放行成直连……
 /// 这些都不体现在任何界面元素上。把实际路径写进错误，用户不必再猜，
 /// 也不必再让别人远程排查一轮。
@@ -346,7 +346,7 @@ struct ChallengeHeaders<'a> {
 ///
 /// # 为什么要单独判
 /// 挑战页是 `403` + 一段要求执行 JS 的 HTML。若归进「返回网页而非订阅内容」，
-/// 用户会以为源坏了或地址填错了，而真正该做的往往是**换实例**——这个判断
+/// 用户会以为源坏了或地址填错了，而真正该做的往往是换实例——这个判断
 /// 决定下一步动作，不能省。
 ///
 /// `cf-mitigated` 是 Cloudflare 主动标注的确定信号，优先采信；正文特征只作兜底：
@@ -373,7 +373,7 @@ fn is_cloudflare_challenge(status: u16, body: &str, headers: &ChallengeHeaders<'
 /// 它同样是 403，但结论与"被站点拒绝"完全不同——站点是活的，只是挡住程序。
 ///
 /// # 为什么 RSSHub 的错误页要单独处理
-/// 实例返回 503 时，真正失败的很可能是**它去抓原站**那一步，而不是实例自身。
+/// 实例返回 503 时，真正失败的很可能是它去抓原站那一步，而不是实例自身。
 /// 这两种处境用户的下一步完全不同（换实例 vs 换不到也别折腾），而 RSSHub 的
 /// 错误页里就写着失败的上游地址，解析出来比丢一段 HTML 片段有用得多。
 fn http_error_message(
@@ -944,11 +944,11 @@ fn parse_date(s: &str) -> DateTime<Utc> {
 /// 默认白名单不含 `video` / `source`——RSSHub 的 Twitter 路由把推文视频渲染为原生
 /// `<video src="https://video.twimg.com/...mp4" controls>`（非 iframe），此前整个标签
 /// 被剥掉，用户读推文源看不到任何视频。这里显式放行两个标签及其 `src` 等属性，
-/// 但媒体 `src` 仅当主机名**恰为** `video.twimg.com` 时保留：既让 Twitter 视频可播，
+/// 但媒体 `src` 仅当主机名恰为 `video.twimg.com` 时保留：既让 Twitter 视频可播，
 /// 又避免任意域名媒体加载与跟踪画像。主机名经 `url` crate 解析后严格相等判断，
 /// userinfo@ 欺骗、子域变体与尾点 FQDN 都会被解析出不同主机名而拒绝。
 ///
-/// **只对重新抓取的文章生效**：存量文章的正文在入库时就已按旧白名单净化，
+/// 只对重新抓取的文章生效：存量文章的正文在入库时就已按旧白名单净化，
 /// 且数据库无原始 HTML 备份列，被剥掉的内容不可逆——这是已知限制。
 ///
 /// # 图片尺寸处理
@@ -1004,7 +1004,7 @@ fn is_trusted_twimg_video_src(value: &str) -> bool {
 /// 无需了解 `articles` 表的列结构。去重与写入量封顶都在
 /// [`Article::batch_insert`] 内部完成（`INSERT OR IGNORE` + 单次最多 30 条）。
 /// 入库前会一次性加载启用中的过滤规则与源的文件夹，
-/// 供 [`Article::batch_insert`] 对**新建**文章求值并施加动作（规则引擎）。
+/// 供 [`Article::batch_insert`] 对新建文章求值并施加动作（规则引擎）。
 pub async fn store_items(
     pool: &SqlitePool,
     feed_id: i64,
@@ -1082,8 +1082,8 @@ mod tests {
     /// 连接阶段失败会自动重试一次，并在文案里注明
     ///
     /// 用「绑定后立刻释放的端口」制造确定的连接拒绝（无监听者），比依赖外网稳定。
-    /// 断言那句「已自动重试 1 次」是关键：它同时证明了**重试真的发生了**
-    /// 与**失败不再被静默吞掉**——没有它，用户只会看到一次失败，无从判断
+    /// 断言那句「已自动重试 1 次」是关键：它同时证明了重试真的发生了
+    /// 与失败不再被静默吞掉——没有它，用户只会看到一次失败，无从判断
     /// 应用是否尝试过自愈。
     #[tokio::test]
     async fn connect_failure_is_retried_once() {
@@ -1188,7 +1188,7 @@ mod tests {
         assert!(out.contains("正文"), "安全内容应保留: {out}");
     }
 
-    // ─── P1：Atom 解析 / 根标签分派 ────────────────────────────────────────────
+    // ─── P1：Atom 解析 / 根标签分派
 
     /// 最小 RSS 文档：分派到 RSS 解析器，字段正确提取
     #[test]
@@ -1303,7 +1303,7 @@ mod tests {
         assert_eq!(detect_xml_root("not xml"), None);
     }
 
-    // ─── P2a：抓取 / 解析错误信息 ─────────────────────────────────────────────
+    // ─── P2a：抓取 / 解析错误信息
 
     /// 测试用：不含任何 Cloudflare 特征的普通响应头
     fn plain_headers() -> ChallengeHeaders<'static> {

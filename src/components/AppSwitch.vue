@@ -33,13 +33,10 @@
 
 const props = withDefaults(
   defineProps<{
-    /** 当前状态 */
     modelValue: boolean
-    /** 无障碍名称 */
     label: string
     /** 悬浮提示（缺省时用 label） */
     title?: string
-    /** 是否禁用 */
     disabled?: boolean
   }>(),
   { title: '', disabled: false },
@@ -54,8 +51,6 @@ const emit = defineEmits<{
  * 切换状态
  *
  * 由 `<button>` 的 click 触发（键盘的空格 / 回车会转成 click，无需额外处理键盘事件）。
- *
- * @returns 无返回值；副作用为抛出取反后的值
  */
 function toggle(): void {
   if (props.disabled) return

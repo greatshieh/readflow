@@ -134,7 +134,7 @@
  *
  * # 高亮的坐标口径
  * 选区矩形从 `Range.getClientRects()` 取屏幕坐标，除以页面画布的尺寸得到
- * **归一化坐标（0~1）**存库；渲染时乘回当前缩放下的页面尺寸。缩放与窗口
+ * 归一化坐标（0~1）存库；渲染时乘回当前缩放下的页面尺寸。缩放与窗口
  * 变化都不需要重算——存像素才是错的做法。
  *
  * # 与文章高亮的关系
@@ -174,10 +174,9 @@ const MAX_RECTS = 40
 const PAD_X = 24
 const PAD_TOP = 16
 const PAD_BOTTOM = 48
-/** 翻页时"本页内滚动"的步长占可视高度的比例 */
 const PAGE_STEP_RATIO = 0.9
 
-// ─── 加载状态 ────────────────────────────────────────────────────────────────
+// ─── 加载状态
 
 const scrollEl = ref<HTMLElement | null>(null)
 const numPages = ref(0)
@@ -200,7 +199,7 @@ const pageWrapStyle = computed(() => {
   }
 })
 
-// ─── 页面注册与惰性渲染 ──────────────────────────────────────────────────────
+// ─── 页面注册与惰性渲染
 
 /** 页码 → 占位元素（模板函数 ref 注册） */
 const pageWraps = new Map<number, HTMLElement>()
@@ -285,7 +284,6 @@ async function renderPage(p: number): Promise<void> {
   paintOverlay(p)
 }
 
-/** 把某页的批注画进覆盖层 */
 function paintOverlay(p: number) {
   const wrap = pageWraps.get(p)
   const overlay = wrap?.querySelector<HTMLElement>('.pdfv-hl-overlay')
@@ -326,7 +324,7 @@ watch(scale, async () => {
   for (const p of targets) void renderPage(p)
 })
 
-// ─── 缩放 ────────────────────────────────────────────────────────────────────
+// ─── 缩放
 
 /** 缩放档位：两个自适应档 + 定值比例（数字）+ `custom`（按钮 / 滚轮调出的任意比例） */
 type ZoomMode = 'page' | 'width' | 'custom' | number
@@ -429,7 +427,7 @@ function onResize() {
   else if (zoomMode.value === 'width') fitWidth()
 }
 
-// ─── 翻页 ────────────────────────────────────────────────────────────────────
+// ─── 翻页
 
 /** 页码输入框里的文本（与 pageNum 分开存，输入过程中不回写） */
 const pageInput = ref('1')
@@ -554,7 +552,7 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-// ─── 选区捕获与调色板 ────────────────────────────────────────────────────────
+// ─── 选区捕获与调色板
 
 /** 待高亮选区快照：页码 + 归一化矩形 + 摘录 */
 const pending = ref<{
@@ -655,7 +653,7 @@ async function createHighlight(color: string, note = ''): Promise<void> {
   })
 }
 
-// ─── 批注侧栏 ────────────────────────────────────────────────────────────────
+// ─── 批注侧栏
 
 /** 侧栏里正展开的批注 id（null = 都收起） */
 const activeId = ref<number | null>(null)
@@ -684,7 +682,7 @@ async function removeAnn(ann: DocAnnotation): Promise<void> {
   await store.deleteAnnotation(ann.id)
 }
 
-// ─── 生命周期 ────────────────────────────────────────────────────────────────
+// ─── 生命周期
 
 onMounted(async () => {
   // 快捷键同步挂上：放在 await 之后的话，加载途中卸载组件会留下一个解绑不掉的监听

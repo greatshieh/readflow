@@ -7,7 +7,7 @@
  * 停止原因给界面。
  *
  * # 为什么不接流式
- * 后端目前是**整轮返回**：循环中间回合要完整的 `tool_calls` 与 usage，流式只会
+ * 后端目前是整轮返回：循环中间回合要完整的 `tool_calls` 与 usage，流式只会
  * 增加拼接复杂度；而最终答案那一步的逐字体验属于后续优化。所以这里只有
  * `busy`（在跑）与 `report`（跑完）两种状态，不伪造"逐字生成"的假进度——
  * 假进度会让用户以为界面卡住时模型还在写。
@@ -31,13 +31,10 @@ export interface AgentReport {
   traceId: string
   /** 最终答案；未完整作答时是部分结论 */
   answer: string
-  /** 实际执行步数 */
   steps: number
-  /** 累计 token */
   totalTokens: number
   /** 停止原因：answered / max_steps / budget / wall_clock / no_progress */
   stopReason: string
-  /** 是否完整作答 */
   complete: boolean
   /** 墙钟耗时（毫秒） */
   elapsedMs: number
@@ -50,9 +47,7 @@ export interface AgentReport {
   unverifiedCount: number
 }
 
-/** 一轮问答 */
 export interface AgentTurn {
-  /** 用户问题原文 */
   question: string
   /** 答案正文；失败时是错误信息 */
   answer: string
@@ -64,15 +59,11 @@ export interface AgentTurn {
 
 /** 一次运行记录的概要（后端 `agent::history::TraceSummary`） */
 export interface TraceSummary {
-  /** 运行标识 */
   traceId: string
   /** running / answered / stopped / failed */
   status: string
-  /** 问题原文 */
   question: string
-  /** 执行步数 */
   steps: number
-  /** 累计 token */
   totalTokens: number
   /** 失败原因；正常为空串 */
   error: string
@@ -86,25 +77,17 @@ export interface TraceSummary {
 
 /** 一步工具调用（后端 `agent::history::TraceStep`） */
 export interface TraceStep {
-  /** 第几步 */
   step: number
-  /** 工具名 */
   tool: string
-  /** 参数原文 */
   args: string
-  /** 是否成功 */
   ok: boolean
   /** 失败分类；成功为空串 */
   errorKind: string
-  /** 工具耗时 */
   durationMs: number
-  /** 本回合输入 token */
   promptTokens: number
-  /** 本回合输出 token */
   completionTokens: number
 }
 
-/** 一次运行的完整轨迹 */
 export interface TraceDetail {
   summary: TraceSummary
   steps: TraceStep[]
@@ -112,7 +95,6 @@ export interface TraceDetail {
 
 /** 一条待确认提案（后端 `agent::proposal::ProposalRow`） */
 export interface ProposalRow {
-  /** 提案 ID */
   id: number
   /** 来源于哪次运行，空串表示不在循环里产生 */
   traceId: string
@@ -135,13 +117,10 @@ export interface ProposalRow {
 export interface ProposalDecision {
   /** 是否真的执行了业务写入；拒绝、重复点击、已过期都是 false */
   applied: boolean
-  /** 业务写入产生的行 ID */
   targetId: number | null
-  /** 给用户看的一句话 */
   message: string
 }
 
-/** 提案类型的中文说明 */
 export function proposalKindLabel(kind: string): string {
   switch (kind) {
     case 'thesis':
@@ -177,7 +156,6 @@ export function stanceLabel(stance: string): string {
   }
 }
 
-/** 轨迹状态的中文说明 */
 export function traceStatusLabel(status: string): string {
   switch (status) {
     case 'running':
@@ -242,7 +220,6 @@ export const useAgentStore = defineStore('agent', () => {
   /** 问答记录（内存，应用关闭即丢失） */
   const turns = ref<AgentTurn[]>([])
 
-  /** 是否有一轮正在跑 */
   const busy = ref(false)
 
   /** 最近一次失败的提示（下一轮提问时清空） */
@@ -259,7 +236,6 @@ export const useAgentStore = defineStore('agent', () => {
   /** 最近的运行记录（按时间倒序，最多 30 条） */
   const traces = ref<TraceSummary[]>([])
 
-  /** 轨迹列表是否在加载 */
   const tracesLoading = ref(false)
 
   /** 轨迹列表加载失败的提示 */
@@ -268,7 +244,6 @@ export const useAgentStore = defineStore('agent', () => {
   /** 当前展开的运行详情；null = 都收起 */
   const detail = ref<TraceDetail | null>(null)
 
-  /** 详情是否在加载 */
   const detailLoading = ref(false)
 
   /** 详情加载失败的提示 */
@@ -282,7 +257,6 @@ export const useAgentStore = defineStore('agent', () => {
    */
   const proposals = ref<ProposalRow[]>([])
 
-  /** 提案列表是否在加载 */
   const proposalsLoading = ref(false)
 
   /** 提案列表加载失败的提示 */
@@ -294,12 +268,6 @@ export const useAgentStore = defineStore('agent', () => {
   /** 上一次采纳 / 拒绝的结果提示（成功后展示一次，下次操作覆盖） */
   const decisionNote = ref('')
 
-  /**
-   * 提一个问题，等 Agent 自主查完再回答
-   *
-   * @param text - 用户问题（首尾空白裁掉；为空或已有在途请求时忽略）
-   * @returns 无返回值；成功后 turns 追加一轮，失败则追加一条 error 轮次
-   */
   async function ask(text: string): Promise<void> {
     const question = text.trim()
     // 在途时拒绝新提问：后端一次只跑一个循环，并发只会让两边都在烧 token
@@ -355,9 +323,6 @@ export const useAgentStore = defineStore('agent', () => {
    *
    * 供「事件行右键 → 让 Agent 改这条」使用：用户不必先描述上下文，
    * 事件 id、实体、类型已经拼进问题里，模型少猜一轮。
-   *
-   * @param text - 预填的问题原文
-   * @returns 无返回值
    */
   function openWithDraft(text: string): void {
     pendingQuestion.value = text
@@ -370,7 +335,6 @@ export const useAgentStore = defineStore('agent', () => {
     open.value = false
   }
 
-  /** 切换抽屉显隐 */
   function toggleDrawer(): void {
     open.value = !open.value
   }
@@ -388,8 +352,6 @@ export const useAgentStore = defineStore('agent', () => {
   /**
    * 切换展示面
    *
-   * @param next - 'chat' 问答 / 'trace' 轨迹 / 'proposal' 待确认
-   * @returns 无返回值；切到轨迹或待确认时自动拉一次（每次都拉，因为刚跑完的一轮
    *          必须立刻可见——缓存住反而会让用户以为没记录）
    */
   function setView(next: 'chat' | 'trace' | 'proposal'): void {
@@ -403,8 +365,6 @@ export const useAgentStore = defineStore('agent', () => {
    *
    * 顺带刷新数量：后端在读路径上清理超过 14 天的 pending（`expire_stale`），
    * 所以这个调用本身也是"打开面板即整理收件箱"。
-   *
-   * @returns 无返回值；失败写入 proposalsError 并保留上一次的列表
    */
   async function loadProposals(): Promise<void> {
     proposalsLoading.value = true
@@ -424,10 +384,6 @@ export const useAgentStore = defineStore('agent', () => {
    * 采纳时后端才真去调业务命令落库；拒绝只改状态。两种情况下这条都应从待确认
    * 列表移除（已不是 pending）——只有抛错时保留，因为后端已把状态退回 pending，
    * 用户重试即可。
-   *
-   * @param id - 提案 ID
-   * @param accept - true 采纳 / false 拒绝
-   * @returns 无返回值；失败写入 proposalsError
    */
   async function decideProposal(id: number, accept: boolean): Promise<void> {
     if (decidingId.value) return
@@ -448,18 +404,11 @@ export const useAgentStore = defineStore('agent', () => {
    * 打开待确认面
    *
    * 问答底部那条「有 N 条待确认」的入口调这里：它既要切面，也要拉数据。
-   *
-   * @returns 无返回值
    */
   function openProposals(): void {
     setView('proposal')
   }
 
-  /**
-   * 拉取最近的运行记录
-   *
-   * @returns 无返回值；失败写入 tracesError 并保留上一次的列表
-   */
   async function loadTraces(): Promise<void> {
     tracesLoading.value = true
     tracesError.value = ''
@@ -472,12 +421,6 @@ export const useAgentStore = defineStore('agent', () => {
     }
   }
 
-  /**
-   * 展开某次运行的详情
-   *
-   * @param traceId - 运行标识；与当前展开项相同则收起（再次点击 = 折叠）
-   * @returns 无返回值
-   */
   async function openTrace(traceId: string): Promise<void> {
     if (detail.value?.summary.traceId === traceId) {
       detail.value = null
@@ -496,12 +439,6 @@ export const useAgentStore = defineStore('agent', () => {
     }
   }
 
-  /**
-   * 从答案元信息跳到某次运行的轨迹
-   *
-   * @param traceId - 运行标识
-   * @returns 无返回值；切到轨迹面并展开该条
-   */
   function showTrace(traceId: string): void {
     view.value = 'trace'
     void (async () => {

@@ -265,24 +265,17 @@ const form = reactive({
   confidence: 3,
 })
 
-/** 实体下拉选项 */
 const entityOptions = computed(() =>
   entities.entities.map((e) => ({ value: e.id, label: e.name })),
 )
 
 const canCreate = computed(() => form.statement.trim().length > 0 && form.entityId !== '')
 
-/**
- * 切换状态筛选
- *
- * @param v - 目标筛选值
- */
 function setFilter(v: ThesisStatus | 'all' | 'activeOnly') {
   store.filterStatus = v
   void store.loadList()
 }
 
-/** 打开新建弹层并重置表单 */
 function openCreate() {
   form.statement = ''
   form.entityId = entities.entities[0]?.id ?? ''
@@ -291,12 +284,6 @@ function openCreate() {
   createOpen.value = true
 }
 
-/**
- * 列表项的键盘激活
- *
- * @param e - 键盘事件
- * @param id - 论点 ID
- */
 function onItemKey(e: KeyboardEvent, id: number) {
   if (e.key !== 'Enter' && e.key !== ' ') return
   e.preventDefault()
@@ -313,11 +300,7 @@ function onItemKey(e: KeyboardEvent, id: number) {
  *
  * # 为什么删除不写在这里的原因
  * 删除走 `showConfirm` 而不是 `showPrompt`：这是二元决策，让用户打字是多余的摩擦。
- * 归档要理由是因为理由会**留在变更记录里**，删除留不下任何东西。
- *
- * @param t - 被右键的论点
- * @param e - contextmenu 事件
- * @returns 无返回值
+ * 归档要理由是因为理由会留在变更记录里，删除留不下任何东西。
  */
 function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
   const archived = t.status === 'archived'
@@ -373,7 +356,6 @@ function onThesisContextMenu(t: (typeof store.list)[number], e: MouseEvent) {
   })
 }
 
-/** 提交新建 */
 async function submitCreate() {
   if (!canCreate.value || form.entityId === '') return
   creating.value = true
@@ -596,11 +578,11 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 新建表单 ─────────────────────────────────────────────────────────
+/* ── 新建表单
    这一块的要点是间距的**分配方向**：组内紧、组间松。
    旧版是反的（标签↔控件 6px、字段之间 12px），三个字段连成一片，
    看起来像"三个控件堆在一起"而不是"三件事"。 */
-/* ─── 新论点弹窗：头 / 体 / 尾三段 ─────────────────────────────────────────
+/* ─── 新论点弹窗：头 / 体 / 尾三段
    内边距只能由宿主给：BaseModal 只提供面板（圆角、边框、max-height、overflow:hidden），
    本身没有任何 padding。此前 .cf 没写 padding，表单与按钮直接贴住面板左/右/下三边，
    底部分隔线也横贯整个面板宽度。

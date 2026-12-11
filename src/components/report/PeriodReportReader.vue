@@ -187,7 +187,7 @@
  * 3. 点右栏 `↗` → 预览浮岛 → 「打开全文」交给上层（写来源上下文 + 跳文章 + 关弹窗）。
  *
  * # 正文渲染
- * 复用 `utils/markdown.ts`：与研究报告**同一个渲染器**，导出也用它，因此三处版式必然一致。
+ * 复用 `utils/markdown.ts`：与研究报告同一个渲染器，导出也用它，因此三处版式必然一致。
  * 渲染后由 `utils/refMarker.ts` 把纯文本 `[n]` 换成可点按钮——Markdown 源里保持纯文本，
  * 导出的 md/html 才不会留下一堆点不动的按钮。
  *
@@ -207,7 +207,6 @@ import ReportExportMenu from './ReportExportMenu.vue'
 import '@/styles/report-content.css'
 
 const props = defineProps<{
-  /** 报告完整内容 */
   detail: PeriodDetail
 }>()
 
@@ -244,7 +243,6 @@ let flashTimer: ReturnType<typeof setTimeout> | null = null
 const islandSource = ref<PeriodSource | null>(null)
 const islandAnchor = ref<{ x: number; y: number } | null>(null)
 
-/** 导出菜单 */
 const exportOpen = ref(false)
 const exportAnchor = ref<{ x: number; y: number } | null>(null)
 
@@ -259,8 +257,6 @@ const trackingId = ref(0)
  *
  * 写入由 store 完成（就地更新 detail.followups，不整份重拉）：
  * 重拉会让阅读区滚动位置跳动，而用户此刻正停在跟进段落上。
- *
- * @param id - `report_followups` 行 ID
  */
 async function onTrack(id: number) {
   if (trackingId.value !== 0) return
@@ -283,7 +279,6 @@ async function onTrack(id: number) {
  */
 const failed = computed(() => props.detail.summary.status === 'failed')
 
-/** 粒度中文名 */
 const kindText = computed(() => periodKindLabel(props.detail.summary.kind as PeriodKind))
 
 /** 周期展示（用报告自己的窗口起止，不用"当前浏览期"——翻页后两者会不同） */
@@ -303,9 +298,6 @@ const periodText = computed(() => {
 
 /**
  * 引用源副标题：来源 · 时间
- *
- * @param s - 引用源
- * @returns 展示串
  */
 function srcMeta(s: PeriodSource): string {
   const parts = [s.feedName, s.published ? formatLocalStamp(s.published) : ''].filter(Boolean)
@@ -317,12 +309,10 @@ function srcMeta(s: PeriodSource): string {
  *
  * 两侧都要显式加/撤类：右栏是 Vue 渲染的（靠 `flashSource` 驱动），
  * 而正文里的按钮是 `v-html` + DOM 替换产物，Vue 管不到它，只能手动 toggle。
- *
- * @param n - 引用编号
  */
 function flash(n: number) {
   // 编号必须是有限数字。后端 `PeriodSource` 若漏了 camelCase 重命名，`refNo` 会是
-  // `undefined`，而 `flashSource === s.refNo` 在两侧同为 undefined 时对**每一个**条目
+  // `undefined`，而 `flashSource === s.refNo` 在两侧同为 undefined 时对每一个条目
   // 都成立 —— 表现为"点一条却全部高亮，且怎么点都选不中"。这里早退，让契约破裂时
   // 只表现为"没反应"，不会误导成选择状态。
   if (!Number.isFinite(n)) return
@@ -341,9 +331,6 @@ function flash(n: number) {
  *
  * `e.target !== e.currentTarget` 早退：条目里嵌着「预览」按钮，
  * 在按钮上按 Enter 会冒泡到这里，不拦就变成"预览的同时还跳正文"。
- *
- * @param e - 键盘事件
- * @param n - 引用编号
  */
 function onRefKey(e: KeyboardEvent, n: number) {
   if (e.target !== e.currentTarget) return
@@ -352,11 +339,6 @@ function onRefKey(e: KeyboardEvent, n: number) {
   jumpToRef(n)
 }
 
-/**
- * 右栏条目 → 正文对应的 `[n]`
- *
- * @param n - 引用编号
- */
 function jumpToRef(n: number) {
   flash(n)
   const target = docRef.value?.querySelector<HTMLElement>(`[data-ref="${n}"]`)
@@ -368,8 +350,6 @@ function jumpToRef(n: number) {
  *
  * 用事件委托而不是给每个按钮绑监听：`v-html` 生成的节点在每次重渲染时都会重建，
  * 逐个绑定会在重渲染后全部失效。
- *
- * @param e - 点击事件
  */
 function onDocClick(e: MouseEvent) {
   const btn = (e.target as HTMLElement).closest<HTMLElement>('.rc-ref')
@@ -380,19 +360,12 @@ function onDocClick(e: MouseEvent) {
   item?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
 }
 
-/**
- * 打开预览浮岛
- *
- * @param s - 引用源
- * @param e - 触发按钮事件（取其视口坐标做锚点）
- */
 function openIsland(s: PeriodSource, e: MouseEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   islandAnchor.value = { x: rect.left, y: rect.top }
   islandSource.value = s
 }
 
-/** 关闭浮岛 */
 function closeIsland() {
   islandSource.value = null
   islandAnchor.value = null
@@ -401,21 +374,14 @@ function closeIsland() {
 /**
  * 浮岛「打开全文」
  *
- * 顺带把**当前滚动量**带上去：跳走之后本组件可能被卸载/重渲染，而"我刚才滚到哪"
+ * 顺带把当前滚动量带上去：跳走之后本组件可能被卸载/重渲染，而"我刚才滚到哪"
  * 只有这里知道。上层把它存进来源上下文，回退时再喂回来。
- *
- * @param s - 引用源
  */
 function onOpenArticle(s: PeriodSource) {
   closeIsland()
   emit('open-article', s, { scrollTop: wrapRef.value?.scrollTop ?? 0 })
 }
 
-/**
- * 打开导出菜单
- *
- * @param e - 触发按钮事件（菜单贴它下方）
- */
 function openExport(e: MouseEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   exportAnchor.value = { x: rect.right - 224, y: rect.bottom }
@@ -456,8 +422,8 @@ let restoreFocusRaf: number | null = null
  * 恢复最多尝试几次（同步 1 次 + 两帧重试）
  *
  * # 为什么 3 次就够——阈值取小是有机制的，不是"拍脑袋觉得够快"
- * `getClientRects()` 会**强制同步布局**：只要祖先不是 `display: none`，调用当场就有盒。
- * 于是"大报告渲染卡顿 50ms"表现为**这一帧算得久**，而不会表现为"连续多帧都拿不到布局盒"。
+ * `getClientRects()` 会强制同步布局：只要祖先不是 `display: none`，调用当场就有盒。
+ * 于是"大报告渲染卡顿 50ms"表现为这一帧算得久，而不会表现为"连续多帧都拿不到布局盒"。
  * 真正能返回空列表的只有两类情形：
  * 1. 元素在 `display: none` 的子树里（上游 `ResearchWorkbench` 在 setup 里已把页签切到
  *    `reports`，且排在所有 await 之前，正常路径第一次同步尝试就过）；
@@ -465,20 +431,13 @@ let restoreFocusRaf: number | null = null
  * 两类都会在 2 帧内必然分出结果（要么可见、要么这份报告根本不会渲染——失败态没有
  * `.rd-doc-wrap`、或组件已被卸载）。所以 3 次足够。
  *
- * ⚠ **不要因为"看起来阈值太小"把它调大**：调大只会延长快照滞留窗口，并不会让恢复更可靠。
+ * ⚠ 不要因为"看起来阈值太小"把它调大：调大只会延长快照滞留窗口，并不会让恢复更可靠。
  */
 const RESTORE_MAX_FRAMES = 3
 
 /** 一次位置恢复的快照（与 `store.pendingRestore` 同构） */
 type RestoreSnapshot = { refNo: number | null; scrollTop: number }
 
-/**
- * 判断元素是否完整落在某个滚动容器的可视区内
- *
- * @param el - 待判断的目标元素
- * @param container - 滚动容器
- * @returns 完整可见时 true（部分露出也算 false）
- */
 function isFullyVisible(el: HTMLElement, container: HTMLElement): boolean {
   const r = el.getBoundingClientRect()
   const c = container.getBoundingClientRect()
@@ -492,16 +451,13 @@ function isFullyVisible(el: HTMLElement, container: HTMLElement): boolean {
  * `getBoundingClientRect` 全是 0，本函数会静默做错事，所以由调用方把关）。
  *
  * # 为什么"居中"是有条件的
- * 只有那条引用**不在视野内**时才居中。内容没变过时它本来就在视野里，此时强行居中会把
+ * 只有那条引用不在视野内时才居中。内容没变过时它本来就在视野里，此时强行居中会把
  * 刚恢复的滚动量改掉——而"清 `ctx` 之后位置仍然对得上"正是这次改动的回归判据
  * （DESIGN §5.5 第 8 条）。
  *
  * # 焦点为什么再晚一帧
  * `BaseModal` 在 `props.open` 变真后的 `nextTick` 里执行 `moveFocusIn`，其微任务排在
  * 恢复之后，会把焦点抢走；晚一帧（rAF，在所有微任务之后）才落得下。
- *
- * @param snapshot - 待恢复的快照
- * @param wrap - 正文滚动容器（`.rd-doc-wrap`）
  */
 function applyRestore(snapshot: RestoreSnapshot, wrap: HTMLElement): void {
   wrap.scrollTop = snapshot.scrollTop
@@ -525,19 +481,19 @@ function applyRestore(snapshot: RestoreSnapshot, wrap: HTMLElement): void {
  *
  * # 为什么只读 `pendingRestore`、绝不读来源记录
  * 清除 `ctx` 发生在"送达之后"，位置恢复也在"送达之后"，两者天然有先后竞争。
- * 若这里从 `ctx` 取滚动量，`ctx` 先被清就拿到 null，表现为**"回来了但位置丢了"**——
+ * 若这里从 `ctx` 取滚动量，`ctx` 先被清就拿到 null，表现为"回来了但位置丢了"——
  * 比原问题（回不去）更难查。`ctx` 只管栏的显隐与文案，位置只认这份快照。
  *
  * # 为什么先等"容器有布局盒"，而不是直接写 `scrollTop`
  * 页签是 `v-show` 常驻的：只要 `tab` 还是 `timeline`，整棵子树就是 `display: none`。
  * 在 `display: none` 里写 `scrollTop` 会被钳成 0（空操作），而
  * `getBoundingClientRect()` 两边都是 0 会让 `isFullyVisible` 恒判"可见"从而不补滚——
- * 于是"恢复"看起来执行了，实际什么都没做，随后快照还被消费掉：**永久静默失效**。
+ * 于是"恢复"看起来执行了，实际什么都没做，随后快照还被消费掉：永久静默失效。
  * 所以用 `getClientRects().length > 0` 作为"真的有布局盒"的判据
  * （不用 `offsetParent`：它对 `position: fixed` 元素会是 null，判据不干净）。
  *
  * 上游 `ResearchWorkbench` 在 setup 里已经把 `tab = 'reports'` 排在所有 `await` 之前，
- * 正常路径在第一次尝试时页签就可见；这里的重试是**双保险**，兜住任何"以 display:none 挂载"的场景。
+ * 正常路径在第一次尝试时页签就可见；这里的重试是双保险，兜住任何"以 display:none 挂载"的场景。
  *
  * # 命中不到 `[data-ref]` 时
  * 静默只恢复滚动，不 flash、不报错：报告可能已被覆盖重生成，编号对不上了，
@@ -551,13 +507,11 @@ watch(
   () => store.pendingRestore,
   snapshot => {
     if (!snapshot) return
-    // 上一轮重试若还没跑完，先取消：否则它会在下一帧把**旧快照**应用上去
+    // 上一轮重试若还没跑完，先取消：否则它会在下一帧把旧快照应用上去
     if (restoreRaf !== null) cancelAnimationFrame(restoreRaf)
     let frames = 0
     /**
      * 试一次；没有布局盒就排到下一帧再试（有界）
-     *
-     * @returns 无返回值；成功或放弃时都会 `consumeRestore()`
      */
     const attempt = (): void => {
       restoreRaf = null
@@ -571,7 +525,7 @@ watch(
       if (frames >= RESTORE_MAX_FRAMES) {
         // 放弃前留痕：用户的阅读位置在这里被吞掉，线上出问题时总得有线索可查
         console.warn('[report] 位置恢复放弃：容器始终无布局盒', { refNo: snapshot.refNo })
-        // 放弃，但**必须消费**：留着会在下次打开任意报告时被误用
+        // 放弃，但必须消费：留着会在下次打开任意报告时被误用
         // （报告被滚到别人的位置、还闪了一个不属于它的编号）
         store.consumeRestore()
         return
@@ -592,7 +546,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* ── 整体：头固定 + 双列阅读区 ───────────────────────────────────────── */
+/* ── 整体：头固定 + 双列阅读区  */
 .reader {
   display: flex;
   flex-direction: column;
@@ -664,7 +618,7 @@ onBeforeUnmount(() => {
   color: var(--text-tertiary);
 }
 
-/* ── 双列：正文与引用源各自滚动 ─────────────────────────────────────── */
+/* ── 双列：正文与引用源各自滚动  */
 .rd-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 246px;
@@ -673,7 +627,7 @@ onBeforeUnmount(() => {
   flex: 1;
 }
 
-/* ── 失败态 ─────────────────────────────────────────────────────────── */
+/* ── 失败态  */
 /* 数字待核提示：弱提示而非警告色——报告仍然可用，只是有几处需要人核对。
    用 warn 语义色是为了在长报告里能被一眼看到，但不至于像错误。 */
 .rd-verify {
@@ -741,7 +695,7 @@ onBeforeUnmount(() => {
   max-width: 34em;
 }
 
-/* ═══ 接下来盯什么（正文之后的行动区）═══
+/* ═══ 接下来盯什么（正文之后的行动区）
    宽度跟正文一致（34em）：它读起来是正文的最后一段，不是右侧的侧栏。 */
 .rf {
   max-width: 34em;

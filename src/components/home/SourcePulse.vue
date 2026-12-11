@@ -58,7 +58,6 @@ const props = defineProps<{
 
 /** 最多铺几行：再多会让右栏比左栏长出一大截 */
 const MAX_ROWS = 6
-/** 已打标源的条数占今日总数多少时切到行业维度 */
 const INDUSTRY_SWITCH_RATIO = 0.5
 
 interface PulseRow {
@@ -68,7 +67,6 @@ interface PulseRow {
   latestTitle: string
 }
 
-/** 打过行业标签的源是否已占多数 */
 const byIndustry = computed(() => {
   const tagged = props.sources.filter((s) => s.industry)
   const total = props.sources.reduce((n, s) => n + s.count, 0)

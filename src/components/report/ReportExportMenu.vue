@@ -37,7 +37,7 @@
  *
  * # 为什么 md 与 html 只差一步
  * 两类报告都只有一份 Markdown 真相：选 md 直接写原文；选 html 先用 `renderMarkdown`
- * 渲染、再补上主题变量拼成独立文件。**没有第二条渲染链路**，所以
+ * 渲染、再补上主题变量拼成独立文件。没有第二条渲染链路，所以
  * "研究报告导出"与"周期报告导出"不可能出现版式分叉。
  *
  * # 定位
@@ -55,7 +55,6 @@ import reportCss from '@/styles/report-content.css?raw'
 const props = defineProps<{
   /** 触发按钮的视口坐标（菜单贴它下方） */
   anchor: { x: number; y: number }
-  /** 导出对象 */
   target: ExportTarget
 }>()
 
@@ -92,8 +91,6 @@ const pos = computed(() => {
  *
  * 用 `mousedown` 而不是 `click`：与 `BaseModal` 的遮罩判定同源，
  * 避免"在菜单内按下、拖到外面松开"被误判成点了外部。
- *
- * @param e - 鼠标事件
  */
 function onDocMouseDown(e: MouseEvent) {
   const el = menuRef.value
@@ -102,13 +99,11 @@ function onDocMouseDown(e: MouseEvent) {
 }
 
 /**
- * Esc 关闭菜单（**只关菜单，不关弹窗**）
+ * Esc 关闭菜单（只关菜单，不关弹窗）
  *
  * 监听挂在 `window` 的捕获阶段：`BaseModal` 的 Esc 监听挂在 `document` 捕获阶段，
  * 而捕获顺序是 window → document，所以在 window 上拦下并 `stopPropagation`
  * 才能抢在弹窗之前。挂在 document 会与弹窗按注册顺序抢，结果不可预测。
- *
- * @param e - 键盘事件
  */
 function onWindowKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
@@ -131,8 +126,6 @@ onBeforeUnmount(() => {
  * 执行导出
  *
  * 取消（用户关掉系统对话框）不提示、不报错——"什么都没发生"就是正确结果。
- *
- * @param format - `md` 或 `html`
  */
 async function doExport(format: 'md' | 'html') {
   busy.value = true

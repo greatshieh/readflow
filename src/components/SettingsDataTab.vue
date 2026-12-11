@@ -129,10 +129,8 @@ import { useModalStore } from '@/stores/modal'
 
 /** 订阅源 store 实例：OPML 导入 / 导出走其后端 command */
 const feedsStore = useFeedsStore()
-/** 全局弹窗 store 实例 */
 const modalStore = useModalStore()
 
-/** 数据统计快照 */
 interface Stats {
   feeds: number
   articles: number
@@ -144,17 +142,13 @@ interface Stats {
 const stats = ref<Stats | null>(null)
 /** 数据库磁盘占用快照（总大小 + 可回收空闲页） */
 const disk = ref<DiskUsage | null>(null)
-/** 压缩操作的反馈信息 */
 const vacuumMsg = ref('')
 /** 压缩进行中：按钮置灰，避免重复触发（VACUUM 会独占数据库） */
 const vacuuming = ref(false)
-/** 登记簿核对进行中 */
 const verifying = ref(false)
-/** 登记簿操作反馈 */
 const auditMsg = ref('')
 /** 核对结果是否发现断点（决定提示颜色） */
 const auditBroken = ref(false)
-/** 备份/恢复操作的反馈信息 */
 const backupMsg = ref('')
 /** OPML 操作的反馈信息（导入成功数 / 失败原因） */
 const opmlMsg = ref('')
@@ -173,9 +167,6 @@ interface DiskUsage {
  *
  * 只保留一位小数，超过 1 GB 用 GB，否则用 MB——数据管理页不需要精确到 KB，
  * 精确值反而让人去算差值。
- *
- * @param bytes - 字节数
- * @returns 形如 `530.2 MB` 的字符串
  */
 function formatBytes(bytes: number): string {
   const mb = bytes / 1048576
@@ -199,8 +190,6 @@ const statCells = computed(() => {
  * 拉取全库数据统计
  *
  * 调用后端 `db_stats` 一次性汇总订阅源数、文章/已读/未读/收藏分布。
- *
- * @returns 无返回值；失败仅打印日志（统计非关键功能，不应打断设置）
  */
 async function loadStats() {
   try {
@@ -221,8 +210,6 @@ onMounted(() => {
  *
  * 与统计分开取：统计查的是行数，占用读的是文件元数据与 PRAGMA，
  * 任一失败不该让另一块空白。
- *
- * @returns 无返回值；失败仅打印日志
  */
 async function loadDiskUsage() {
   try {
@@ -237,8 +224,6 @@ async function loadDiskUsage() {
  *
  * 后端会先备份、跑 integrity_check、合并 FTS 索引段，再执行 VACUUM。
  * 期间数据库被独占，其他读写会阻塞，所以按钮要置灰并提示。
- *
- * @returns 无返回值；结果通过 vacuumMsg 反馈
  */
 async function handleVacuum() {
   const ok = await modalStore.showConfirm({
@@ -282,8 +267,6 @@ async function handleVacuum() {
  *
  * 逐条重算哈希、检查序号与前后衔接。结果分三种说法：完整、有断点（给出第几条
  * 与原因）、空链。文案刻意不写"已保护"——它只能发现改动，不能阻止改动。
- *
- * @returns 无返回值；结果通过 auditMsg 反馈
  */
 async function handleAuditVerify() {
   verifying.value = true
@@ -320,8 +303,6 @@ async function handleAuditVerify() {
  * 把当前链头另存成一份小文件
  *
  * 用途：抄到别处之后，即使整份登记簿被重写，也能靠这份记录发现"链头不对"。
- *
- * @returns 无返回值；结果通过 auditMsg 反馈
  */
 async function handleExportHead() {
   try {
@@ -339,8 +320,6 @@ async function handleExportHead() {
  *
  * 保存路径由后端弹出系统「另存为」对话框，选好后由 Rust 直接复制文件
  * （不经 IPC 传 Base64——库可能有数百 MB）。返回 `null` 表示用户取消。
- *
- * @returns 无返回值
  */
 async function handleBackup() {
   try {
@@ -357,10 +336,8 @@ async function handleBackup() {
  * 覆盖整个数据库属破坏性操作，先弹确认。后端在覆盖前会校验所选文件是否为 SQLite 库、
  * 拒绝"选中的就是当前库"，并把现有库留底为 `.before-restore`。
  *
- * 恢复成功后应用**必须重启**：连接池与后台调度器仍持有指向旧库的连接，
+ * 恢复成功后应用必须重启：连接池与后台调度器仍持有指向旧库的连接，
  * 不重启可能把旧页缓存写回新文件。故先展示提示、稍候再触发重启。
- *
- * @returns 无返回值；结果通过 backupMsg 反馈
  */
 async function handleRestore() {
   const ok = await modalStore.showConfirm({
@@ -391,8 +368,6 @@ async function handleRestore() {
 
 /**
  * 导入 OPML 订阅源（选文件、读文件、解析入库全在后端）
- *
- * @returns 无返回值；取消返回 null，不算失败
  */
 async function handleImportOpml() {
   try {
@@ -403,11 +378,6 @@ async function handleImportOpml() {
   }
 }
 
-/**
- * 导出全部订阅源为 OPML 文件
- *
- * @returns 无返回值；取消返回 null，不算失败
- */
 async function handleExportOpml() {
   try {
     const dest = await feedsStore.exportOpml()

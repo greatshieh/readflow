@@ -3,12 +3,12 @@
  *
  * # 职责
  * 记住"这次进阅读区是从首页的哪一条要闻跳进来的"，并负责把用户送回去：
- * - `current`：阅读区工具条上那条「← 今日要闻 3 / 10」的**唯一**显隐依据；
+ * - `current`：阅读区工具条上那条「← 今日要闻 3 / 10」的唯一显隐依据；
  * - `back()`：一次返回的唯一入口（工具条入口 / `Alt+←` / `⌘[` 共用）；
  * - `pending`：交给首页的凭据——"这次落回首页要把速览弹窗开到这一条"。
  *
  * # 为什么需要它
- * 首页点开要闻 → 速览弹窗 → 「在阅读区打开」是一次**跨界跳转**：弹窗与它的
+ * 首页点开要闻 → 速览弹窗 → 「在阅读区打开」是一次跨界跳转：弹窗与它的
  * 下标（第几条 / 共几条）、列表滚动位置全都是 `TodayView` 的局部状态，
  * 而 `setMainView('articles')` 会把 TodayView 整个卸载。用户读完回到首页，
  * 看到的是一个重新拉过数据的空白首屏——不是"回去"，是"重来"。
@@ -20,7 +20,7 @@
  * 找不到（被清理 / 被顶出前十条）就老实停在首页，不硬开一个错位的弹窗。
  *
  * # 为什么是单条快照，不是栈
- * 与 `originTrail` 同一个理由：用户想回的是**刚才那一条要闻**，不是走一遍浏览器历史。
+ * 与 `originTrail` 同一个理由：用户想回的是刚才那一条要闻，不是走一遍浏览器历史。
  * 再跳一次（从另一条要闻进阅读区）时旧落点已经不可能被"上一步"抵达，push 即覆盖。
  *
  * # 为什么清除要等送达
@@ -37,7 +37,6 @@ import { ref, watch } from 'vue'
 import { useArticlesStore } from '@/stores/articles'
 import { useUiStore } from '@/stores/ui'
 
-/** 一条跳转落点 */
 export interface ReaderReturnRecord {
   /** 跳出去的那篇文章：回到首页时按它找"第几条"，也是判断这条 trail 是否还成立的主键 */
   articleId: number
@@ -65,11 +64,9 @@ export const useReaderReturnStore = defineStore('readerReturn', () => {
   /**
    * 记下一次跳转
    *
-   * 调用时机有讲究：必须在 `selectArticle(id)` **完成之后**。提前记的话，
+   * 调用时机有讲究：必须在 `selectArticle(id)` 完成之后。提前记的话，
    * 阅读区挂载时手上还是上一篇（甚至是空态），下面那条 "换了篇就作废" 的 watch
    * 会立刻把刚落下的凭据清掉——表现是"点了跳转，返回入口一闪就没"。
-   *
-   * @param record - 落点（articleId 必填，index / total 只用于文案）
    */
   function push(record: ReaderReturnRecord): void {
     current.value = record
@@ -89,13 +86,11 @@ export const useReaderReturnStore = defineStore('readerReturn', () => {
   /**
    * 回到今日要闻
    *
-   * 只做两件事：写下落点凭据、切到首页。**不清 `current`**——清除落在送达方
+   * 只做两件事：写下落点凭据、切到首页。不清 `current`——清除落在送达方
    * （`TodayView` 消费凭据时），理由见文件头"为什么清除要等送达"。
    *
    * 顺序不能换：先写 `pending` 再切视图，因为 `setMainView` 会同步卸载阅读区、
    * 挂载首页，而首页的首屏加载是异步的——它读 `pending` 时凭据必须已经在。
-   *
-   * @returns 无返回值；没有落点时静默（按钮本身也不渲染）
    */
   function back(): void {
     const record = current.value
@@ -109,8 +104,6 @@ export const useReaderReturnStore = defineStore('readerReturn', () => {
    *
    * 同时清掉 `current`：凭据被取走意味着这次返回已经送达，
    * 留着那条 trail 会让用户下次回到阅读区时看到一个指向"上一轮"的返回入口。
-   *
-   * @returns 落点；没有在途返回时为 null
    */
   function consumePending(): ReaderReturnPending | null {
     const p = pending.value

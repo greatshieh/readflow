@@ -34,7 +34,7 @@ let recommendCache: {
  * # 布局（与文章阅读完全同构）
  * 文章列表栏 + 正文栏两栏，区别只在于：没有订阅栏，列表按「关注实体」分组
  * 折叠展示。条目直接复用阅读视图的 `ArticleListItem`（同一份行样式：未读字重、
- * 悬停偏好按钮、缩略图），点条目 → 正文栏**原地**渲染全文（复用 `ContentColumn`）。
+ * 悬停偏好按钮、缩略图），点条目 → 正文栏原地渲染全文（复用 `ContentColumn`）。
  *
  * # 选中态即全局阅读态
  * 不维护本地 selectedId：选中 = `articlesStore.selectedArticle`（与文章阅读
@@ -89,8 +89,6 @@ const capsuleRef = ref<InstanceType<typeof SelectCapsule> | null>(null)
  * 把选中胶囊同步到当前选中文章的位置
  *
  * 与 ArticleColumn.syncCapsule 同一条规则：点击滑动、布局变化瞬时落位。
- *
- * @param sliding - true 表示用户主动点击，胶囊滑动过去；false 瞬时落位
  */
 function syncCapsule(sliding = false): void {
   const body = listEl.value
@@ -136,11 +134,6 @@ function onListMouseOut(e: MouseEvent): void {
 /** 被折叠的实体集合（默认全部折叠：列表先呈现实体清单，内容按需展开）。Set 整体替换以触发响应式 */
 const collapsedEntities = ref(new Set<string>())
 
-/**
- * 切换某实体的折叠/展开态
- *
- * @param entity - 实体名（分组主键）
- */
 function toggleGroup(entity: string): void {
   const next = new Set(collapsedEntities.value)
   if (next.has(entity)) {
@@ -163,8 +156,6 @@ function toggleGroup(entity: string): void {
  * * `rescore` - 是否先重算评分。首载/刷新传 true（走 `recommend_feed` 组合命令，
  *   评分与查询在后端一步完成，两步之间有一致性保证）；取消 skip 的恢复走 false
  *   （`high_score_articles` 纯查询——分数没有变化，重算是浪费）。
- *
- * @returns 无返回值；结果写入 `groups` 与模块缓存，失败写入 `error`
  */
 async function loadHighScore(rescore: boolean): Promise<void> {
   loading.value = true
@@ -175,7 +166,7 @@ async function loadHighScore(rescore: boolean): Promise<void> {
       days: days.value,
       threshold: THRESHOLD
     })
-    // 折叠态初始化：实体**默认全部折叠**（列表先呈现"有哪些实体、各命中几篇"，
+    // 折叠态初始化：实体默认全部折叠（列表先呈现"有哪些实体、各命中几篇"，
     // 内容按需展开）。已有实体保持用户当前的折叠状态不被刷新重置，只把
     // 新出现的实体折叠进去。
     const seen = new Set(groups.value.map((g) => g.entity))
@@ -205,24 +196,19 @@ async function loadHighScore(rescore: boolean): Promise<void> {
 
 /**
  * 完整聚合流程：走后端 `recommend_feed` 组合命令，评分 + 分组查询一步完成
- *
- * @returns 无返回值
  */
 async function aggregate(): Promise<void> {
   await loadHighScore(true)
 }
 
 /**
- * 在应用内打开一篇推荐文章：正文栏**原地**渲染
+ * 在应用内打开一篇推荐文章：正文栏原地渲染
  *
  * 走 `articlesStore.selectArticle`——文章阅读同一条选中路径：写全局
  * selectedArticle + 落库已读。ContentColumn 是 store 驱动的，selectedArticle
  * 一变它就渲染——不需要切视图、不需要返回凭据。
  *
  * （此前误用 `loadArticle`：它只取详情不写选中态，导致正文栏永远空着。）
- *
- * @param a - 被点击的文章
- * @returns 无返回值
  */
 function openArticle(a: Article): void {
   // 先登记"本次来自用户点击"再调用：selectArticle 的选中态写在 await 之后的
@@ -250,13 +236,6 @@ watch(
   },
 )
 
-/**
- * 应用 like / skip 偏好并即时重排
- *
- * @param articleId - 目标文章 ID
- * @param pref - 目标偏好：'like' | 'skip'
- * @returns 无返回值；副作用为回写后端偏好、更新本地标记、skip 时从列表移除该条目
- */
 async function handlePreference(articleId: number, pref: 'like' | 'skip'): Promise<void> {
   const article = groups.value
     .flatMap((g) => g.articles)
@@ -282,8 +261,6 @@ async function handlePreference(articleId: number, pref: 'like' | 'skip'): Promi
 
 /**
  * 从本地分组中移除指定文章（skip 时调用）
- *
- * @param id - 文章 ID
  */
 function removeArticle(id: number): void {
   for (const g of groups.value) {

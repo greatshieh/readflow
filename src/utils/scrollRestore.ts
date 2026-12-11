@@ -2,10 +2,10 @@
  * 滚动位置恢复（带回下一帧重试）
  *
  * # 职责
- * 把某个滚动容器恢复到离开时的 `scrollTop`，并且**只在容器真的有布局盒时**才写。
+ * 把某个滚动容器恢复到离开时的 `scrollTop`，并且只在容器真的有布局盒时才写。
  *
  * # 为什么必须等布局盒，而不是拿到元素就写
- * `v-show` 常驻的页签在 `display: none` 时：`scrollTop = N` 会被**钳成 0 且不可逆**
+ * `v-show` 常驻的页签在 `display: none` 时：`scrollTop = N` 会被钳成 0 且不可逆
  * （写入被丢弃，而且不会因为之后显示出来自动补上），同时 `getBoundingClientRect()`
  * 全 0 会让"元素是否可见"这类判定恒为真。于是"恢复"看起来执行了、实际什么都没做，
  * 快照还被消费掉——永久静默失效，比"回不去"更难查。
@@ -31,10 +31,6 @@ const MAX_FRAMES = 3
  * 时序固定为「`nextTick`（等本次渲染提交）→ `rAF`（等样式与布局算完）→ 判有盒 → 写」：
  * 在渲染提交之前写，容器即使有盒也还是旧内容的高度；在布局算完之前写，位置会被随后的
  * 内容撑高再钳一次。
- *
- * @param getEl - 取容器；由调用方提供（各页签的滚动容器不同，容器可能被 `v-if` 换掉）
- * @param top - 目标滚动量（像素）
- * @returns 真正写下去时为 true；容器始终无布局盒时为 false（调用方据此决定要不要重试整条恢复）
  */
 export async function restoreScrollTop(
   getEl: () => HTMLElement | null,
@@ -45,8 +41,6 @@ export async function restoreScrollTop(
     let frames = 0
     /**
      * 试一次；没有布局盒就排到下一帧再试（有界）
-     *
-     * @returns 无返回值；成功或放弃时都会 resolve
      */
     const attempt = (): void => {
       frames += 1

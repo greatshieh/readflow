@@ -76,11 +76,8 @@ const props = withDefaults(
     activeId: number | null
     /** 定位失效的批注 id（原文被改，那句话找不到了） */
     lostIds?: Set<number>
-    /** 标题右侧的操作提示 */
     hint: string
-    /** 一条批注的位置说明 */
     where?: (ann: DocAnnotation) => string
-    /** 没有批注时的引导 */
     empty: string
   }>(),
   { lostIds: () => new Set<number>(), where: () => '' },
@@ -97,7 +94,6 @@ const store = useDocumentsStore()
 
 const noteDraft = ref('')
 
-/** 换一条展开时，草稿从那条已有的批注起 */
 watch(
   () => props.activeId,
   (id) => {

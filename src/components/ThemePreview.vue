@@ -57,12 +57,6 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
 }>()
 
-/**
- * 选中主题
- *
- * @param value - 被点击的主题值
- * @returns 无返回值；值变化时抛 update:modelValue
- */
 function pick(value: string): void {
   if (value === props.modelValue) return
   emit('update:modelValue', value)

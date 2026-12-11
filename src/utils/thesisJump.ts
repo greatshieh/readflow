@@ -13,7 +13,7 @@
  * 表现就是"点了论点，出来的是报告"。
  *
  * 所以走「先记账、再由工作台消费」：面板只写下 ID，工作台在自己
- * **确定要变为可见**的那一刻来取。这与 `reportPeriod.consumePendingOpen()`
+ * 确定要变为可见的那一刻来取。这与 `reportPeriod.consumePendingOpen()`
  * 是同一个模式（同一条教训：意图必须由接收方在确定能消费的时刻取走）。
  *
  * # 为什么是模块级变量而不是 Pinia
@@ -61,7 +61,7 @@ let pending: PendingThesisOpen | null = null
  * 意图变更时广播的窗口事件名
  *
  * # 为什么需要它
- * 「先记账、接收方消费」只覆盖了**工作台还没挂载**的情况。如果工作台此刻就开着
+ * 「先记账、接收方消费」只覆盖了工作台还没挂载的情况。如果工作台此刻就开着
  * （用户正在研究工作台里按了 Ctrl/⌘K），`open-research` 不会让它重新挂载，
  * setup 不会重跑，意图就一直躺着——用户看到的是"点了没反应"。
  * 广播一个事件让已挂载的工作台就地消费，两条路径共用同一个 `consume`，
@@ -69,13 +69,6 @@ let pending: PendingThesisOpen | null = null
  */
 export const THESIS_JUMP_EVENT = 'thesis-jump'
 
-/**
- * 记下"接下来打开工作台时要落到这条判断"
- *
- * @param thesisId - 论点 ID；传 null 表示只切到论点页签
- * @param segment - 落到哪个分段；缺省为判断台账
- * @param openAdd - 落地后是否直接展开「记一条」表单（仅「待跟」分段有意义）
- */
 export function requestThesisOpen(
   thesisId: number | null,
   segment: ThesisSegment = 'theses',
@@ -88,8 +81,6 @@ export function requestThesisOpen(
 
 /**
  * 取走待决意图（取走即清空）
- *
- * @returns 待决意图；没有时返回 null
  */
 export function consumeThesisOpen(): PendingThesisOpen | null {
   const current = pending

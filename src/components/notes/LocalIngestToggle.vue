@@ -67,11 +67,8 @@ import { useToastStore } from '@/stores/toast'
 import { showConfirm } from '@/stores/modal'
 
 const props = defineProps<{
-  /** 'note' | 'document' */
   kind: string
-  /** 笔记相对路径，或文档 id 字符串 */
   refKey: string
-  /** 源文件在界面上的显示名，仅用于确认文案 */
   label?: string
 }>()
 

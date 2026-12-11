@@ -108,7 +108,6 @@ const notes = computed(() =>
   [...articlesStore.highlights].sort((a, b) => a.start_offset - b.start_offset)
 )
 
-/** 换成另一篇文章时重查反链 */
 watch(
   () => props.articleId,
   async (id) => {
@@ -141,7 +140,6 @@ async function openNote(relPath: string): Promise<void> {
   await notesStore.open(relPath)
 }
 
-/** 把本篇的批注汇编成笔记草稿并落盘 */
 async function compile(): Promise<void> {
   if (!props.articleId || compiling.value) return
   compiling.value = true

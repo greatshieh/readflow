@@ -367,12 +367,11 @@ import ThemePreview from './ThemePreview.vue'
 const settingsStore = useSettingsStore()
 /** 订阅源 store 实例：「立即整理存量订阅源」按钮需要调它的 autoGroupBySource */
 const feedsStore = useFeedsStore()
-/** 全局弹窗 store 实例 */
 const modalStore = useModalStore()
 /** 事件类型 store 实例：预设领域启用状态 + 自定义类型 */
 const eventTypesStore = useEventTypesStore()
 
-// ─── 外观与阅读 ─────────────────────────────────────────────────────────────
+// ─── 外观与阅读
 /** 主题：light / dark / system */
 const theme = useSettingChoice('theme', 'light')
 /** 界面字号档位（应用级 zoom 缩放） */
@@ -387,7 +386,6 @@ const uiFontSizeOptions = [
   { value: 'large', label: '大' },
   { value: 'xlarge', label: '特大' },
 ]
-/** 正文字号分段项 */
 const fontSizeOptions = [
   { value: 'small', label: '小' },
   { value: 'medium', label: '中' },
@@ -398,14 +396,14 @@ const fontSizeOptions = [
 // 外观三项落库后立刻生效（主题 / zoom / 阅读缩放）
 watch([theme, uiFontSize, fontSize], () => applyAppearance(settingsStore))
 
-// ─── 通知 ───────────────────────────────────────────────────────────────────
+// ─── 通知
 /** 四项通知开关：缺省开启，只有显式存过 "0" 才算关闭（与 Rust 侧判据一致） */
 const notifyEnabled = useSettingFlag('notify_enabled', true)
 const eventAlertEnabled = useSettingFlag('event_alert_enabled', true)
 const priceAlertEnabled = useSettingFlag('price_alert_enabled', true)
 const reviewReminderEnabled = useSettingFlag('thesis_review_reminder_enabled', true)
 
-// ─── 网络 ───────────────────────────────────────────────────────────────────
+// ─── 网络
 /** RSSHub 实例地址：去尾部斜杠，避免拼路由时出现双斜杠 */
 const rsshubUrl = useSettingText('rsshub_base_url', 'https://rsshub.app', {
   normalize: (v) => v.trim().replace(/\/+$/, ''),
@@ -418,7 +416,7 @@ const rsshubUrl = useSettingText('rsshub_base_url', 'https://rsshub.app', {
  */
 const proxyUrl = useSettingText('proxy_url', '', { lazy: true })
 
-// ─── 金融数据源 ─────────────────────────────────────────────────────────────
+// ─── 金融数据源
 /** Tushare / 东财凭据（lazy：密钥的中间态没有落库价值） */
 const tushareToken = useSettingText('tushare_token', '', { lazy: true })
 const emApiKey = useSettingText('emapi_key', '', { lazy: true })
@@ -427,7 +425,7 @@ const emApiKey = useSettingText('emapi_key', '', { lazy: true })
 const hasTushare = computed(() => (settingsStore.getSetting('tushare_token') ?? '').trim().length > 0)
 const hasEmKey = computed(() => (settingsStore.getSetting('emapi_key') ?? '').trim().length > 0)
 
-// ─── 后台与启动 ─────────────────────────────────────────────────────────────
+// ─── 后台与启动
 /** 刷新间隔（分钟数字符串，与后端调度器取值一致） */
 const refreshInterval = useSettingChoice('refresh_interval_minutes', '60')
 /** 关闭到托盘 / 按来源自动分组：缺省开启 */
@@ -452,15 +450,13 @@ const grouping = ref(false)
 /** 存量整理的结果反馈（动作结果，不是保存状态） */
 const autoGroupMsg = ref('')
 
-// ─── 存储 ───────────────────────────────────────────────────────────────────
+// ─── 存储
 /** 保留天数（字符串数字，'0' = 永久保留）与未读保留天数 */
 const retentionDays = useSettingChoice('article_retention_days', '30')
 const unreadRetentionDays = useSettingChoice('article_retention_unread_days', '180')
-/** 立即清理操作的反馈 */
 const cleanupMsg = ref('')
 
-// ─── 事件类型 ───────────────────────────────────────────────────────────────
-/** 新增自定义类型的输入框内容 */
+// ─── 事件类型
 const newCustomType = ref('')
 
 /** 预设领域选项（key / 中文名 / 含事件类型数），与后端 PRESET_DOMAINS 同源 */
@@ -509,9 +505,6 @@ onMounted(() => {
  *
  * 写库走 eventTypesStore.saveEnabledDomains：它同时更新 store 缓存与 settings 表，
  * 保证时间线 / 告警规则等消费方立刻看到新的枚举。
- *
- * @param key - 领域 key（business / academic / policy / finance）
- * @returns 无返回值；失败时回读一次以撤销本地乐观更新
  */
 function toggleDomain(key: string) {
   const current = eventTypesStore.enabledDomains
@@ -526,8 +519,6 @@ function toggleDomain(key: string) {
  * 新增自定义事件类型
  *
  * 输入支持「中文标签 / 英文 value」（以 " / " 分隔，末尾为落库 value），也兼容纯 value。
- *
- * @returns 无返回值；失败弹窗提示
  */
 async function handleAddCustomType() {
   const raw = newCustomType.value.trim()
@@ -552,9 +543,6 @@ async function handleAddCustomType() {
 
 /**
  * 删除自定义事件类型（按主键）
- *
- * @param id - 自定义类型主键
- * @returns 无返回值；失败弹窗提示
  */
 async function handleRemoveCustomType(id: number) {
   try {
@@ -570,10 +558,8 @@ async function handleRemoveCustomType(id: number) {
 /**
  * 立即整理存量订阅源（按来源自动分组）
  *
- * 后端扫描全部订阅源，把指向同一来源且数量达到 2 个的**未分类**源归入同名分组；
+ * 后端扫描全部订阅源，把指向同一来源且数量达到 2 个的未分类源归入同名分组；
  * 已手工归组的源不受影响，可重复执行。结果与错误都内联提示，不打断浏览。
- *
- * @returns 无返回值；副作用为后端可能新建分组并归入若干源，随后重载 folders 与 feeds
  */
 async function handleAutoGroup() {
   if (grouping.value) return
@@ -599,8 +585,6 @@ async function handleAutoGroup() {
  *
  * 已读 / 未读两个保留天数直接取当前设置值（已即改即存，无需先保存）。
  * 被报告或档案引用的文章由后端豁免，前端不必传。
- *
- * @returns 无返回值；成功提示本次清理条数，失败提示原因
  */
 async function handleCleanup() {
   cleanupMsg.value = ''

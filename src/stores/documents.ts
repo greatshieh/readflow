@@ -4,7 +4,7 @@
  *
  * # 职责边界
  * - 元数据与全文：Rust 侧 `documents` 表是唯一真源，本 store 只做缓存与命令转发；
- * - PDF 全文索引在**前端**做：导入后异步调 pdf.js 逐页抽文本回传
+ * - PDF 全文索引在前端做：导入后异步调 pdf.js 逐页抽文本回传
  *   （见 {@link indexPdf}）——理由是 pdf.js 的文本层与查看器渲染同源，
  *   不必在 Rust 侧再引一个 PDF 解析依赖。其余格式不建索引：Word / Excel
  *   要抽正文得解压缩包里的 XML，抽出来的纯文本丢掉表格与排版，不如不做；
@@ -35,13 +35,10 @@ export interface DocRect {
 /** 一份资料的元数据（字段与 Rust `documents::DocumentMeta` 一一对应） */
 export interface DocumentMeta {
   id: number
-  /** 展示标题 = 原始文件名去扩展名 */
   title: string
   /** 用户导入时的原始文件名（含扩展名；右栏按它判类型） */
   file_name: string
-  /** 相对存储目录的副本路径 */
   rel_path: string
-  /** 副本字节数 */
   size: number
   /** 页数（pdf.js 打开后回传），未打开过或非 PDF 恒为 0 */
   pages: number
@@ -69,7 +66,6 @@ export interface DocAnnotation {
   /** 引文锚点：选中文字之后紧邻的字符（笔记用；PDF 为空串） */
   suffix: string
   color: string
-  /** 摘录文本 */
   text: string
   /** 用户批注（可空） */
   note: string
@@ -92,7 +88,6 @@ export interface AddAnnotationInput {
 interface ImportResult {
   ok: boolean
   document: DocumentMeta | null
-  /** Markdown 落成笔记后的相对路径 */
   note_path: string | null
   error: string
 }
@@ -107,7 +102,7 @@ export interface ImportOutcome {
 const MAX_EXCERPT_CHARS = 2000
 
 export const useDocumentsStore = defineStore('documents', () => {
-  // ─── 文档列表 ──────────────────────────────────────────────────────────────
+  // ─── 文档列表
 
   /** 全部资料（按导入时间倒序，与后端排序一致） */
   const documents = ref<DocumentMeta[]>([])
@@ -126,7 +121,7 @@ export const useDocumentsStore = defineStore('documents', () => {
    * 拉取资料列表（幂等，可安全重复调用）
    *
    * 顺带补索引：页数为 0 且未建索引，说明抽文本从没跑完（导入中途被打断、进程被关等），
-   * 在后台重建一次。**只对 PDF**：其余格式本来就不建索引，页数会永远是 0，
+   * 在后台重建一次。只对 PDF：其余格式本来就不建索引，页数会永远是 0，
    * 不加这道闸，每次进资料库都会把整个 Word / 图片列表重排一遍抽取队列。
    * 纯扫描件抽不出文字时页数照样会写入，不会落进这个条件。
    */
@@ -145,8 +140,6 @@ export const useDocumentsStore = defineStore('documents', () => {
    * Markdown 在后端落成笔记（进笔记目录的 `导入/`），其余进资料库。成功的 PDF 会在
    * 后台逐个补全文索引（不 await，见 {@link indexPdf}）；失败逐条汇总成 alert
    * （导入是显式操作，静默丢文件比报错更伤）。
-   *
-   * @returns 成功入库的资料与落成笔记的路径（用户取消或全部失败时两样皆空）
    */
   async function importFiles(): Promise<ImportOutcome> {
     const modal = useModalStore()
@@ -279,7 +272,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     return invoke<ArrayBuffer>('documents_read_bytes', { id: doc.id })
   }
 
-  // ─── 批注（PDF 与笔记共用）──────────────────────────────────────────────────
+  // ─── 批注（PDF 与笔记共用）
 
   /** 当前加载的批注（PDF 按页码、创建顺序排，与后端一致） */
   const annotations = ref<DocAnnotation[]>([])
@@ -314,7 +307,6 @@ export const useDocumentsStore = defineStore('documents', () => {
     return loadFor(`doc:${docId}`, { docId })
   }
 
-  /** 加载一篇笔记的批注 */
   function loadNoteAnnotations(noteId: number): Promise<void> {
     return loadFor(`note:${noteId}`, { noteId })
   }
@@ -366,12 +358,10 @@ export const useDocumentsStore = defineStore('documents', () => {
     return ann
   }
 
-  /** 给一份 PDF 新建高亮 */
   function addAnnotation(docId: number, input: AddAnnotationInput): Promise<DocAnnotation | null> {
     return addFor({ docId }, input)
   }
 
-  /** 给一篇笔记新建高亮 */
   function addNoteAnnotation(noteId: number, input: AddAnnotationInput): Promise<DocAnnotation | null> {
     return addFor({ noteId }, input)
   }
@@ -383,7 +373,6 @@ export const useDocumentsStore = defineStore('documents', () => {
     if (hit) hit.note = note
   }
 
-  /** 删除一条批注 */
   async function deleteAnnotation(id: number): Promise<void> {
     await invoke('doc_annotation_delete', { id })
     annotations.value = annotations.value.filter((a) => a.id !== id)

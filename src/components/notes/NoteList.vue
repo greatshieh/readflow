@@ -253,7 +253,7 @@
  * # 分组为什么可折叠
  * 三组里通常只有一组是用户此刻要找的：写笔记的时候不关心那两百份 PDF，
  * 读研报的时候也不想让导出件占掉半屏。折叠状态存 localStorage——它是纯布局
- * 偏好，与列宽同理，不进 settings 表。**搜索时折叠失效**：搜出来的东西被藏在
+ * 偏好，与列宽同理，不进 settings 表。搜索时折叠失效：搜出来的东西被藏在
  * 折起的分组里，用户只会以为没搜到。
  *
  * # 为什么分几组
@@ -301,7 +301,7 @@ const headCount = computed(() =>
     : ns.notes.length + ds.documents.length
 )
 
-/* ─── 分组折叠 ─────────────────────────────────────────────────────────────── */
+/* ─── 分组折叠  */
 
 /** 三个可折叠分组：我的笔记 / 资料 / 文章 */
 type GroupKey = 'notes' | 'docs' | 'articles'
@@ -332,13 +332,12 @@ function isCollapsed(key: GroupKey): boolean {
   return collapsed.value[key]
 }
 
-/** 折起 / 展开一个分组并落盘 */
 function toggle(key: GroupKey): void {
   collapsed.value[key] = !collapsed.value[key]
   localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed.value))
 }
 
-/* ─── 条目操作 ─────────────────────────────────────────────────────────────── */
+/* ─── 条目操作  */
 
 /** 打开一篇笔记：先落盘上一篇的改动（open 内部会 flush） */
 function open(n: NoteMeta): void {
@@ -397,7 +396,7 @@ async function confirmRemove(n: NoteMeta): Promise<void> {
 
 defineExpose({ confirmRemove })
 
-/* ─── 批注档 ─────────────────────────────────────────────────────────────── */
+/* ─── 批注档  */
 
 /**
  * 切到批注档
@@ -410,7 +409,6 @@ function switchToAnnotations(): void {
   void articlesStore.loadAnnotatedArticles()
 }
 
-/** 选中一篇文章，右栏显示它的全部批注 */
 function openAnnotations(articleId: number): void {
   ui.annotationArticleId = articleId
 }
@@ -500,7 +498,7 @@ onMounted(() => {
   }
 }
 
-/* ─── 两档切换（笔记 / 批注）───
+/* ─── 两档切换（笔记 / 批注）
    用现成的 .seg 分段控件：设置页与工具条已用它表达"几选一"，
    这里不再发明第二种样式。左右留白与搜索框对齐（--sp-2）。 */
 .nl-tabs {

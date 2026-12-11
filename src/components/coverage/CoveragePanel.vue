@@ -165,12 +165,12 @@
  * 移出覆盖、触发「生成一页」。
  *
  * # 与「实体管理」的关系
- * **平级页签**，不是它的子视图（曾经是，已拆出，理由见 `ResearchWorkbench` 页签条注释）。
+ * 平级页签，不是它的子视图（曾经是，已拆出，理由见 `ResearchWorkbench` 页签条注释）。
  * 数据上仍依赖实体：加入覆盖只能从已有实体里挑（{@link availableOptions}），
  * 所以空态必须给出「去实体管理」的出口，否则这一页在实体库为空时是死路。
  *
  * # 挂载语义（与外壳的契约）
- * 宿主用 `v-show` 常驻挂载，因此**不能用 `onMounted` 当"进入页签"信号**——
+ * 宿主用 `v-show` 常驻挂载，因此不能用 `onMounted` 当"进入页签"信号——
  * 那样每次打开研究工作台都会白跑一次覆盖清单查询。改用 `active` 首次翻真时加载，
  * 且只加载一次：本页的增删改都走 store，数据不会在背后被别人改掉。
  * 不传 `active` 时按"始终可见"处理（独立使用时行为不变）。
@@ -181,7 +181,7 @@
  * （这条覆盖的论点数、待验判据数）。这与复盘卡片就地展开是同一个判断。
  *
  * # 退出条件为什么不与判据表合并
- * 判据挂在**判断**上（"什么情况下这条判断不成立"），退出条件挂在**标的**上
+ * 判据挂在判断上（"什么情况下这条判断不成立"），退出条件挂在标的上
  * （"什么条件下我不再盯它"）。层级不同，但形式一样，所以这里只在
  * `metaText` 里把"待验判据"数摆出来，让"退出条件往往就是判据里的一条"可见，
  * 而不去伪造一层结构（详见 `research/coverage.rs` 模块注释）。
@@ -215,12 +215,10 @@ const TIER_OPTIONS: SelectOption[] = [
   { value: 'exit', label: '本月退出' },
 ]
 
-/** 档位中文名 */
 function tierLabel(tier: CoverageTier): string {
   return TIER_OPTIONS.find(o => o.value === tier)?.label ?? tier
 }
 
-/** 加入表单开关 */
 const adding = ref(false)
 /** 加入表单：选中的标的（空串 = 未选） */
 const newEntityId = ref<string | number>('')
@@ -234,12 +232,10 @@ const draftTier = ref<string | number>('watch')
 const draftReason = ref('')
 const draftExit = ref('')
 const draftPosition = ref('')
-/** 保存中 */
 const saving = ref(false)
 /** 保存失败原因（就地显示，不打断编辑） */
 const saveError = ref('')
 
-/** 「研究一页」弹窗状态 */
 const dossierOpen = ref(false)
 const dossier = ref<Dossier | null>(null)
 const dossierLoading = ref(false)
@@ -258,7 +254,6 @@ function toggleTimeline(entityId: number) {
   timelineId.value = timelineId.value === entityId ? null : entityId
 }
 
-/** 还没进覆盖的实体，供加入表单选择 */
 const availableOptions = computed<SelectOption[]>(() => {
   const covered = new Set(store.rows.map(r => r.entityId))
   return entitiesStore.entities
@@ -299,7 +294,6 @@ function metaText(r: CoverageRow): string {
   return parts.join(' · ')
 }
 
-/** 打开/收起加入表单 */
 function toggleAdd() {
   adding.value = !adding.value
   newEntityId.value = ''
@@ -331,11 +325,6 @@ async function submitAdd() {
   }
 }
 
-/**
- * 展开某行的内联编辑并把当前值填进草稿
- *
- * @param row - 覆盖行；不存在时什么都不做（加入后可能因筛选而取不到）
- */
 function startEdit(row: CoverageRow | undefined) {
   if (!row) return
   if (editingId.value === row.entityId) {
@@ -350,11 +339,6 @@ function startEdit(row: CoverageRow | undefined) {
   saveError.value = ''
 }
 
-/**
- * 保存编辑
- *
- * @param row - 覆盖行（取其 entityId）
- */
 async function submitEdit(row: CoverageRow) {
   saving.value = true
   saveError.value = ''
@@ -393,11 +377,6 @@ async function removeRow(row: CoverageRow) {
   }
 }
 
-/**
- * 生成「研究一页」并打开预览
- *
- * @param entityId - 标的 ID
- */
 async function openDossier(entityId: number) {
   dossierOpen.value = true
   dossierLoading.value = true
@@ -414,7 +393,7 @@ async function openDossier(entityId: number) {
 
 // 覆盖清单与实体列表是两套数据：外壳保证实体已加载，覆盖要自己拉。
 //
-// 时机：宿主用 `v-show` 常驻挂载，`onMounted` 会在**打开研究工作台**时就触发，
+// 时机：宿主用 `v-show` 常驻挂载，`onMounted` 会在打开研究工作台时就触发，
 // 哪怕用户压根没进覆盖页签——一次多余的全库查询。所以改挂 `active`：
 // 首次翻真才加载，之后不再重复（本页的增删改都走 store，数据不会被背后改掉）。
 // `props.active === undefined`（独立使用）按"始终可见"处理，行为与从前一致。

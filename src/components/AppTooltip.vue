@@ -53,7 +53,7 @@ let tipIdSeed = 0
  *
  * # 定位与 zoom 的前提（改动前必读）
  * 应用根 `.app` 设有 `zoom: var(--ui-zoom)`。本浮层 Teleport 到 body，位于该 zoom 容器
- * **之外**、不受其缩放；而 getBoundingClientRect() 返回的正是缩放后的视口坐标，
+ * 之外、不受其缩放；而 getBoundingClientRect() 返回的正是缩放后的视口坐标，
  * 二者参照系一致，故直接用 fixed + 视口坐标定位即可对齐。
  * 若日后取消 Teleport（浮层重回 zoom 容器内），这些坐标需先除以 zoom 换算回布局像素，
  * 否则在非 100% 界面缩放下会整体偏移。
@@ -105,11 +105,9 @@ const props = withDefaults(
 /** 本实例浮层的唯一 id（供 trigger 的 aria-describedby 引用浮层） */
 const tipId = `app-tooltip-${++tipIdSeed}`
 
-/** 触发元素根节点 */
 const triggerRef = ref<HTMLElement | null>(null)
 /** 浮层根节点（Teleport 到 body，故需单独 ref） */
 const tipRef = ref<HTMLElement | null>(null)
-/** 浮层可见性 */
 const visible = ref(false)
 /** 浮层定位样式（fixed 的 top / left，由 place() 计算）
  *
@@ -129,8 +127,6 @@ const EDGE = 8
  *
  * - `bottom`：优先下方、左边缘对齐，下方空间不足且上方够放时翻到上方
  * - `right`：右侧、垂直居中，右侧空间不足且左侧够放时翻到左侧
- *
- * @returns 无返回值；结果写入 tipStyle
  */
 function place(): void {
   const trigger = triggerRef.value
@@ -168,7 +164,6 @@ function place(): void {
 /** 延迟显示用的定时器句柄（0 表示无延迟，null 表示当前没有待执行的显示） */
 let showTimer: number | null = null
 
-/** 清掉待执行的延迟显示 */
 function clearPendingShow(): void {
   if (showTimer !== null) {
     window.clearTimeout(showTimer)

@@ -29,7 +29,7 @@
  * 模态弹窗外壳组件
  *
  * # 职责
- * 提供所有模态弹窗**唯一**的遮罩与面板实现，并补齐此前全应用缺失的无障碍能力：
+ * 提供所有模态弹窗唯一的遮罩与面板实现，并补齐此前全应用缺失的无障碍能力：
  * - 语义：`role="dialog"` + `aria-modal="true"` + `aria-label`，读屏能正确播报"这是个对话框"；
  * - 键盘：Esc 关闭；Tab 在面板内循环（焦点陷阱），不会跑到被遮住的页面上；
  * - 焦点：打开时记住触发元素并把焦点移入面板，关闭时归还（键盘用户的操作起点不丢）；
@@ -43,14 +43,14 @@
  * `mousedown` 解决了"拖动误判"，但解决不了"手滑"：点完打开入口后手还压在鼠标键上、
  * 双击的第二下、触控板抬起时的余震，都会在弹窗刚出现的那一瞬落到遮罩上。
  * 故 `onOverlayMousedown` 会丢掉打开后 `OVERLAY_GUARD_MS` 内的点击。
- * 这是**迟滞**而不是禁用——过了窗口行为与原来完全一致；Esc 与 ✕ 从不迟滞，
+ * 这是迟滞而不是禁用——过了窗口行为与原来完全一致；Esc 与 ✕ 从不迟滞，
  * 它们是明确意图，给它们加延迟只会让人觉得卡。
  *
  * # 长会话弹窗根本不认遮罩点击（`closeOnOverlay=false`）
- * 迟滞只能挡住"刚打开那一瞬"，挡不住**落点误差**：`layout="side"` 的面板是
+ * 迟滞只能挡住"刚打开那一瞬"，挡不住落点误差：`layout="side"` 的面板是
  * min(880px, 92vw) × min(80vh, 720px)，屏高偏小时面板几乎顶到上下边缘，遮罩只剩一条窄带。
  * 想点右上角的 ✕ 或左侧页签时手指偏上十几像素，落点就已经在遮罩上——那不是手滑，
- * 是正常误差。而遮罩点击表达的是"点在面板外面一点点"这个**位置信号**，不是意图；
+ * 是正常误差。而遮罩点击表达的是"点在面板外面一点点"这个位置信号，不是意图；
  * Esc 是按下一个键、✕ 是点中一个控件，那才是意图。
  * 故长会话弹窗（设置）只保留 Esc 与 ✕ 两个出口。短弹窗（选标签、确认、
  * 导出菜单）仍保留遮罩关闭——对它们那是便利，禁掉只会变笨。
@@ -68,7 +68,7 @@
  *   `side` 固定高度（min(80vh, 720px)）+ 宽面板，供 tab 较多的弹窗
  *   （设置）把 tab 竖排在左侧——弹窗高度不再随切 tab 跳变。
  *   side 布局下宽度由本变体定（min(880px, 92vw)），size 档位不再参与。
- *   **本组件不渲染关闭钮**：模板只有 `<slot />`，关闭钮在宿主的标题栏里
+ *   本组件不渲染关闭钮：模板只有 `<slot />`，关闭钮在宿主的标题栏里
  *   （`SettingsModal` 的 `.btn-icon`）。要"收进外壳"属功能改动，须单独排期。
  * * `closeOnOverlay` - 点遮罩空白处是否关闭，默认 `true`。长会话弹窗（设置）
  *   传 `false`（见上）。
@@ -83,11 +83,9 @@ import { acquireDialog, releaseDialog } from '@/utils/dialogStack'
 
 const props = withDefaults(
   defineProps<{
-    /** 是否打开 */
     open: boolean
     /** 弹窗标题（仅用于无障碍播报，视觉标题由各弹窗自己渲染） */
     title: string
-    /** 面板宽度档位 */
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl'
     /** 布局：default 高度随内容自适应；side 固定高度 + 宽面板，宿主内部排「左 tab 列 + 右内容列」 */
     layout?: 'default' | 'side'
@@ -112,7 +110,6 @@ const modalStore = useModalStore()
 /** 面板元素引用：焦点移入 / 焦点陷阱的边界 */
 const panelRef = ref<HTMLElement | null>(null)
 
-/** 打开前的焦点所在元素，关闭时归还给它 */
 let lastActive: HTMLElement | null = null
 
 /** 本实例当前是否持有滚动锁（用于配对 acquire / release，避免多余调用错位计数） */
@@ -121,7 +118,7 @@ let locked = false
 /**
  * 打开初期忽略遮罩点击的时长（ms）
  *
- * 应对的是**手滑**而非"不想关"：点完入口按钮后手还没离开鼠标键、双击的第二下、
+ * 应对的是手滑而非"不想关"：点完入口按钮后手还没离开鼠标键、双击的第二下、
  * 或者手指从触控板抬起时的余震，都会在弹窗刚出现时落到遮罩上。
  * 弹窗进场动画是 200ms（`--m-in`），取 300ms 覆盖"动画期间 + 落定后一瞬"这段
  * 最容易误触的窗口。
@@ -144,11 +141,9 @@ let openedAt = 0
  *
  * 两道关：
  * 1. `closeOnOverlay === false`（长会话工作台）→ 直接不响应。语义边界：不是"禁用手滑迟滞"，
- *    是**这个弹窗压根不认遮罩点击**——它的出口只有 Esc 与宿主标题栏的 ✕。
+ *    是这个弹窗压根不认遮罩点击——它的出口只有 Esc 与宿主标题栏的 ✕。
  *    理由见 props 里 `closeOnOverlay` 的注释。
  * 2. 打开后 {@link OVERLAY_GUARD_MS} 内 → 丢掉，挡"点开入口的余震"。
- *
- * @returns 无返回值；满足条件时 `emit('close')`
  */
 function onOverlayMousedown(): void {
   if (!props.closeOnOverlay) return
@@ -170,11 +165,6 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
-/**
- * 取面板内当前可见的可聚焦元素
- *
- * @returns 按 DOM 顺序排列的元素数组；面板未渲染时为空数组
- */
 function focusables(): HTMLElement[] {
   const root = panelRef.value
   if (!root) return []
@@ -189,8 +179,6 @@ function focusables(): HTMLElement[] {
  *
  * 优先 `[data-autofocus]`（表单类弹窗希望落在输入框上），否则第一个可聚焦元素，
  * 都没有就聚焦面板本身——面板带 `tabindex="-1"`，可被程序化聚焦。
- *
- * @returns Promise：在 DOM 更新完成（nextTick）后完成聚焦
  */
 async function moveFocusIn(): Promise<void> {
   await nextTick()
@@ -204,11 +192,8 @@ async function moveFocusIn(): Promise<void> {
 /**
  * 键盘处理：Esc 关闭 + Tab 焦点陷阱
  *
- * 在**捕获阶段**监听 `document`：这样事件还没传到页面里的其他处理器
+ * 在捕获阶段监听 `document`：这样事件还没传到页面里的其他处理器
  * （正文栏的 Esc 关闭浮层、应用级快捷键等）就被拦下，符合"模态优先"的语义。
- *
- * @param e - 键盘事件
- * @returns 无返回值
  */
 function onKeydown(e: KeyboardEvent): void {
   if (!props.open) return
@@ -261,8 +246,6 @@ function onKeydown(e: KeyboardEvent): void {
 
 /**
  * 进入打开态：记住触发元素、加锁、开始监听键盘、移入焦点
- *
- * @returns 无返回值
  */
 function activate(): void {
   if (locked) return
@@ -277,8 +260,6 @@ function activate(): void {
 
 /**
  * 离开打开态：停止监听、归还焦点、解锁
- *
- * @returns 无返回值；副作用为把焦点还给打开弹窗的那个元素（若它还在文档里）
  */
 function deactivate(): void {
   if (!locked) return
@@ -300,7 +281,7 @@ onBeforeUnmount(deactivate)
 </script>
 
 <style scoped>
-/* ─── 遮罩 ─────────────────────────────────────────────── */
+/* ─── 遮罩  */
 .overlay {
   /* ── 运动尺度：4 档，按用途定义 ──
      挂在 .overlay 上：自定义属性沿 DOM 继承，面板与插槽内容都能直接消费。
@@ -327,14 +308,14 @@ onBeforeUnmount(deactivate)
   align-items: center;
   justify-content: center;
   background: var(--overlay-scrim);
-  /* 遮罩是半透明的，模糊在它上面**有效**：把底下的界面糊成纹理，
+  /* 遮罩是半透明的，模糊在它上面有效：把底下的界面糊成纹理，
      弹窗才真正"浮起来"（4px 太浅，出不来退后感）。浮层本身是实心，
      不需要模糊——见 --float-bg 处的说明。 */
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   opacity: 0;
   visibility: hidden;
-  /* pointer-events 基础态为 none：关闭瞬间即让出点击，**不依赖 visibility 的过渡时序**。
+  /* pointer-events 基础态为 none：关闭瞬间即让出点击，不依赖 visibility 的过渡时序。
      visibility 是离散属性，渐隐时要到整个过渡结束才跳到 hidden —— 那 120ms 里遮罩
      仍是铺满全屏的可点击层，用户关掉弹窗后立刻点别处会"第一下点空"。
      这行不能当冗余删掉；缩短时长也不等于修好（症状变轻 ≠ 病因消除）。 */
@@ -362,7 +343,7 @@ onBeforeUnmount(deactivate)
   z-index: 9999;
 }
 
-/* ─── 面板 ─────────────────────────────────────────────── */
+/* ─── 面板  */
 .base-modal {
   /* ── 弹窗排版尺度：六个角色，全部是既有字号阶梯的别名 ──
      用别名而不是直接写 var(--fs-xl)，是为了把「这一处是标题」留在代码里；
@@ -397,11 +378,11 @@ onBeforeUnmount(deactivate)
   /* 除 zoom：面板的宽高上限是相对视口的，缩放后要按同一比例反算才不会越界 */
   max-width: calc(92vw / var(--ui-zoom, 1));
   max-height: calc(86vh / var(--ui-zoom, 1));
-  /* 比面板更亮一档（--float-bg）：弹窗是**浮在最上层**的聚焦层，
+  /* 比面板更亮一档（--float-bg）：弹窗是浮在最上层的聚焦层，
      边界必须比下层更明确；投影也加重一档，视觉上"更靠近眼睛"。 */
   background: var(--float-bg);
   border: 1px solid var(--float-edge);
-  /* 弹窗圆角 16px（--r-panel）。**不要用 --shell-r**：外壳满窗后那个令牌是 0，
+  /* 弹窗圆角 16px（--r-panel）。不要用 --shell-r：外壳满窗后那个令牌是 0，
      用了会让弹窗变直角。 */
   border-radius: var(--r-panel);
   /* 与其余浮层同一套口径：外圈 --float-edge 定形，顶边一道 --float-hi 内高光

@@ -15,7 +15,7 @@
  *   本文件只补充项目自定义的全局变量。
  *
  * # 注意事项
- * - 这仅是**类型层面的声明**，不代表 Tauri webview 运行时真的存在 Node 的 `process`；
+ * - 这仅是类型层面的声明，不代表 Tauri webview 运行时真的存在 Node 的 `process`；
  *   运行时若未注入该对象，解引用仍会得到 undefined，需配合构建期的 define 使用。
  */
 

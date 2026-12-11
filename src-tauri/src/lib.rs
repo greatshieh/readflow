@@ -1,7 +1,7 @@
 //! Tauri 命令入口点 - 前端与 Rust 后端之间的 IPC 边界
 //!
 //! # 职责
-//! 本模块是整个后端的**唯一对外 API 层**，[`tauri::generate_handler!`] 中共注册 **241 个命令**（当前数）。
+//! 本模块是整个后端的唯一对外 API 层，[`tauri::generate_handler!`] 中共注册 241 个命令（当前数）。
 //! 命令清单以 [`run`] 里的 `generate_handler!` 为准——那里按业务域分段并带注释，增删命令时只改那一处；
 //! 本文件头不再复制一份清单，避免两处漂移。
 //!
@@ -11,9 +11,9 @@
 //! 另有 [`run`] 中的启动流程编排。
 //!
 //! # 设计意图
-//! - **薄边界**：命令本身不做业务逻辑，只负责"取参数 → 取连接池 → 调 `db`/`rss`/`ai` 层 → 回结果"。
+//! - 薄边界：命令本身不做业务逻辑，只负责"取参数 → 取连接池 → 调 `db`/`rss`/`ai` 层 → 回结果"。
 //!   所有 SQL 与算法细节都在下层模块，便于本文件保持可读。
-//! - **共享全局连接池**：启动时由 `tauri::async_runtime::spawn` 异步调用 [`db::init_db`]，
+//! - 共享全局连接池：启动时由 `tauri::async_runtime::spawn` 异步调用 [`db::init_db`]，
 //!   成功后把 `SqlitePool` 写入全局 [`DB_POOL`]；此后每个命令在入口调用 [`db_pool()`]
 //!   克隆出同一个池使用（[`feeds_refresh`] 另有一条经 [`REFRESH_MANAGER`] 的路径，
 //!   管理器尚未就绪时同样降级到 `db_pool()`）。原因有三：
@@ -23,20 +23,20 @@
 //!   2) 命令之间无需共享事务状态，各自从池里取连接，并发安全性更好推理；
 //!   3) SQLite 连接池本身会复用底层连接，取池的开销可忽略，
 //!      换来的是命令之间彻底解耦。
-//! - **参数命名约定**：Rust 侧统一使用 snake_case（如 `feed_id`、`target_language`）。
+//! - 参数命名约定：Rust 侧统一使用 snake_case（如 `feed_id`、`target_language`）。
 //!   Tauri v2 会在反序列化 invoke 参数时自动把前端的 camelCase 键映射过来
 //!   （前端传 `feedId`、`articleId`、`targetLanguage` 即可正确命中），
-//!   因此这里**不需要** `#[serde(rename_all = "camelCase")]`；
+//!   因此这里不需要 `#[serde(rename_all = "camelCase")]`；
 //!   反过来，返回值中的字段名会原样（snake_case）序列化给前端。
-//! - **错误扁平化**：所有命令返回 `Result<T, String>`，错误串直接展示给用户，
+//! - 错误扁平化：所有命令返回 `Result<T, String>`，错误串直接展示给用户，
 //!   因此下层错误信息应尽量保持人类可读。
-//! - **局部失败容忍**：刷新这类批量操作对单个订阅源的失败只用 `eprintln!` 记录，
+//! - 局部失败容忍：刷新这类批量操作对单个订阅源的失败只用 `eprintln!` 记录，
 //!   不中断整体流程，避免一个坏源阻塞所有源的更新。
 
-// 本 crate 的文档是**内部文档**：`//!` 写在 crate 根（即"公开文档"），而命令函数本身都是私有项，
+// 本 crate 的文档是内部文档：`//!` 写在 crate 根（即"公开文档"），而命令函数本身都是私有项，
 // 于是正文里大量 intra-doc 链接会被 rustdoc 逐条报 `private_intra_doc_links`（此前累计 49 条）。
 // 这些链接在 `cargo doc --document-private-items` 下能正常跳转，属有意为之，故只豁免这一个 lint。
-// 注意**失效链接仍由 `broken_intra_doc_links` 单独把关**（本次已实测：命令清单里 66 个名字全部
+// 注意失效链接仍由 `broken_intra_doc_links` 单独把关（本次已实测：命令清单里 66 个名字全部
 // 解析成功），所以豁免不会掩盖"链接写错"这类真问题。
 #![allow(rustdoc::private_intra_doc_links)]
 
@@ -562,7 +562,7 @@ pub fn run() {
         .expect("运行 Tauri 应用时出错");
 }
 
-// ─── Feed Commands ─────────────────────────────────────────────────────────────
+// ─── Feed Commands
 
 #[tauri::command]
 async fn feeds_list() -> Result<Vec<Feed>, String> {
@@ -573,12 +573,12 @@ async fn feeds_list() -> Result<Vec<Feed>, String> {
 /// 添加新的订阅源
 ///
 /// 支持 RSSHub 集成：当 `url` 不是以 `http://` / `https://` 开头时，
-/// 视为 RSSHub **路由**（如 `/twitter/user/xxx` 或 `twitter/user/xxx`），
+/// 视为 RSSHub 路由（如 `/twitter/user/xxx` 或 `twitter/user/xxx`），
 /// 由 [`normalize_feed_url`] 探测出可用实例后拼成完整 URL。
 /// 实例地址缺省时回退官方实例 `rsshub.app`，因此不再要求用户先配置实例。
 ///
 /// 名称自动补全：当 `name` 为空、或与 URL 相同时（用户在"添加订阅源"弹窗里没填名称），
-/// 先用**域名兜底名**立即落库并返回 ID，真实标题交由后台任务抓取后回填。
+/// 先用域名兜底名立即落库并返回 ID，真实标题交由后台任务抓取后回填。
 /// 抓取失败（网络不可达 / 源格式错误）时保持兜底名，不阻塞添加入口。
 ///
 /// 之所以不在命令内同步等待抓取：一次 `fetch_feed` 最坏要耗尽 30 秒超时，
@@ -668,7 +668,7 @@ async fn feeds_add(
 /// 用于"真实标题尚未抓回来"的这几秒里先占位显示，比直接显示一长串 URL
 /// 更符合侧边栏的视觉预期；解析不出域名时原样返回传入的 URL。
 ///
-/// 切分规则**复用 [`crate::rsshub::split_host_path`]**（同一套"去协议 / userinfo /
+/// 切分规则复用 [`crate::rsshub::split_host_path`]（同一套"去协议 / userinfo /
 /// 端口 / `www.`"逻辑，主机名按规范转小写），避免分组模块与本模块各维护一份、
 /// 将来对畸形 URL 的判定口径漂移。
 fn domain_fallback_name(url: &str) -> String {
@@ -749,12 +749,12 @@ async fn feeds_update(
 /// 把用户输入的订阅地址规范化为可直接抓取的完整 URL
 ///
 /// 容忍两种输入形态：
-/// - **完整 `http(s)://` 地址**：原样返回。用户给的就是最终地址，
+/// - 完整 `http(s)://` 地址：原样返回。用户给的就是最终地址，
 ///   因此既不补前缀，也不替换实例（哪怕它指向的是某个 RSSHub 实例）。
-///   但仍会向**该地址所在的实例**确认一次这条路由跑不跑得动，见
+///   但仍会向该地址所在的实例确认一次这条路由跑不跑得动，见
 ///   [`rsshub::reject_unusable_route`]——"直接粘官网示例里的完整地址"是最常见的
 ///   添加方式，不覆盖它等于漏掉大多数情况；
-/// - **裸路由**（如 `/bilibili/user/video/xx`）：交给 [`rsshub::resolve`]
+/// - 裸路由（如 `/bilibili/user/video/xx`）：交给 [`rsshub::resolve`]
 ///   按候选清单探测出可用实例，再拼成完整 URL。
 ///
 /// 新增订阅与修改链接共用本函数，保证同一输入在两处的落库结果一致。
@@ -949,7 +949,7 @@ async fn feeds_auto_group() -> Result<grouping::GroupResult, String> {
     grouping::auto_group(&pool).await
 }
 
-// ─── Feed AI 配置命令（配方系统）────────────────────────────────────────────────
+// ─── Feed AI 配置命令（配方系统）
 
 #[tauri::command]
 async fn feed_ai_configs_list() -> Result<Vec<db::FeedAiConfig>, String> {
@@ -984,7 +984,7 @@ async fn feed_ai_config_delete(feed_id: i64) -> Result<(), String> {
     db::Feed::delete_ai_config(&pool, feed_id).await
 }
 
-// ─── Filter Commands ────────────────────────────────────────────────────────────
+// ─── Filter Commands
 
 /// 列出全部过滤规则（设置页管理用）
 #[tauri::command]
@@ -1124,7 +1124,7 @@ async fn articles_search(query: String, limit: i64) -> Result<Vec<Article>, Stri
 /// 入库后与 RSS 文章同权：立刻按当前启用实体算一次 `entity_score`，
 /// 之后的研究提取 / 周期报告不再需要任何特殊分支——它们只看评分与发布时间。
 ///
-/// 刻意**不**跑过滤规则（`FilterRule`）：规则的语义是"自动进来的一堆内容里，
+/// 刻意不跑过滤规则（`FilterRule`）：规则的语义是"自动进来的一堆内容里，
 /// 哪些我暂时不想看"（按源、按关键词、按分组自动隐藏）。手动收录是用户主动、
 /// 单条、有意识地把一份材料放进来，再让规则把它藏掉属于净损失。
 #[tauri::command]
@@ -1182,7 +1182,7 @@ async fn feeds_backfill_icons() -> Result<usize, String> {
 
 /// 从 OPML 文件批量导入订阅源（文件由用户在系统对话框中选择）
 ///
-/// **文件的选择与读取都在后端**：先弹系统「打开文件」对话框，用户取消则直接返回；
+/// 文件的选择与读取都在后端：先弹系统「打开文件」对话框，用户取消则直接返回；
 /// 选中后由 Rust 读盘、解析并入库。前端不做任何文件操作 —— 与 [`feeds_export_opml`] 对称，
 /// 也免去了把文件内容经 IPC 传一遍的开销。
 #[tauri::command]
@@ -1223,14 +1223,14 @@ async fn feeds_import_opml(app: tauri::AppHandle) -> Result<Option<Vec<i64>>, St
     Ok(Some(ids))
 }
 
-// ─── 通用辅助：系统「另存为」对话框 ────────────────────────────────────────────
+// ─── 通用辅助：系统「另存为」对话框
 
 /// OPML 导出文件的默认名（仅作对话框初始值，用户可改）
 const DEFAULT_OPML_FILENAME: &str = "readflow-subscriptions.opml";
 
 /// 弹出系统「另存为」对话框，返回用户选定的绝对路径
 ///
-/// 用 [`tokio::sync::oneshot`] 等待对话框的回调结果，而**不用** `blocking_save_file()`：
+/// 用 [`tokio::sync::oneshot`] 等待对话框的回调结果，而不用 `blocking_save_file()`：
 /// 命令跑在 tokio 工作线程上，阻塞该线程会挤占异步运行时。回调形式天然非阻塞，
 /// 等待期间运行时仍能调度其它任务。
 async fn pick_save_path(
@@ -1262,7 +1262,7 @@ async fn pick_save_path(
 /// 弹出系统「打开文件」对话框，返回用户选定的绝对路径
 ///
 /// 与 [`pick_save_path`] 对称：同样用 [`tokio::sync::oneshot`] 等待对话框回调结果，
-/// 而**不用** `blocking_pick_file()` —— 命令跑在 tokio 工作线程上，阻塞它会挤占异步运行时。
+/// 而不用 `blocking_pick_file()` —— 命令跑在 tokio 工作线程上，阻塞它会挤占异步运行时。
 ///
 /// 与「另存为」的唯一差别是不设置初始文件名（打开语义下无意义），只挂文件类型过滤器。
 async fn pick_open_path(
@@ -1289,7 +1289,7 @@ async fn pick_open_path(
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
-/// 弹出系统「打开文件」对话框（**多选**），返回用户选定的全部绝对路径
+/// 弹出系统「打开文件」对话框（多选），返回用户选定的全部绝对路径
 ///
 /// 与 [`pick_open_path`] 同一套 oneshot 等待模式，差别只有回调形态：
 /// `pick_files` 的回调给出 `Vec<FilePath>`，用户取消时是空 Vec（与"选了零个"
@@ -1329,9 +1329,9 @@ async fn pick_open_paths(
 
 /// 导出全部订阅源为 OPML 文件（保存路径由用户在系统对话框中选择）
 ///
-/// 刻意**先弹对话框再查库**：用户取消时直接返回，省掉一次读库与序列化。
+/// 刻意先弹对话框再查库：用户取消时直接返回，省掉一次读库与序列化。
 ///
-/// OPML 的 `category` 属性由**文件夹名**填充（文件夹是本应用唯一的分组语义），
+/// OPML 的 `category` 属性由文件夹名填充（文件夹是本应用唯一的分组语义），
 /// 未归入文件夹的源不写该属性。
 #[tauri::command]
 async fn feeds_export_opml(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -1355,7 +1355,7 @@ async fn feeds_export_opml(app: tauri::AppHandle) -> Result<Option<String>, Stri
 
 /// 把一段前端生成的文本存成本地文件（保存路径由用户在系统对话框中选择）
 ///
-/// 存在的意义是守住"**文件读写只在 Rust 侧**"这条边界：浏览器环境里的
+/// 存在的意义是守住"文件读写只在 Rust 侧"这条边界：浏览器环境里的
 /// `Blob` + `a.download` 在 Tauri 的 WebView 中行为不可靠（不会弹系统保存框，
 /// 也可能被静默拦下），而让前端自己写盘则等于把任意路径写入能力暴露给渲染进程。
 /// 统一走系统「另存为」对话框，用户显式选定路径——写入范围因此天然受限于用户意图。
@@ -1408,7 +1408,7 @@ async fn feeds_refresh(app: tauri::AppHandle) -> Result<i64, String> {
     scheduler::refresh_all_feeds(&pool, Some(&app)).await
 }
 
-// ─── Article Commands ──────────────────────────────────────────────────────────
+// ─── Article Commands
 
 /// 获取指定订阅源的文章列表（分页 + 排序）
 #[tauri::command]
@@ -1453,8 +1453,8 @@ async fn article_bookmark(id: i64) -> Result<bool, String> {
 /// 设置文章的用户偏好标记（喜欢/跳过/取消）
 ///
 /// 用户点击文章列表中的 👍/👎 按钮时触发，后端将结果写入 `articles.user_preference`。
-/// 该字段参与列表过滤（`user_preference: Option<&str>`），`like` 文章会被**提升排序权重**，
-/// `skip` 文章会被**降权或隐藏**，具体由前端 `viewFilter` 决定展示逻辑。
+/// 该字段参与列表过滤（`user_preference: Option<&str>`），`like` 文章会被提升排序权重，
+/// `skip` 文章会被降权或隐藏，具体由前端 `viewFilter` 决定展示逻辑。
 #[tauri::command]
 async fn article_preference_set(id: i64, preference: String) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -1464,7 +1464,7 @@ async fn article_preference_set(id: i64, preference: String) -> Result<(), Strin
 /// 统计未读文章数（可按订阅源 / 标签限定范围）
 ///
 /// 供列表栏顶部「全部已读」按钮使用：单源 / 全部视图的未读数能从前端已有的
-/// `feeds.unread_count` 直接拿到，但**标签视图没有预存数字**（标签横跨所有源），
+/// `feeds.unread_count` 直接拿到，但标签视图没有预存数字（标签横跨所有源），
 /// 只能回后端数一次，否则按钮的计数会退化成"已加载那几页里的未读"。
 #[tauri::command]
 async fn articles_unread_count(feed_id: Option<i64>, tag_id: Option<i64>) -> Result<i64, String> {
@@ -1485,7 +1485,7 @@ async fn article_export_obsidian(article_id: i64) -> Result<String, String> {
     obsidian::export_to_vault(&pool, article_id).await
 }
 
-// ─── 本地 Markdown 笔记 ─────────────────────────────────────────────────────
+// ─── 本地 Markdown 笔记
 //
 // 命令层只做「取参数 → 建连接 → 调下层」的薄边界，业务逻辑全在 `notes` 模块。
 // 唯一多走一步的是 `notes_create` 带内容的情况：先建文件再写内容，而不是给
@@ -1681,7 +1681,7 @@ async fn notes_compile_article(article_id: i64) -> Result<notes::CompileDraft, S
     notes::compile_article(&pool, article_id).await
 }
 
-// ─── 资料库：PDF 文档 + 高亮批注 ─────────────────────────────────────────────
+// ─── 资料库：PDF 文档 + 高亮批注
 
 /// 导入对话框接受的扩展名
 ///
@@ -1699,9 +1699,9 @@ fn is_markdown(path: &std::path::Path) -> bool {
 
 /// 导入资料：弹系统多选对话框 → 按类型分流 → 逐条返回结果
 ///
-/// - **Markdown → 笔记**：复制进笔记目录的 `导入/` 子文件夹，成为一篇普通笔记。
+/// - Markdown → 笔记：复制进笔记目录的 `导入/` 子文件夹，成为一篇普通笔记。
 ///   它可编辑、可双链、可批注，所以不放进"只读原件"那一类；
-/// - **其余 → 资料库**：复制进应用数据目录，应用只管归档与打开——PDF、图片能
+/// - 其余 → 资料库：复制进应用数据目录，应用只管归档与打开——PDF、图片能
 ///   直接在应用内看，Word / Excel / PowerPoint 交给系统里的软件。
 ///
 /// 对话框在 Rust 侧弹出（与 [`pick_open_paths`] 同一条通道）：WebView 弹文件框
@@ -1877,7 +1877,7 @@ async fn article_set_read(id: i64, is_read: bool) -> Result<(), String> {
 /// 见 [`db::Article::set_progress`]：由前端在正文滚动时节流上报，
 /// 供重开该文时恢复上次的阅读位置。
 ///
-/// **刻意不做参数校验、也不返回内容**：进度不是关键路径，前端静默失败即可；
+/// 刻意不做参数校验、也不返回内容：进度不是关键路径，前端静默失败即可；
 /// 越界与非有限值统一由 `set_progress` 内部 clamp，避免边界逻辑在两处各写一遍。
 #[tauri::command]
 async fn article_set_progress(id: i64, progress: f64) -> Result<(), String> {
@@ -2003,7 +2003,7 @@ async fn feeds_refresh_one(feed_id: i64, app: tauri::AppHandle) -> Result<i64, S
     }
 }
 
-// ─── Settings Commands ─────────────────────────────────────────────────────────
+// ─── Settings Commands
 
 #[tauri::command]
 async fn settings_get_all() -> Result<Vec<Setting>, String> {
@@ -2023,7 +2023,7 @@ async fn settings_set(key: String, value: String) -> Result<String, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
 
     // 代理地址先校验、再落库、最后才切换生效值。
-    // 顺序是刻意的：写错的地址一旦进了库，下次启动会让**所有**订阅源、AI 请求、
+    // 顺序是刻意的：写错的地址一旦进了库，下次启动会让所有订阅源、AI 请求、
     // 行情同步一起走一个连不上的代理，表现成"应用整体断网"——比不配代理难排查
     // 得多。落库存归一化后的值（补全协议前缀），否则下次回填会与用户输入不一致。
     if key == "proxy_url" {
@@ -2050,10 +2050,10 @@ async fn db_stats() -> Result<db::Stats, String> {
 /// 数据库备份（把 SQLite 文件导出到用户选定的路径）
 ///
 /// 与 OPML 导出同一套交互：先弹系统「另存为」对话框，再把数据库文件复制过去。
-/// **不再经 Base64 走 IPC**——数据库可能达到数百 MB，Base64 会让体积膨胀约 1/3，
+/// 不再经 Base64 走 IPC——数据库可能达到数百 MB，Base64 会让体积膨胀约 1/3，
 /// 还要在前后端之间多传一份；由 Rust 直接复制文件既省内存也省时间。
 ///
-/// 直接复制主库文件成立的前提是**未启用 WAL**（本项目使用 SQLite 默认的 journal
+/// 直接复制主库文件成立的前提是未启用 WAL（本项目使用 SQLite 默认的 journal
 /// 模式，所有数据都在主库文件内）；若将来改用 WAL，这里必须先做一次 checkpoint，
 /// 否则会漏掉尚在 `-wal` 文件里的已提交数据。
 #[tauri::command]
@@ -2070,11 +2070,11 @@ async fn db_backup(app: tauri::AppHandle) -> Result<Option<String>, String> {
 
 /// 数据库恢复（用指定的备份文件覆盖当前数据库）
 ///
-/// **文件的选择与读取都在后端**：先弹系统「打开文件」对话框，用户取消则直接返回；
+/// 文件的选择与读取都在后端：先弹系统「打开文件」对话框，用户取消则直接返回；
 /// 选中后交给 [`db::db_restore_from`] 完成校验、留底与覆盖。与 [`db_backup`] 对称，
 /// 不再把整个数据库 Base64 编码后经 IPC 传一遍（几百 MB 会膨胀约 1/3 并多占一份内存）。
 ///
-/// 覆盖后已建立的连接池仍指向旧库，**必须重启应用**才能真正加载新数据；
+/// 覆盖后已建立的连接池仍指向旧库，必须重启应用才能真正加载新数据；
 /// 前端在展示完"已恢复"提示后调用 [`app_restart`] 完成重启。
 #[tauri::command]
 async fn db_restore(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -2090,7 +2090,7 @@ async fn db_restore(app: tauri::AppHandle) -> Result<Option<String>, String> {
 /// 数据库恢复后必须重启，才能让已建立的连接池（以及后台刷新调度器持有的长连接）
 /// 切换到新库——否则旧连接可能把旧页缓存写回新文件，造成数据混杂。
 ///
-/// 刻意**由前端在展示完提示之后再调用**，而不是在 [`db_restore`] 内部直接重启：
+/// 刻意由前端在展示完提示之后再调用，而不是在 [`db_restore`] 内部直接重启：
 /// 命令的返回值需要先送达前端，否则用户看不到"已从 … 恢复"的反馈。
 ///
 /// # 注意
@@ -2140,7 +2140,7 @@ async fn db_disk_usage(app: tauri::AppHandle) -> Result<db::DiskUsage, String> {
 
 /// 压缩数据库（VACUUM），压缩前自动备份
 ///
-/// **会独占数据库**：执行期间其他读写全部阻塞，需要约 2 倍库大小的临时空间，
+/// 会独占数据库：执行期间其他读写全部阻塞，需要约 2 倍库大小的临时空间，
 /// 因此只作为用户主动点击的按钮，不放进自动清理流程。返回压缩前后的字节数，
 /// 前端据此提示「已释放 141 MB」。FTS 索引段合并由 [`db::vacuum`] 内部完成
 /// （合并失败不阻断压缩，原因随报告返回）。
@@ -2150,14 +2150,14 @@ async fn db_vacuum(app: tauri::AppHandle) -> Result<db::VacuumReport, String> {
     db::vacuum(&app, &pool).await
 }
 
-// ─── 台账登记簿 ───────────────────────────────────────────────────────────────
+// ─── 台账登记簿
 
 /// 核对台账登记簿（哈希链）是否完整
 ///
 /// 逐条重算哈希、检查序号连续与前后衔接。返回第一处断点与原因，界面据此说
 /// "第 N 条之后对不上"，而不是笼统一句"校验失败"。
 ///
-/// 能发现的是**绕开软件的改动**（直接改库、改文件），不能阻止改动——界面文案
+/// 能发现的是绕开软件的改动（直接改库、改文件），不能阻止改动——界面文案
 /// 必须这么说，不能写"已保护"。
 #[tauri::command]
 async fn audit_verify() -> Result<audit::VerifyReport, String> {
@@ -2174,7 +2174,7 @@ async fn audit_export_head(app: tauri::AppHandle) -> Result<String, String> {
     audit::export_head(&dir)
 }
 
-// ─── 外部链接 ─────────────────────────────────────────────────────────────────
+// ─── 外部链接
 
 /// 把目标（URL 或本地文件路径）交给系统默认程序
 ///
@@ -2238,7 +2238,7 @@ async fn open_external(url: String) -> Result<(), String> {
     spawn_system_open(&url)
 }
 
-// ─── AI Commands ───────────────────────────────────────────────────────────────
+// ─── AI Commands
 
 /// AI 流式增量事件的载荷（事件名 `ai-stream`）
 ///
@@ -2481,7 +2481,7 @@ async fn ai_daily_brief(days: i64) -> Result<String, String> {
     ai::generate_chat(&pool, &provider, &prompt).await
 }
 
-// ─── AI 用量统计 ──────────────────────────────────────────────────────────────
+// ─── AI 用量统计
 
 /// 一个场景的用量合计
 #[derive(serde::Serialize)]
@@ -2521,9 +2521,9 @@ struct AiUsageSummary {
 /// 本月 AI 用量（设置 → AI → 用量）
 ///
 /// # 口径
-/// - 只统计**本月**（本地时区月初零点起），跨月自动归零
+/// - 只统计本月（本地时区月初零点起），跨月自动归零
 /// - `created_at` 由 SQLite 以 UTC 写入，边界值在 Rust 侧换算后再比较
-/// - 服务商不返回 usage 的调用**不入表**，因此"次数"是"有用量数据的调用次数"，
+/// - 服务商不返回 usage 的调用不入表，因此"次数"是"有用量数据的调用次数"，
 ///   不是"发起过的调用次数"——这一点在界面文案里写明，不假装精确
 #[tauri::command]
 async fn ai_usage_summary() -> Result<AiUsageSummary, String> {
@@ -2602,7 +2602,7 @@ async fn ai_usage_summary() -> Result<AiUsageSummary, String> {
     })
 }
 
-// ─── 文章对话追问 ──────────────────────────────────────────────────────────────
+// ─── 文章对话追问
 
 /// 文章追问时送入模型的正文上限（字符数）
 ///
@@ -2636,8 +2636,8 @@ struct ChatTurn {
 /// 其后接前端回带的历史轮次，一并交给 [`ai::chat_with_messages`]。
 ///
 /// # 为什么不写库
-/// 摘要 / 翻译是**可复用产物**（生成一次就应长期复用），故落库缓存；追问的会话是
-/// **私有草稿**，是否留痕应由用户决定——前端持有会话、按需导出 Markdown。
+/// 摘要 / 翻译是可复用产物（生成一次就应长期复用），故落库缓存；追问的会话是
+/// 私有草稿，是否留痕应由用户决定——前端持有会话、按需导出 Markdown。
 /// 因此本命令对数据库是只读的，没有任何副作用。
 #[tauri::command]
 async fn ai_article_chat(
@@ -2762,7 +2762,7 @@ async fn stats_daily_read(days: i64) -> Result<Vec<(String, i64)>, String> {
         .collect())
 }
 
-// ─── 实体管理命令 ──────────────────────────────────────────────────────────────
+// ─── 实体管理命令
 
 /// 实体关系图的默认边数上限
 ///
@@ -2772,7 +2772,7 @@ async fn stats_daily_read(days: i64) -> Result<Vec<(String, i64)>, String> {
 /// 远未触及上限，故该值不会悄悄截断用户的真实数据。
 const DEFAULT_MAX_GRAPH_EDGES: i64 = 300;
 
-/// 获取实体列表（**含已禁用的**）
+/// 获取实体列表（含已禁用的）
 ///
 /// # 为什么不再只返回启用的
 /// 原先返回 `list_enabled`，于是用户点一下"禁用"，这个实体就从列表里彻底消失、
@@ -2789,7 +2789,7 @@ async fn entities_list() -> Result<Vec<db::Entity>, String> {
 ///
 /// # 为什么 AI 要参与
 /// 「Google」「谷歌」「Alphabet Inc.」是同一家，字符串层面永远认不出来。用户手动加
-/// 「Google」时库里很可能已有「谷歌」，直接建行就是**第二次分裂**——而且这次是
+/// 「Google」时库里很可能已有「谷歌」，直接建行就是第二次分裂——而且这次是
 /// 用户亲手造成的，比自动抽取造成的更难发现（列表里两个都像他加的）。
 ///
 /// # 顺序（任何一步失败都往下退，绝不因为 AI 不可用就不让加）
@@ -2809,7 +2809,7 @@ async fn entities_create(name: String, entity_type: String) -> Result<db::Entity
 
     // 1. 本地匹配：主名或别名命中即并入。
     // 建完之后顺手解除同名屏蔽项：用户手动把这个名字加了回来，就说明他要它。
-    // 不解的话会出现一种**不报错的不一致**——列表里明明有这个实体，
+    // 不解的话会出现一种不报错的不一致——列表里明明有这个实体，
     // 归一化却因为屏蔽表而跳过它的事件，表现为"实体在、但永远收不到东西"。
     if let Some(existing) = db::Entity::find_by_name_or_alias(&pool, &name).await? {
         let aliases = db::Entity::add_aliases(&pool, existing.id, &[name.clone()]).await?;
@@ -2889,7 +2889,7 @@ async fn entities_create(name: String, entity_type: String) -> Result<db::Entity
 /// 设置实体的归属（产品 / 子公司 / 人物 → 公司）
 ///
 /// 归属只影响展示与聚合（列表分组、时间线的「属于 X」、仪表盘的旗下清单），
-/// **不改变**评分、归一化与事件归属——产品的事件仍记在产品名下。
+/// 不改变评分、归一化与事件归属——产品的事件仍记在产品名下。
 #[tauri::command]
 async fn entities_set_parent(entity_id: i64, parent_id: Option<i64>) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -2909,7 +2909,7 @@ async fn entities_merge(keep_id: i64, merge_id: i64) -> Result<db::MergeReport, 
 
 /// 覆盖某个实体的别名表（人工编辑）
 ///
-/// 与自动路径不同，这里**不做占用检查**：用户明确写下的别名就是他要的，
+/// 与自动路径不同，这里不做占用检查：用户明确写下的别名就是他要的，
 /// 静默丢一条比留着一条更让人困惑。
 #[tauri::command]
 async fn entities_set_aliases(entity_id: i64, aliases: Vec<String>) -> Result<Vec<String>, String> {
@@ -2964,7 +2964,7 @@ async fn entities_suggest_merges() -> Result<Vec<research::aliases::MergeCandida
 /// （各表 `ON DELETE CASCADE`）。调用方应当先取 [`entities_impact`]
 /// 把代价告知用户——这是不可逆操作。
 ///
-/// 名字进屏蔽表后，归一化不再为它自动创建实体，所以删除是**持久**的，
+/// 名字进屏蔽表后，归一化不再为它自动创建实体，所以删除是持久的，
 /// 不会像以前那样在下一轮 AI 提取后"长回来"。
 #[tauri::command]
 async fn entities_delete(id: i64) -> Result<(), String> {
@@ -3001,7 +3001,7 @@ async fn entities_toggle(id: i64) -> Result<bool, String> {
 
 /// 批量设置实体启用状态（实体管理页签多选模式）
 ///
-/// 与 [`entities_toggle`] 的区别：这里设的是**目标状态**，不是逐条取反。
+/// 与 [`entities_toggle`] 的区别：这里设的是目标状态，不是逐条取反。
 /// 混选时逐条 toggle 会让一半开一半关，与用户点的"启用"无关。
 #[tauri::command]
 async fn entities_batch_set_enabled(ids: Vec<i64>, enabled: bool) -> Result<i64, String> {
@@ -3052,13 +3052,13 @@ async fn entity_graph(
     db::Entity::graph(&pool, days.unwrap_or(0), min_weight.unwrap_or(1), limit).await
 }
 
-// ─── 智能评分命令 ──────────────────────────────────────────────────────────────
+// ─── 智能评分命令
 
 /// 批量计算文章实体匹配评分
 ///
 /// 遍历所有已启用实体，统计每篇文章标题+摘要中的命中数，
 /// 映射到 0-100 分后写入 `entity_score`。
-/// **按当前启用实体全量重算**：实体的增删改都会改变命中集合，若只补算未评分的文章，
+/// 按当前启用实体全量重算：实体的增删改都会改变命中集合，若只补算未评分的文章，
 /// 被删除/停用实体留下的旧分数会永久残留（详见 `db::batch_score_entities`）。
 #[tauri::command]
 async fn score_articles(article_ids: Option<Vec<i64>>) -> Result<u64, String> {
@@ -3125,7 +3125,7 @@ async fn today_highlights(
     db::today_highlights(&pool, limit.unwrap_or(6), per_feed.unwrap_or(2)).await
 }
 
-// ─── 窗口控制命令 ─────────────────────────────────────────────────────────────
+// ─── 窗口控制命令
 #[tauri::command]
 async fn win_minimize(_app: tauri::AppHandle) -> Result<(), String> {
     let window = _app.get_webview_window("main").ok_or("主窗口未找到")?;
@@ -3180,7 +3180,7 @@ async fn win_close(_app: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
-// ─── 全局数据库连接池 ──────────────────────────────────────────────────────────
+// ─── 全局数据库连接池
 /// 获取全局数据库连接池
 ///
 /// 在初始化完成后返回连接池；如果尚未就绪（如首次启动期间有命令抢先到达），
@@ -3192,11 +3192,11 @@ async fn db_pool() -> Result<sqlx::SqlitePool, String> {
         .ok_or_else(|| "数据库尚未初始化，请稍后重试".to_string())
 }
 
-// ─── 本地研究 Agent 命令 ──────────────────────────────────────────────────────
+// ─── 本地研究 Agent 命令
 
 /// 向本地研究 Agent 提一个问题
 ///
-/// 与既有的「文章追问」不同：这里**不预设上下文**，由模型自己决定查什么——
+/// 与既有的「文章追问」不同：这里不预设上下文，由模型自己决定查什么——
 /// 它可以先用 `list_recent_articles` 看最近有什么，再用 `list_events` 查某个标的，
 /// 然后基于查到的证据作答。循环的步数、token、墙钟都有硬上限，触顶时返回部分结论
 /// 而不是报错（见 `agent::runner`）。
@@ -3207,7 +3207,7 @@ async fn agent_ask(
 ) -> Result<agent::RunReport, String> {
     let question = question.trim().to_string();
     // 校验放在入口而不是循环里：空问题会白烧一次模型调用；超长问题会把首轮上下文
-    // 直接顶穿预算——而预算检查发生在调用**之前**，那一次的钱已经付掉了
+    // 直接顶穿预算——而预算检查发生在调用之前，那一次的钱已经付掉了
     if question.is_empty() {
         return Err("问题不能为空".to_string());
     }
@@ -3258,7 +3258,7 @@ async fn agent_trace_detail(
 
 /// 列出待确认的 Agent 提案
 ///
-/// 顺带把超过 14 天仍未处理的提案置为 `expired`——过期只改状态，**不代用户落库**。
+/// 顺带把超过 14 天仍未处理的提案置为 `expired`——过期只改状态，不代用户落库。
 /// 清理放在读路径而不是启动钩子：用户打开面板的时刻才是需要列表干净的时刻。
 #[tauri::command]
 async fn agent_proposals_list(
@@ -3277,7 +3277,7 @@ async fn agent_proposal_decide(
     agent::proposal::decide(&pool, id, accept).await
 }
 
-// ─── 研究事件提取命令 ─────────────────────────────────────────────────────────
+// ─── 研究事件提取命令
 
 /// 对单篇文章执行研究信息提取（阅读场景手动触发）
 ///
@@ -3366,7 +3366,7 @@ async fn research_extract_batch() -> Result<String, String> {
     research::run_task_once(&pool, &task).await
 }
 
-// ─── 本机资料命令 ─────────────────────────────────────────────────────────────
+// ─── 本机资料命令
 
 /// 把一篇笔记纳入研究时间线（物化成影子文章）
 ///
@@ -3422,7 +3422,7 @@ async fn local_document_status(doc_id: i64) -> Result<Option<local::LocalStatus>
     local::document_status(&pool, doc_id).await
 }
 
-/// 分段抽取一份本机资料并返回预览（**不写库**）
+/// 分段抽取一份本机资料并返回预览（不写库）
 ///
 /// 这是长文档唯一能抽全的路径：整篇抽取只看前 8000 字，一份 500 页的招股书
 /// 等于只读了封面和目录。
@@ -3525,7 +3525,7 @@ async fn research_events_timeline(
 
 /// 手动改一篇来源文章的档位
 ///
-/// 判的是**文章**不是事件：同一篇文章里的事件共用一次判断。
+/// 判的是文章不是事件：同一篇文章里的事件共用一次判断。
 /// 人工改过的档位从此不会被规则或模型覆盖（见 `grade::set_ai` 的 WHERE）。
 #[tauri::command]
 async fn article_grade_set(
@@ -3549,7 +3549,7 @@ async fn article_grade_set(
 /// 价格反应依赖 `market_quotes` / `market_symbols`，而时间线命令被报告模块
 /// 与多个视图复用。把两者合并会让"没配行情"的用户也承担一次看似的
 /// 空查询，更糟的是失败会连带把时间线一起弄挂。
-/// 拆开后前端可以**并行调用、价格失败静默降级**（时间线照常显示，价格列显示 `—`）。
+/// 拆开后前端可以并行调用、价格失败静默降级（时间线照常显示，价格列显示 `—`）。
 ///
 /// # 入参为什么是事件 id 列表而不是 days
 /// 前端已经拿到事件列表，再按同样的 days 查一遍会重复取全量数据；
@@ -3626,10 +3626,10 @@ async fn entity_articles(entity_id: i64) -> Result<Vec<db::ArticlePreview>, Stri
     db::ResearchEvent::list_articles_by_entity(&pool, entity_id, 50).await
 }
 
-// ─── 论点台账命令（8）──────────────────────────────────────────────────────────
+// ─── 论点台账命令（8）
 //
-// 这一层是"用户自己的判断"。与其它研究命令的区别：它们全在**生产**数据，
-// 而这里第一次让用户**写下**判断，并把系统产出（事件/高亮/文章）挂上去。
+// 这一层是"用户自己的判断"。与其它研究命令的区别：它们全在生产数据，
+// 而这里第一次让用户写下判断，并把系统产出（事件/高亮/文章）挂上去。
 
 #[tauri::command]
 async fn thesis_list(
@@ -3649,7 +3649,7 @@ async fn thesis_get(id: i64) -> Result<research::thesis::ThesisDetail, String> {
 
 /// 把一条论点组装成一页 markdown（「组装」出口）
 ///
-/// 返回的是 markdown **原文**而不是渲染后的 HTML：调用方要能"复制原文"，
+/// 返回的是 markdown 原文而不是渲染后的 HTML：调用方要能"复制原文"，
 /// 粘贴到 Obsidian 里还能继续按自己的习惯排版。渲染由前端
 /// `utils/markdown.ts` 统一做，与周期报告共用同一套规则。
 #[tauri::command]
@@ -3702,7 +3702,7 @@ async fn thesis_evidence_of(kind: String, ref_id: i64) -> Result<Vec<(i64, Strin
     research::thesis::evidence_theses_of(&pool, &kind, ref_id).await
 }
 
-// ─── 周复盘（阶段二）──────────────────────────────────────────────────────────
+// ─── 周复盘（阶段二）
 //
 // 入参结构体的内层字段一律 snake_case（前端手写 thesis_id / window_kind），
 // 出参结构体一律 camelCase。这套不对称约定见 review/mod.rs 的注释。
@@ -3733,7 +3733,7 @@ async fn thesis_falsifier_verdict(
     research::review::falsifier_verdict(&pool, input).await
 }
 
-/// 四区总览。**必须先 `thesis_review_start`**，否则拿不到会话、已处置集合错位
+/// 四区总览。必须先 `thesis_review_start`，否则拿不到会话、已处置集合错位
 #[tauri::command]
 async fn thesis_review_overview() -> Result<research::review::ReviewOverview, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
@@ -3776,7 +3776,7 @@ async fn thesis_challenge(
 
 /// 三席审查：立论 → 质疑 → 裁决
 ///
-/// 三次模型调用，**不写业务表**（记录进 `thesis_debates` 旁路表）。
+/// 三次模型调用，不写业务表（记录进 `thesis_debates` 旁路表）。
 /// 任一席失败即整体失败，不返回半成品——只有裁决没有立论的结果
 /// 会被用户误读成"已经审过了"。
 #[tauri::command]
@@ -3878,7 +3878,7 @@ async fn coverage_timeline(entity_id: i64) -> Result<research::coverage::Timelin
     research::coverage::timeline(&pool, entity_id).await
 }
 
-// ─── 待跟踪备忘录（模块 21） ──────────────────────────────────────────────────
+// ─── 待跟踪备忘录（模块 21）
 //
 // 备忘录是"我接下来要等什么"，既不是判断也不是判据。生命周期只有一条方向：
 // open → done（必须写结论）/ dropped；跟出结论时可升级成论点并回填 thesis_id。
@@ -3998,7 +3998,7 @@ async fn research_palette_search(
 
 /// 统计一条判断的证据来自几家不同来源
 ///
-/// 回答的是「这条事实是不是只有一家在说」。按**来源名去重**而不是按证据条数：
+/// 回答的是「这条事实是不是只有一家在说」。按来源名去重而不是按证据条数：
 /// 5 条证据全来自同一家媒体不是互证，是同一句话说了五遍。
 #[tauri::command]
 async fn thesis_divergence(thesis_id: i64) -> Result<research::search::Divergence, String> {
@@ -4030,7 +4030,7 @@ async fn research_cross_reference(
     db::ResearchEvent::list_cross_reference(&pool, entity_id, days.unwrap_or(0), 50).await
 }
 
-// ─── 自动化任务命令 ───────────────────────────────────────────────────────────
+// ─── 自动化任务命令
 
 #[tauri::command]
 async fn automation_tasks_list() -> Result<Vec<AutomationTask>, String> {
@@ -4131,7 +4131,7 @@ async fn trigger_automation_reload() {
 
 
 
-// ─── 报告生成 / 读取命令（应用内查看器） ──────────────────────────────────────
+// ─── 报告生成 / 读取命令（应用内查看器）
 
 /// 手动生成报告的结果
 ///
@@ -4151,7 +4151,7 @@ struct ReportGenResult {
 /// 配置来源（前端参数而非任务行）且不回写任务运行状态——因此"程序不常驻"
 /// 的场景不必为了出一份报告而先去建任务。
 ///
-/// 文件名按类型与日期生成，同一时间窗口重复生成会**覆盖**同名文件
+/// 文件名按类型与日期生成，同一时间窗口重复生成会覆盖同名文件
 /// （日报按日期、周报按 ISO 周号），同一天只保留最新一份。
 #[tauri::command]
 async fn research_report_generate(
@@ -4267,7 +4267,7 @@ async fn research_report_read(name: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("读取报告失败: {}", e))
 }
 
-// ─── 周期报告命令（日报 / 周报 / 月报；正文只入库，导出时才写文件）─────────────
+// ─── 周期报告命令（日报 / 周报 / 月报；正文只入库，导出时才写文件）
 //
 // 与上面三个 `research_report_*` 命令完全独立：那一组是事件驱动、按实体分节、
 // 生成期落盘的研究报告，本组是时间驱动、汇总全部文章的周期报告。
@@ -4313,7 +4313,7 @@ async fn report_period_coverage(
 /// 生成一份周期报告（同步等待模型，约 30–60 秒）
 ///
 /// 生成期间按阶段 emit `report:progress`，前端只渲染真实进度、不做假进度条。
-/// 同一期重复生成会**覆盖**上一份（`UNIQUE` 约束），UI 必须先确认。
+/// 同一期重复生成会覆盖上一份（`UNIQUE` 约束），UI 必须先确认。
 #[tauri::command]
 async fn report_period_generate(
     app: AppHandle,
@@ -4470,7 +4470,7 @@ async fn report_export_write(
     Ok(Some(path))
 }
 
-// ─── 行情/财务数据层（金融升级 Phase 1；铁律 #2：HTTP 全在 Rust 后端 market 模块）───
+// ─── 行情/财务数据层（金融升级 Phase 1；铁律 #2：HTTP 全在 Rust 后端 market 模块）
 // 数据源分层：新浪免 token 默认（实时快照/价格预警）；Tushare/东财按设置凭据启用（历史/财务/日历）。
 // 前端仅渲染，未配置源时由 `market_get_state` 返回的状态决定占位符（见 `MarketPanel.vue`）。
 
@@ -4520,7 +4520,7 @@ pub struct MarketLinkedEntity {
 /// 列出所有已关联证券代码的实体（行情页左列）
 ///
 /// # 口径
-/// 每个实体只取**最新**一条关联代码（`MAX(id)`），与 `get_symbol_for_entity`
+/// 每个实体只取最新一条关联代码（`MAX(id)`），与 `get_symbol_for_entity`
 /// 的"取最近一条"一致——右列 MarketPanel 显示的就是这条代码的行情，
 /// 两列数据不能各说各话。只列启用中的实体（停用实体不值得占行情页位置）。
 #[tauri::command]
@@ -4622,7 +4622,7 @@ async fn market_list_alerts() -> Result<Vec<market::MarketAlert>, String> {
 ///
 /// # 行为
 /// 命中则发通知并回写触发时间（与定时任务完全同一条路径，不另写一套逻辑），
-/// 返回本次命中条数。**返回空不等于出错**——可能是价格没到阈值，也可能是
+/// 返回本次命中条数。返回空不等于出错——可能是价格没到阈值，也可能是
 /// 当前不在交易时段，调用方据此给中性文案即可。
 ///
 /// # 返回
@@ -4640,7 +4640,7 @@ async fn market_check_alerts() -> Result<i64, String> {
     Ok(hits.len() as i64)
 }
 
-// ─── 今日待办（跨域只读聚合）──────────────────────────────────────────────
+// ─── 今日待办（跨域只读聚合）
 
 /// 取「今天要处理」清单
 ///
@@ -4666,11 +4666,11 @@ async fn todo_snooze(kind: String, target_id: i64, days: i64) -> Result<(), Stri
     workbench::snooze(&pool, &kind, target_id, days).await
 }
 
-// ─── 要闻速览图 ─────────────────────────────────────────────────────────────
+// ─── 要闻速览图
 
 /// 生成要闻速览图的数据（标题 + 导语 + 要点 + 主题）
 ///
-/// 窗口固定为**昨天整日**（与日报同口径，见 `sharecard` 模块文档）。
+/// 窗口固定为昨天整日（与日报同口径，见 `sharecard` 模块文档）。
 /// 渲染在前端完成，这里只给数据。模型不可用时返回降级结果而不是错误：
 /// `aiUsed = false` + `fallbackReason` 说明原因，图仍然可出。
 #[tauri::command]
@@ -4723,7 +4723,7 @@ async fn feed_industries_get(feed_id: i64) -> Result<Vec<i64>, String> {
     sharecard::feed_industries(&pool, feed_id).await
 }
 
-// ─── Topic Commands（主题层，模块 6）──────────────────────────────────────────
+// ─── Topic Commands（主题层，模块 6）
 
 /// 主题列表（含文章数与近 30 天事件数）
 #[tauri::command]

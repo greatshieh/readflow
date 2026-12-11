@@ -74,14 +74,13 @@
  * 两个动作都是 `stop` 的——否则点按钮会顺带触发整行的"打开报告"。
  *
  * # 为什么导出在卡片上也有
- * 用户往往"只想存一份"而不想先打开读一遍。菜单是**就地弹出**（不跳页）：
+ * 用户往往"只想存一份"而不想先打开读一遍。菜单是就地弹出（不跳页）：
  * 跳页再导出会打断"挑几份存下来"的连续动作（决策⑩）。
  */
 import { computed } from 'vue'
 import type { PeriodSummary } from '@/stores/reportPeriod'
 
 const props = defineProps<{
-  /** 报告摘要 */
   report: PeriodSummary
   /** 是否为当前打开的那一份（列表里高亮） */
   active?: boolean
@@ -93,7 +92,6 @@ const emit = defineEmits<{
   (e: 'regenerate'): void
 }>()
 
-/** 类型徽标中文名 */
 const kindLabel = computed(() =>
   props.report.kind === 'weekly' ? '周报' : props.report.kind === 'monthly' ? '月报' : '日报',
 )
@@ -108,8 +106,6 @@ const tagClass = computed(() =>
  *
  * 必须 `e.target !== e.currentTarget` 早退：行内还嵌着导出/重新生成两个按钮，
  * 在按钮上按 Enter 会同时冒泡到这里 —— 不拦就会出现"点重新生成，顺带把报告打开"。
- *
- * @param e - 键盘事件
  */
 function onKey(e: KeyboardEvent) {
   if (e.target !== e.currentTarget) return
@@ -120,8 +116,6 @@ function onKey(e: KeyboardEvent) {
 
 /**
  * 导出：把按钮位置抛给上层，由上层渲染共用菜单
- *
- * @param e - 点击事件
  */
 function onExport(e: MouseEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()

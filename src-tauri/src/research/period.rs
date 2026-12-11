@@ -1,15 +1,15 @@
-//! 周期报告：按自然周期（日 / 周 / 月）汇总窗口内**全部文章**，交模型归纳后分节渲染
+//! 周期报告：按自然周期（日 / 周 / 月）汇总窗口内全部文章，交模型归纳后分节渲染
 //!
 //! # 与 [`super::report`] 的分工
-//! `report.rs` 是**事件驱动**的研究报告（按实体分节、数据源是 `research_events`、
-//! 生成期落盘到 `reports/` 或 Obsidian）。本模块是**时间驱动**的周期报告：
+//! `report.rs` 是事件驱动的研究报告（按实体分节、数据源是 `research_events`、
+//! 生成期落盘到 `reports/` 或 Obsidian）。本模块是时间驱动的周期报告：
 //! 不区分研究实体、数据源是 `articles`、正文只入库（导出时才写文件）。
 //! 两条链路互不调用，唯一共享的是 AI 提供商装配（[`crate::ai::load_provider`]）。
 //!
 //! # 为什么正文必须入库
 //! 旧报告是"纯文件"，列表靠解析文件名，元信息只有 size / mtime。周期报告需要
 //! 「篇数 / 主题数 / 源数 / 引用源 → article_id」这些结构化字段，其中
-//! **引用源要能点回原文**，只能靠 `article_id`，文件里的文字做不到。
+//! 引用源要能点回原文，只能靠 `article_id`，文件里的文字做不到。
 //!
 //! # 一次调用而不是分批
 //! 每篇只喂「标题 + 摘要前 200 字」，窗口内最多 150 篇，约 30–60 秒一次调用完成。
@@ -65,7 +65,7 @@ const MAX_FACTS: usize = 5;
 
 /// 「本期值得跟进」的条数上限
 ///
-/// 卡在 5 而不是 10，是刻意的：跟进清单的作用是**收敛注意力**。
+/// 卡在 5 而不是 10，是刻意的：跟进清单的作用是收敛注意力。
 /// 一天列十个"值得关注"，等于什么都没说；三项以内才会真的被打开看。
 const MAX_FOLLOWUPS: usize = 5;
 
@@ -81,12 +81,12 @@ const DEFAULT_PROVIDER: &str = "agnes";
 /// 总数未知时传 0。
 pub type ProgressSink<'a> = &'a (dyn Fn(&str, usize, usize) + Send + Sync);
 
-// ─── 周期类型与窗口 ────────────────────────────────────────────────────────────
+// ─── 周期类型与窗口
 
 /// 报告周期粒度
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriodKind {
-    /// 日报：自然窗口 1 天，锚在**昨天**（早上生成的日报讲昨天整日）
+    /// 日报：自然窗口 1 天，锚在昨天（早上生成的日报讲昨天整日）
     Daily,
     /// 周报：自然窗口 1 周（周一 00:00 起）
     Weekly,
@@ -171,7 +171,7 @@ impl WindowMode {
 
 /// 一个已解析的周期窗口
 ///
-/// 两端语义**不一致**，这是最容易踩的一处：`from` 含、`to` **不含**（左闭右开）。
+/// 两端语义不一致，这是最容易踩的一处：`from` 含、`to` 不含（左闭右开）。
 /// 传参时"截止到 10-30"是包含 10-30 的，落库时统一加一天变成排他上界，
 /// 否则 10-30 23:00 的文章会被算进 10-31 的报告里。
 #[derive(Debug, Clone, Copy)]
@@ -240,14 +240,14 @@ fn parse_rfc3339(raw: &str, label: &str) -> Result<DateTime<Utc>, String> {
 
 /// 按本地时区推算"当前这一期"的自然窗口
 ///
-/// 日：**昨天 00:00 → 今天 00:00**；周：本周一 00:00 → 下周一 00:00；
-/// 月：本月 1 日 00:00 → 下月 1 日 00:00。全部按**本地时区**切，再转 UTC 存储——
+/// 日：昨天 00:00 → 今天 00:00；周：本周一 00:00 → 下周一 00:00；
+/// 月：本月 1 日 00:00 → 下月 1 日 00:00。全部按本地时区切，再转 UTC 存储——
 /// 用 UTC 切会让东八区的用户在 08:00 前看到"昨天的日报"。
 ///
 /// # 为什么日报锚在昨天而不是今天
 /// 日报的使用场景是"早上看昨晚发生了什么"：08:00 生成时若按今天算，窗口是
 /// 今天 00:00–24:00，实际只装进凌晨八小时，前一天白天全丢——那正是最该看的部分。
-/// 锚在昨天之后，窗口是一个**闭合的完整自然日**，与执行时刻无关：早上 6 点跑和
+/// 锚在昨天之后，窗口是一个闭合的完整自然日，与执行时刻无关：早上 6 点跑和
 /// 10 点跑拿到的是同一批文章，同一份报告可以复现、可以对照。
 ///
 /// 代价是今晨 0 点之后的内容不进这一期（它们属于下一期）。这是刻意的：
@@ -288,7 +288,7 @@ fn natural_window(kind: PeriodKind, now: DateTime<Local>) -> PeriodWindow {
     }
 }
 
-// ─── 文章选取 ──────────────────────────────────────────────────────────────────
+// ─── 文章选取
 
 /// 窗口内的一篇文章（送模型 + 落引用源都用它）
 #[derive(Debug, Clone, FromRow)]
@@ -366,7 +366,7 @@ async fn select_articles(
     .map_err(|e| e.to_string())
 }
 
-// ─── 模型输出 ──────────────────────────────────────────────────────────────────
+// ─── 模型输出
 
 /// 模型原始输出（字段全部可缺，校验集中在 [`normalize`]）
 #[derive(Debug, Clone, Deserialize)]
@@ -390,8 +390,8 @@ struct RawReport {
 
 /// 模型给出的一个"值得跟进"的候选实体
 ///
-/// 与 topics 的区别：topics 是**已经发生的事**的分组，followups 是
-/// **接下来该盯什么**的提名。前者是对材料的归纳，后者是对注意力的分配，
+/// 与 topics 的区别：topics 是已经发生的事的分组，followups 是
+/// 接下来该盯什么的提名。前者是对材料的归纳，后者是对注意力的分配，
 /// 所以 `reason` 必须写"变化"（加速/转向/背离）而不是"出现了"——
 /// 只是"出现了"的东西每天都有，不构成跟进理由。
 #[derive(Debug, Clone, Deserialize)]
@@ -548,7 +548,7 @@ fn extract_json(raw: &str) -> Option<&str> {
 /// 把模型输出解析并校验成可渲染的报告
 ///
 /// 校验规则（缺一不可，见 README §6）：
-/// 1. `refs` 越界编号**直接丢弃** —— 防模型编引用；
+/// 1. `refs` 越界编号直接丢弃 —— 防模型编引用；
 /// 2. 主题与要点数量裁剪到上限，空条目丢弃；
 /// 3. `level` 非法降级为 `low`，不整条丢弃；
 /// 4. 文本超长在代码里硬截 —— prompt 约束拦不住。
@@ -695,7 +695,7 @@ fn build_prompt(kind: PeriodKind, window: PeriodWindow, articles: &[PeriodArticl
     )
 }
 
-// ─── Markdown 渲染 ─────────────────────────────────────────────────────────────
+// ─── Markdown 渲染
 
 /// 把校验后的报告渲染成 Markdown
 ///
@@ -831,19 +831,19 @@ fn ref_suffix(refs: &[i64]) -> String {
     }
 }
 
-// ─── 落库 ──────────────────────────────────────────────────────────────────────
+// ─── 落库
 
 /// 列表用的报告摘要
 ///
 /// # 为什么加 `rename_all = "camelCase"`
 /// 前端 `stores/reportPeriod.ts` 的 `PeriodSummary` 接口是按 camelCase 声明的
 /// （`articleCount` / `createdAt` / `isRead` …），而 serde 默认输出 snake_case。
-/// 两边不一致时**不报错**：字段静默变成 `undefined`，界面上表现为数字格子全空、
+/// 两边不一致时不报错：字段静默变成 `undefined`，界面上表现为数字格子全空、
 /// 日期显示 `NaN年NaN月NaN日`。2026-10-30 真机验收时正是这个症状。
 ///
 /// 注意：本 crate 的总体约定（见 `lib.rs` 文件头）是返回值原样 snake_case，
 /// `Article` / `Feed` 等存量模型都遵循它；周期报告是新增域，其前端类型自始至终
-/// 按 camelCase 写，故在这里显式对齐，**不要只改一侧**。
+/// 按 camelCase 写，故在这里显式对齐，不要只改一侧。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodSummary {
@@ -891,7 +891,7 @@ pub struct PeriodSummary {
 /// 字段命名同 `PeriodSummary`：前端按 camelCase 读，故显式重命名。
 /// `ref_no` 漏掉会连带出更难查的症状——`refNo` 全为 `undefined` 时，
 /// 右栏的 `flashSource === s.refNo` 变成 `undefined === undefined`，
-/// 点任意一条都让**所有条目**同时高亮（表现为"点一个却全选了"）。
+/// 点任意一条都让所有条目同时高亮（表现为"点一个却全选了"）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodSource {
@@ -915,7 +915,7 @@ pub struct PeriodSource {
 ///
 /// 字段名走 camelCase（与 `PeriodSummary` / `PeriodSource` 一致）：
 /// 本 crate 默认 snake_case，但周期报告是新增域，前端按 camelCase 声明；
-/// 两边不一致**不会编译报错**，只表现为前端拿到 undefined。改字段时同步前端类型。
+/// 两边不一致不会编译报错，只表现为前端拿到 undefined。改字段时同步前端类型。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodFollowup {
@@ -1210,7 +1210,7 @@ pub async fn export_payload(pool: &SqlitePool, id: i64) -> Result<ExportPayload,
 /// `report_periods` 只存渲染好的 `markdown`，没有结构化的 topics/followups，所以这里
 /// 按 [`render_markdown`] 自己写出的段标题切。这些锚点是渲染器的固定字符串、不是 AI
 /// 生成的内容，因此可靠；唯一撞车可能是 AI 把某个主题命名为「接下来盯什么」，概率极低，
-/// 且即使切错也只是块边界偏移——**用户写在块外的东西仍然安全**，因为块外一律不动。
+/// 且即使切错也只是块边界偏移——用户写在块外的东西仍然安全，因为块外一律不动。
 ///
 /// 找不到「引用源」段时（例如正文被 `MAX_MARKDOWN_CHARS` 截断）整篇作为一个块，
 /// 绝不因为结构对不上而丢内容。
@@ -1244,7 +1244,7 @@ fn split_into_blocks(markdown: &str) -> Vec<(&'static str, String)> {
     let follow_at = markdown[..sources_at].rfind("\n## 接下来盯什么\n");
     // 正文段的终点：有跟进清单就是它，否则直接到引用源
     let topics_end = follow_at.unwrap_or(sources_at);
-    // 正文段的起点：**第一个二级标题**。不能拿 topics_end 当起点——没有主题时
+    // 正文段的起点：第一个二级标题。不能拿 topics_end 当起点——没有主题时
     // 会把「标题 + 摘要」也划进正文段，header 就成了空块。
     let body_start = markdown[..topics_end]
         .find("\n## ")
@@ -1296,7 +1296,7 @@ pub async fn recover_orphans(pool: &SqlitePool) -> Result<u64, String> {
     Ok(res.rows_affected())
 }
 
-// ─── 生成 ──────────────────────────────────────────────────────────────────────
+// ─── 生成
 
 /// 生成一份周期报告
 ///
@@ -1489,7 +1489,7 @@ async fn existing_ready(
 /// 插入或覆盖占位行，返回报告 ID
 ///
 /// `UNIQUE(kind, window_mode, period_start)` + `ON CONFLICT DO UPDATE` 实现"同一期
-/// 只有一份、重新生成即覆盖"。**覆盖会丢历史版本**，所以 UI 上必须明说（决策⑭）。
+/// 只有一份、重新生成即覆盖"。覆盖会丢历史版本，所以 UI 上必须明说（决策⑭）。
 async fn upsert_generating(
     pool: &SqlitePool,
     kind: PeriodKind,
@@ -1622,7 +1622,7 @@ async fn finalize(
 
     // 「本期值得跟进」：同样覆盖式重写。
     //
-    // 这里顺手把 name 与 entities 表做一次**宽松匹配**，命中就回填 entity_id：
+    // 这里顺手把 name 与 entities 表做一次宽松匹配，命中就回填 entity_id：
     //   - 匹配上 → 前端能直接显示"已跟踪"，点按钮不会重复建实体；
     //   - 匹配不上 → entity_id 留 NULL，点「跟踪」时才真正创建实体。
     // 匹配只在写入时做一次，不在读取时算：用户之后手动改了实体名，
@@ -1710,7 +1710,7 @@ pub async fn run_period_task(pool: &SqlitePool, config: &str) -> TaskOutcome {
     }
 }
 
-// ─── 通知类：新增任务时的默认配置 ──────────────────────────────────────────────
+// ─── 通知类：新增任务时的默认配置
 
 /// 周期日报任务的默认 cron（每天 08:00，与旧「每日研究报告」同一时刻）
 pub const DEFAULT_DAILY_CRON: &str = "0 0 8 * * *";
@@ -1753,7 +1753,7 @@ mod tests {
     /// 两次生成的报告内容会不同，发出去的图与后来重开看到的就对不上。
     #[test]
     fn daily_window_ignores_execution_time() {
-        // 按**本地**时刻构造：用 UTC 构造再转本地，东八区 23:30 会变成次日 07:30，
+        // 按本地时刻构造：用 UTC 构造再转本地，东八区 23:30 会变成次日 07:30，
         // 断言里那个"昨天"随之漂一天，测试就锁不住它想锁的东西了。
         let at = |h: u32, m: u32| {
             Local
@@ -2066,7 +2066,7 @@ mod tests {
         assert!(out.ends_with('…'));
     }
 
-    // ─── 落库路径（内存库，不碰 AI）──────────────────────────────────────────
+    // ─── 落库路径（内存库，不碰 AI）
 
     use sqlx::SqlitePool;
 
@@ -2292,7 +2292,7 @@ mod tests {
 
     /// 序列化契约：跨边界的键名必须是 camelCase
     ///
-    /// 这条守的是**编译期抓不到**的一类错：前后端字段名不一致时接口照样成功返回，
+    /// 这条守的是编译期抓不到的一类错：前后端字段名不一致时接口照样成功返回，
     /// 只是前端读到的全是 `undefined`（数字格子空、日期 `NaN`、引用源编号全空且
     /// 点一条就全高亮）。新增字段时同步改前端接口，别只改一侧。
     #[test]

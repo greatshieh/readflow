@@ -7,16 +7,15 @@
  * 后端（尤其定时任务）看不到用户正在看哪一期。
  *
  * # 两端语义不同（最容易踩的一处）
- * `end` 是**排他**的：截止到 10 月 30 日的那一期，落库终点是 10 月 31 日 00:00。
+ * `end` 是排他的：截止到 10 月 30 日的那一期，落库终点是 10 月 31 日 00:00。
  * 若用"含"的上界，10-30 23:00 的文章会被算进 10-31 的日报。
  *
  * # 为什么这里可以用 `toISOString()`
  * 项目其他地方（日期输入框）禁用 `toISOString()`，因为它取的是 UTC 日期，
- * 东八区凌晨会差一天。而这里是**时间戳**语义：本地 00:00 转成 UTC 瞬间正是我们要的，
+ * 东八区凌晨会差一天。而这里是时间戳语义：本地 00:00 转成 UTC 瞬间正是我们要的，
  * 唯一会出错的是拿它去拼"YYYY-MM-DD"字符串——本文件不做这件事（展示走 formatLocal*）。
  */
 
-/** 周期粒度 */
 export type PeriodKind = 'daily' | 'weekly' | 'monthly'
 
 /** 窗口口径 */
@@ -35,9 +34,6 @@ const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '�
 
 /**
  * 取本地时区某天的 00:00
- *
- * @param d - 任意时刻
- * @returns 同一天的本地零点（新对象，不改原值）
  */
 function startOfLocalDay(d: Date): Date {
   const out = new Date(d.getTime())
@@ -47,9 +43,6 @@ function startOfLocalDay(d: Date): Date {
 
 /**
  * 取某一周周一的 00:00（周一为一周之始，与后端 `natural_window` 一致）
- *
- * @param d - 任意时刻
- * @returns 本周一本地零点
  */
 function weekStart(d: Date): Date {
   const day = startOfLocalDay(d)
@@ -61,10 +54,6 @@ function weekStart(d: Date): Date {
 
 /**
  * 计算某一期（自然周期）的时间窗口
- *
- * @param kind - 周期粒度
- * @param anchor - 该期内的任意一天（翻页时传目标日期）
- * @returns 左闭右开的本地时间窗口（调用方按需 `toISOString()`）
  */
 export function naturalRange(kind: PeriodKind, anchor: Date): PeriodRange {
   if (kind === 'daily') {
@@ -87,14 +76,6 @@ export function naturalRange(kind: PeriodKind, anchor: Date): PeriodRange {
   return { start, end }
 }
 
-/**
- * 按周期跨度前后翻页
- *
- * @param kind - 周期粒度
- * @param anchor - 当前锚点日期
- * @param delta - 翻几期（负数向前）
- * @returns 新锚点（同一期的代表性时刻，统一取该期起点）
- */
 export function shiftPeriod(kind: PeriodKind, anchor: Date, delta: number): Date {
   const { start } = naturalRange(kind, anchor)
   const next = new Date(start.getTime())
@@ -108,11 +89,6 @@ export function shiftPeriod(kind: PeriodKind, anchor: Date, delta: number): Date
  * 判断锚点是否落在"当前这一期"
  *
  * 用于禁用「下一期」箭头：未来还没有文章，翻过去只会看到空态。
- *
- * @param kind - 周期粒度
- * @param anchor - 待判断的锚点
- * @param now - 当前时刻（测试注入用）
- * @returns 是当前期则 true
  */
 export function isCurrentPeriod(
   kind: PeriodKind,
@@ -124,13 +100,6 @@ export function isCurrentPeriod(
   return a.start.getTime() === b.start.getTime()
 }
 
-/**
- * 周期的展示标签
- *
- * @param kind - 周期粒度
- * @param anchor - 该期内的任意一天
- * @returns 日报「2026年10月30日 周五」/ 周报「10月26日 – 11月1日」/ 月报「2026年10月」
- */
 export function periodLabel(kind: PeriodKind, anchor: Date): string {
   const { start, end } = naturalRange(kind, anchor)
   if (kind === 'daily') {
@@ -145,21 +114,12 @@ export function periodLabel(kind: PeriodKind, anchor: Date): string {
   return `${start.getFullYear()}年${start.getMonth() + 1}月`
 }
 
-/**
- * 粒度中文名
- *
- * @param kind - 周期粒度
- * @returns 日报 / 周报 / 月报
- */
 export function periodKindLabel(kind: PeriodKind): string {
   return kind === 'daily' ? '日报' : kind === 'weekly' ? '周报' : '月报'
 }
 
 /**
  * 把时间戳格式化为「2026-10-30 12:04」
- *
- * @param iso - RFC3339 / ISO 字符串
- * @returns 本地时区的展示串；无法解析时原样返回
  */
 export function formatLocalStamp(iso: string): string {
   const d = new Date(iso)

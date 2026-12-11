@@ -105,11 +105,11 @@
  *
  * # 三段各自的来路（决定了它们为什么会缺）
  * - 事件：按「该主题下的文章」从时间线那条统一查询里筛出来，所以窗口语义与时间线完全一致；
- * - 论点：由证据链**反查**（证据指向本主题的文章 / 事件 / 高亮）。论点本身没有 `topic_id`，
+ * - 论点：由证据链反查（证据指向本主题的文章 / 事件 / 高亮）。论点本身没有 `topic_id`，
  *   存一份就是第二份真相——改证据时必然不同步；
  * - 文章：`article_topics` 的直接结果，带 `source` 区分 AI 标与手标。
  *
- * 三段都可能为空，且**空的原因各不相同**。所以每段都给一句针对性的空态说明，
+ * 三段都可能为空，且空的原因各不相同。所以每段都给一句针对性的空态说明，
  * 而不是统一写"暂无数据"——那句话对三种情况都不成立，等于什么都没说。
  */
 
@@ -118,7 +118,6 @@ import BaseModal from '@/components/BaseModal.vue'
 import { useTopicsStore, type TopicDigest } from '@/stores/topics'
 
 const props = defineProps<{
-  /** 是否打开 */
   open: boolean
   /** 要看的主题 id；null = 未指定（弹窗保持关闭态） */
   topicId: number | null
@@ -151,8 +150,6 @@ const days = ref<number>(30)
  *
  * 失败时清空 digest 并把原因留在 `error`：留着旧数据配一条错误，
  * 用户会以为"这个主题就是这些内容，只是加载报了个错"，从而按旧内容做判断。
- *
- * @param d - 事件窗口天数（0 = 全部）
  */
 async function load(d: number) {
   if (props.topicId === null) return

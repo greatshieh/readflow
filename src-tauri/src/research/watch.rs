@@ -1,13 +1,13 @@
 //! 待跟踪备忘录（模块 21）
 //!
 //! # 它是什么
-//! 一条**还没有方向**的记录："下季度看它毛利率守不守得住"、"等新厂投产"、
+//! 一条还没有方向的记录："下季度看它毛利率守不守得住"、"等新厂投产"、
 //! "等这笔并购落地"。既不是判断（`theses` 要求写下一句话 + 置信度），
 //! 也不是判据（`thesis_falsifiers` 绑在论点上、语义是"什么情况下我算错"），
 //! 只是"到时候我要看一眼"。
 //!
 //! # 为什么不能塞进现有表
-//! - `theses`：**会进准确率分母**。一条"我也不知道"混进去，
+//! - `theses`：会进准确率分母。一条"我也不知道"混进去，
 //!   `calibration::resolve_outcome` 的口径立刻失真（它建立在"分母全是已成型判断"上）。
 //! - `thesis_falsifiers`：一对一绑论点，还没立论时无处可挂。
 //! - `notes`：Obsidian 的 md 文件（`rel_path` 唯一），是"我读到了什么"，
@@ -16,7 +16,7 @@
 //! # 生命周期（只有这一条方向）
 //! `open` →（跟完了）`done` + `resolved_note`，或（发现没意义）`dropped`。
 //! 跟出结论时可以升级成论点：回填 `thesis_id`，此后这条判断的来龙去脉
-//! 在编年史里仍然连得上。**反向不做**——论点不会自动生成备忘录，
+//! 在编年史里仍然连得上。反向不做——论点不会自动生成备忘录，
 //! 那会造出同一件事的两份记录，而两份记录必然不同步。
 //!
 //! # 一条备忘 = 一轮跟踪，下面挂若干跟踪点
@@ -27,8 +27,8 @@
 //! 三条口径：
 //! - 点级只有两态：`resolved_at IS NULL` = 还没看，非空 = 看过了。不引入 `dropped`，
 //!   "这个点不看了"就是把它删掉，留一行已死的记录没有意义。
-//! - **点级「已看」不等于备忘落幕**：部分看完继续跟是常态。
-//! - **点级 `thesis_id` 独立于备忘级**：三个点成熟一个升一个，互不牵连。
+//! - 点级「已看」不等于备忘落幕：部分看完继续跟是常态。
+//! - 点级 `thesis_id` 独立于备忘级：三个点成熟一个升一个，互不牵连。
 //!   备忘级 `thesis_id` 保留给"整条备忘就是一个观点"（没有点）的旧路径与存量数据。
 //!
 //! # 边界
@@ -36,12 +36,12 @@
 //! - 不做周期循环："每季度看一次"是判据的 `window_kind='cycle'` 的活，
 //!   备忘录只管"到那天提醒我一次"；
 //! - 不替用户猜到期日：`due_at` 空着是合法状态，空着比编一个更诚实；
-//! - **到期日整条共享，不做点级到期**：一轮跟踪本来就是"到那天把这几件事一起看"。
+//! - 到期日整条共享，不做点级到期：一轮跟踪本来就是"到那天把这几件事一起看"。
 //!   点级到期会把 `due()` 的口径从"按备忘扫"改成"按点扫"，首页待办与静默
 //!   （`todo_snooze` 主键是 `(kind, target_id)`）都得跟着换键，代价远超收益。
 //!
 //! # 时间口径
-//! `due_at` 是**日期串**（`YYYY-MM-DD`），与 `thesis_falsifiers.due_at` 一致。
+//! `due_at` 是日期串（`YYYY-MM-DD`），与 `thesis_falsifiers.due_at` 一致。
 //! 比较一律在 SQL 里用 `date('now','localtime')`：库里 `CURRENT_TIMESTAMP`
 //! 是 UTC，直接比会让东八区用户在早上 8 点前算错一天。
 
@@ -65,7 +65,7 @@ const MAX_ITEM_TEXT: usize = 200;
 const MAX_ITEM_RESOLVED: usize = 500;
 /// 一轮跟踪最多挂几个点
 ///
-/// 上限存在的理由是**防误用**：跟踪点是"这轮要看的几件事"，不是清单工具。
+/// 上限存在的理由是防误用：跟踪点是"这轮要看的几件事"，不是清单工具。
 /// 超过 12 条的东西应该进笔记或判据关键词，挤在待办里没人会逐条看。
 const MAX_ITEMS_PER_NOTE: usize = 12;
 
@@ -165,7 +165,7 @@ pub struct WatchItemPatch {
 pub struct WatchPatch {
     pub title: Option<String>,
     pub detail: Option<String>,
-    /// **空串表示清空到期日**（改回"不定期"）。serde 无法区分"没传"与"传了 null"，
+    /// 空串表示清空到期日（改回"不定期"）。serde 无法区分"没传"与"传了 null"，
     /// 所以用空串表达清空，而不是 `Option<Option<String>>`。
     pub due_at: Option<String>,
 }
@@ -180,7 +180,7 @@ pub struct CloseInput {
     pub resolved_note: String,
 }
 
-// ─── 校验 ─────────────────────────────────────────────────────────────────────
+// ─── 校验
 
 /// 校验到期日是 `YYYY-MM-DD`
 ///
@@ -278,7 +278,7 @@ fn row_to_item(r: &sqlx::sqlite::SqliteRow) -> WatchItem {
     }
 }
 
-/// 给一批备忘补上各自的跟踪点（**一次查询**，不是每条一次）
+/// 给一批备忘补上各自的跟踪点（一次查询，不是每条一次）
 ///
 /// 一条备忘一次查询在列表页就是 N+1：几十条备忘会打出几十次 IPC 往返，
 /// 而它们本来可以在同一条 SQL 里取回。
@@ -322,7 +322,7 @@ async fn attach_items(pool: &SqlitePool, notes: &mut [WatchNote]) -> Result<(), 
     Ok(())
 }
 
-// ─── 读 ───────────────────────────────────────────────────────────────────────
+// ─── 读
 
 /// 全部备忘录
 ///
@@ -349,7 +349,7 @@ pub async fn list(pool: &SqlitePool, entity_id: Option<i64>) -> Result<Vec<Watch
 
 /// 到期该看的（给首页待办用）
 ///
-/// 只取 `open` 且到期日 ≤ 今天。**已经逾期的也算**——逾期正是最该被看见的那一批。
+/// 只取 `open` 且到期日 ≤ 今天。已经逾期的也算——逾期正是最该被看见的那一批。
 pub async fn due(pool: &SqlitePool, limit: i64) -> Result<Vec<WatchNote>, String> {
     let sql = format!(
         "{SELECT_SQL} WHERE w.status = 'open' \
@@ -367,12 +367,12 @@ pub async fn due(pool: &SqlitePool, limit: i64) -> Result<Vec<WatchNote>, String
     Ok(notes)
 }
 
-// ─── 写 ───────────────────────────────────────────────────────────────────────
+// ─── 写
 
 /// 新建一条
 ///
 /// # 校验
-/// 标题非空；实体必须存在；到期日形状正确。**在写入前全部校验**，
+/// 标题非空；实体必须存在；到期日形状正确。在写入前全部校验，
 /// 避免半截数据落库。
 ///
 /// # 返回
@@ -443,7 +443,7 @@ pub async fn create(pool: &SqlitePool, input: NewWatchNote) -> Result<i64, Strin
 
 /// 改标题 / 正文 / 到期日（`None` = 不改）
 ///
-/// 已落幕（done / dropped）的条目**不允许**改内容：它已经是历史，
+/// 已落幕（done / dropped）的条目不允许改内容：它已经是历史，
 /// 改它等于无声地重写"我当初记的是什么"。要改先 `reopen`。
 pub async fn update(pool: &SqlitePool, id: i64, patch: WatchPatch) -> Result<(), String> {
     let Some(old) = load(pool, id).await? else {
@@ -501,7 +501,7 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: WatchPatch) -> Result<(),
 
 /// 落幕：跟完了（done）或不跟了（dropped）
 ///
-/// `done` **必须**写一句结论——否则"跟完了"和"忘了它"在半年后无法区分，
+/// `done` 必须写一句结论——否则"跟完了"和"忘了它"在半年后无法区分，
 /// 这条记录就白记了。`dropped` 可以不写（"没意义"本身就是结论）。
 pub async fn close(pool: &SqlitePool, input: CloseInput) -> Result<(), String> {
     let status = input.status.trim();
@@ -584,7 +584,7 @@ pub async fn link_thesis(pool: &SqlitePool, id: i64, thesis_id: i64) -> Result<(
 
 /// 删除一条
 ///
-/// 跟踪点**先**删：它靠 `note_id` 定位，备忘行先没了那条 IN 子查询就查不到
+/// 跟踪点先删：它靠 `note_id` 定位，备忘行先没了那条 IN 子查询就查不到
 /// 任何行，孤儿点永远留下且不报错。
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     sqlx::query("DELETE FROM watch_note_items WHERE note_id = ?")
@@ -600,7 +600,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     Ok(())
 }
 
-// ─── 跟踪点 ───────────────────────────────────────────────────────────────────
+// ─── 跟踪点
 
 /// 读一个点（不存在返回 `None`）
 async fn load_item(pool: &SqlitePool, id: i64) -> Result<Option<WatchItem>, String> {
@@ -612,7 +612,7 @@ async fn load_item(pool: &SqlitePool, id: i64) -> Result<Option<WatchItem>, Stri
     Ok(row.as_ref().map(row_to_item))
 }
 
-/// 确认点所属的备忘还在、且**没落幕**
+/// 确认点所属的备忘还在、且没落幕
 ///
 /// 落幕后整条备忘是历史，点也不该再动——与 `update` 拒绝改已落幕条目同一条口径：
 /// 改它等于无声地重写"我当初记的是什么"。要改先 `reopen`。
@@ -684,7 +684,7 @@ pub async fn item_add(pool: &SqlitePool, input: NewWatchItem) -> Result<i64, Str
 /// 改一个点：文字 / 结论 / 已看状态（`None` = 不改）
 ///
 /// # 关于 `resolved = Some(false)`
-/// 取消已看会**清空结论**。留着会出现"没看过却带着一句结论"的自相矛盾，
+/// 取消已看会清空结论。留着会出现"没看过却带着一句结论"的自相矛盾，
 /// 与 `reopen` 清空 `resolved_note` 同一条口径。
 pub async fn item_update(pool: &SqlitePool, id: i64, patch: WatchItemPatch) -> Result<(), String> {
     let Some(old) = load_item(pool, id).await? else {
@@ -796,7 +796,7 @@ pub async fn item_delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 
 /// 把一个点挂到它升级出来的论点上
 ///
-/// 与备忘级 `link_thesis` 同一条口径：只关联、不改状态、**不自动标已看**——
+/// 与备忘级 `link_thesis` 同一条口径：只关联、不改状态、不自动标已看——
 /// 判断刚立下时还没出结果，点通常还要继续跟。标不标已看由用户自己决定。
 pub async fn item_link_thesis(
     pool: &SqlitePool,

@@ -2,7 +2,7 @@
  * 链接渲染：普通外链 + 应用内引用 chip
  *
  * # 两种 `readflow://` 处理方式不同
- * `readflow://article/12` 是应用内的引用标记，**不能**写成 `<a href>`：
+ * `readflow://article/12` 是应用内的引用标记，不能写成 `<a href>`：
  * 这个 scheme 没有注册协议处理器，WebView 点了毫无反应，还可能被当外链拦截。
  * 这里把它降成 `data-rf-ref` 的 chip，跳转交给宿主的事件委托。
  *
@@ -16,7 +16,6 @@ import type MarkdownIt from 'markdown-it'
 import type { RendererRule } from 'markdown-it'
 import { escapeHtml, sanitizeUrl } from './escape'
 
-/** 应用内引用协议前缀 */
 const RF_SCHEME = 'readflow://'
 
 /**

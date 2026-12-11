@@ -97,7 +97,7 @@
  * 研究工作台 · 报告页签
  *
  * # 职责
- * 一个页签装**两段**：周期报告（默认）与研究报告。
+ * 一个页签装两段：周期报告（默认）与研究报告。
  * - 周期报告段：`components/report/PeriodReports.vue`（时间驱动，汇总全部文章）；
  * - 研究报告段：本文件里的原实现（事件驱动，按实体分节），逻辑一行未改，
  *   只是被包进分段容器里，并补了两处：导出按钮、列表项的键盘可达。
@@ -107,7 +107,7 @@
  * `.side-main` 层），而两段内容在这里，两者要共享同一份真源 —— 见 `stores/reportPeriod.ts` 的 `segment`。
  *
  * # 挂载语义（与外壳的契约）
- * 本页签经 `v-show` 常驻挂载，**不能用"每次切入本页签"当唯一加载信号**：
+ * 本页签经 `v-show` 常驻挂载，不能用"每次切入本页签"当唯一加载信号：
  * - 切入本页签（`active` 翻真）→ 清空读取错误并重拉报告列表；
  * - 进入工作台（本组件 setup，工作台随主屏视图挂载）→ 通道偏好重新取值。
  * 报告列表在进入时未必需要重拉：落点若不是报告页签，`active` 未翻真，
@@ -144,10 +144,8 @@ const researchStore = useResearchStore()
 const settingsStore = useSettingsStore()
 const store = useReportPeriodStore()
 
-/** 报告列表加载中 */
 const reportsLoading = ref(false)
 
-/** 报告读取错误 */
 const reportError = ref('')
 
 /**
@@ -163,22 +161,14 @@ const reportBody = computed(() => stripFrontmatter(researchStore.reportContent))
  * 应用内展示的报告正文（Markdown 渲染后的安全 HTML）
  *
  * `renderMarkdown` 把标题 / 列表 / callout / 加粗等渲染为 HTML，并对所有文本转义、
- * 仅放行安全标签，可直接 `v-html`。与周期报告**同一个渲染器**，版式因此一致。
+ * 仅放行安全标签，可直接 `v-html`。与周期报告同一个渲染器，版式因此一致。
  */
 const renderedReport = computed(() => renderMarkdown(reportBody.value))
 
 // ========== 导出（两类报告共用管线的入口之一） ==========
-/** 导出目标 */
 const exportTarget = ref<ExportTarget | null>(null)
-/** 菜单锚点 */
 const exportAnchor = ref<{ x: number; y: number } | null>(null)
 
-/**
- * 打开导出菜单
- *
- * @param r - 报告文件元信息
- * @param e - 点击事件（取按钮位置做锚点）
- */
 function openExport(r: { name: string }, e: MouseEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   exportTarget.value = {
@@ -189,7 +179,6 @@ function openExport(r: { name: string }, e: MouseEvent) {
   exportAnchor.value = { x: rect.right - 224, y: rect.bottom + 6 }
 }
 
-/** 关闭导出菜单 */
 function closeExport() {
   exportTarget.value = null
   exportAnchor.value = null
@@ -200,9 +189,6 @@ function closeExport() {
  *
  * `e.target !== e.currentTarget` 早退：行内嵌着导出按钮，
  * 在按钮上按 Enter 会冒泡到行上，不拦就变成"导出的同时把报告也打开"。
- *
- * @param e - 键盘事件
- * @param name - 报告文件名
  */
 function onRowKey(e: KeyboardEvent, name: string) {
   if (e.target !== e.currentTarget) return
@@ -212,9 +198,7 @@ function onRowKey(e: KeyboardEvent, name: string) {
 }
 
 // ========== 手动生成报告 ==========
-/** 手动生成的报告类型 */
 const genKind = ref<'daily' | 'weekly'>('daily')
-/** 手动生成的覆盖天数 */
 const genDays = ref(1)
 /** 手动生成的输出通道（both = 应用内 + Obsidian 双写）
  *  真实取值在进入工作台时由 readReportChannel 覆写，此处只是兜底初值 */
@@ -223,10 +207,8 @@ const genChannel = ref<ReportChannel>('app')
 const generating = ref(false)
 /** 生成结果提示（成功描述或错误信息） */
 const genMsg = ref('')
-/** 生成提示是否为错误态 */
 const genError = ref(false)
 
-/** 报告类型选项 */
 const reportKindOptions: SelectOption[] = [
   { value: 'daily', label: '日报' },
   { value: 'weekly', label: '周报' }
@@ -241,7 +223,6 @@ const genDayOptions: SelectOption[] = [
   { value: 30, label: '近 30 天' }
 ]
 
-/** 输出通道选项 */
 const genChannelOptions: SelectOption[] = [
   { value: 'app', label: '应用内' },
   { value: 'obsidian', label: 'Obsidian' },
@@ -252,10 +233,8 @@ const genChannelOptions: SelectOption[] = [
 /**
  * 记住用户选择的通道
  *
- * 在**选择时**落库而不是等生成成功：生成失败（例如 Vault 路径填错）时用户的
+ * 在选择时落库而不是等生成成功：生成失败（例如 Vault 路径填错）时用户的
  * 意图同样值得记住，否则下次还得重选一遍。
- *
- * @param value - 选择器回传的新值（已由 options 限定为合法通道）
  */
 function onChannelChange(value: string | number) {
   const next = String(value)
@@ -298,11 +277,6 @@ async function handleGenerate() {
   }
 }
 
-/**
- * 读取一份报告内容
- *
- * @param name - 报告文件名
- */
 async function handleReadReport(name: string) {
   reportError.value = ''
   try {
@@ -312,12 +286,6 @@ async function handleReadReport(name: string) {
   }
 }
 
-/**
- * 字节数的友好展示
- *
- * @param size - 字节数
- * @returns 如 "1.2 KB"
- */
 function formatSize(size: number): string {
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`

@@ -20,7 +20,6 @@ import { acceptHMRUpdate, defineStore } from 'pinia'
 import { ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
-/** 一条判据 */
 export interface Falsifier {
   id: number
   thesisId: number
@@ -37,7 +36,6 @@ export interface Falsifier {
   updatedAt: string
 }
 
-/** 命中的健康规则 */
 export interface HealthHit {
   rule: string
   severity: 'high' | 'mid' | 'low'
@@ -66,14 +64,12 @@ export interface ReviewCard {
   clueHitCount: number | null
 }
 
-/** 一次进行中的会话 */
 export interface ReviewSession {
   id: number
   startedAt: string
   handledCount: number
 }
 
-/** 复盘摘要 */
 export interface ReviewSummary {
   id: number
   startedAt: string
@@ -88,7 +84,6 @@ export interface ReviewSummary {
   archivedCount: number
 }
 
-/** 四区总览 */
 export interface ReviewOverview {
   session: ReviewSession | null
   due: ReviewCard[]
@@ -102,7 +97,6 @@ export interface ReviewOverview {
   lastReviewAt: string | null
 }
 
-/** 一个校准分档 */
 export interface CalibrationSlice {
   key: string
   label: string
@@ -121,9 +115,7 @@ export interface DriftItem {
   ageDays: number
   evidenceCount: number
   lastChangeDays: number | null
-  /** 命中信号编号 D1–D4 */
   signals: string[]
-  /** 每个信号一句话 */
   texts: string[]
 }
 
@@ -149,7 +141,7 @@ export interface Calibration {
   drift: DriftItem[]
 }
 
-/** 判据保存入参（内层字段 **snake_case**：入参结构体没有 rename_all） */export interface FalsifierInput {
+/** 判据保存入参（内层字段 snake_case：入参结构体没有 rename_all） */export interface FalsifierInput {
   thesis_id: number
   statement: string
   window_kind: 'date' | 'cycle'
@@ -161,10 +153,8 @@ export interface Calibration {
   reason?: string
 }
 
-/** 处置动作 */
 export type MarkAction = 'unchanged' | 'confidence' | 'status' | 'falsifier' | 'evidence'
 
-/** 一次处置的入参 */
 export interface ReviewMarkInput {
   review_id: number
   thesis_id: number
@@ -185,11 +175,9 @@ export const useReviewStore = defineStore('review', () => {
   const calibrationError = ref('')
   /** 本次结束的摘要（null = 尚未结束） */
   const summary = ref<ReviewSummary | null>(null)
-  /** 加载中 */
   const loading = ref(false)
   /** 处置中（按钮防连点） */
   const marking = ref(false)
-  /** 最近一次错误 */
   const error = ref('')
 
   /**
@@ -220,7 +208,7 @@ export const useReviewStore = defineStore('review', () => {
   /**
    * 进入复盘页：先开会话，再取四区
    *
-   * 顺序**不能反**，理由见文件头。若后端返回 `session === null`（说明顺序还是错了，
+   * 顺序不能反，理由见文件头。若后端返回 `session === null`（说明顺序还是错了，
    * 或会话被别处结束），补一次 start 并重取，把静默错误降级成一次多余往返。
    */
   async function load(): Promise<void> {
@@ -248,12 +236,10 @@ export const useReviewStore = defineStore('review', () => {
    * 复盘页进来就 `load()`（先开会话再取四区），但首页只想"就地办一条"，
    * 不该为了看一眼到期卡片就开一个会话——那会让复盘页凭空出现一个
    * 「结束本次复盘」按钮，用户不知道它从哪来的。
-   * 所以首页采用**懒开会话**：只在真正提交处置的那一刻调用本方法。
+   * 所以首页采用懒开会话：只在真正提交处置的那一刻调用本方法。
    *
    * 会话本身是幂等的（`thesis_review_start` 有进行中的就返回它），
    * 因此这里不必额外判断"是不是第一次"。
-   *
-   * @returns 会话 ID
    */
   async function ensureSessionId(): Promise<number> {
     const existing = overview.value?.session?.id
@@ -262,11 +248,6 @@ export const useReviewStore = defineStore('review', () => {
     return session.id
   }
 
-  /**
-   * 记一次处置并刷新四区
-   *
-   * @param input - 处置内容（内层 snake_case）
-   */
   async function mark(input: ReviewMarkInput): Promise<void> {
     marking.value = true
     error.value = ''
@@ -283,20 +264,11 @@ export const useReviewStore = defineStore('review', () => {
 
   /**
    * 保存判据（也可脱离复盘单独调用）
-   *
-   * @param input - 判据内容（内层 snake_case）
-   * @returns 判据行 ID
    */
   async function saveFalsifier(input: FalsifierInput): Promise<number> {
     return invoke<number>('thesis_falsifier_save', { input })
   }
 
-  /**
-   * 清空判据
-   *
-   * @param thesisId - 论点 ID
-   * @param reason - 变更理由
-   */
   async function clearFalsifier(thesisId: number, reason?: string): Promise<void> {
     await invoke('thesis_falsifier_clear', { thesisId, reason: reason ?? null })
   }

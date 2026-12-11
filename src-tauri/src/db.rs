@@ -1,19 +1,19 @@
 //! 数据库模块 - 管理 SQLite 连接与 Feed / Article / Setting 的持久化
 //!
 //! # 职责
-//! 本模块是 ReadFlow 的**唯一数据访问层**，向上（Tauri command 层）屏蔽所有 SQL 细节：
+//! 本模块是 ReadFlow 的唯一数据访问层，向上（Tauri command 层）屏蔽所有 SQL 细节：
 //! - 数据库文件定位与连接池创建（[`init_db`]）
 //! - 表结构与索引的声明式建立（[`create_tables`]，幂等，可重复执行）
 //! - Feed / Article / Setting 三个实体的模型定义与 CRUD（分别见各 `impl` 块）
 //!
 //! # 设计意图
-//! - **本地优先**：数据存放在操作系统标准数据目录下的 `readflow/readflow.db`，
+//! - 本地优先：数据存放在操作系统标准数据目录下的 `readflow/readflow.db`，
 //!   不依赖任何远端服务；整个应用数据可随该文件迁移。
-//! - **幂等初始化**：连接的建立与建表合并为一个入口，任何一处需要数据库时
+//! - 幂等初始化：连接的建立与建表合并为一个入口，任何一处需要数据库时
 //!   直接调用 [`init_db`] 即可，无需关心"表是否还没建好"。
-//! - **错误扁平化**：所有对外函数统一返回 `Result<_, String>`，把 sqlx 的具体错误
+//! - 错误扁平化：所有对外函数统一返回 `Result<_, String>`，把 sqlx 的具体错误
 //!   转成可读字符串，方便 Tauri command 直接序列化给前端展示。
-//! - **存储约定**：SQLite 无原生布尔类型，布尔字段一律以 `INTEGER 0/1` 存储，
+//! - 存储约定：SQLite 无原生布尔类型，布尔字段一律以 `INTEGER 0/1` 存储，
 //!   由 `FromRow` 在读取时映射回 Rust 的 `bool`；时间统一以 UTC 存储。
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -149,7 +149,7 @@ pub struct Article {
     /// 高评分（≥70）文章在列表中以红色徽章显示，帮助用户快速定位高价值内容。
     /// 评分为空表示尚未计算（异步后台计算）或实体列表为空。
     pub entity_score: Option<i64>,
-    /// 研究提取的**尝试**时间（NULL = 从未提取过）
+    /// 研究提取的尝试时间（NULL = 从未提取过）
     ///
     /// 记录的是"尝试过"而不是"抽到了事件"：模型明确回答"没有可抽取的事实"
     /// （输出空数组）也是一次有效结论，不该每轮重新付费问一遍。阅读区的悬浮面板
@@ -168,7 +168,7 @@ pub struct Article {
     pub enclosure_type: Option<String>,
     /// 文章标签（多对多，见 [`Tag`]）
     ///
-    /// **不是 `articles` 表上的列**：由 [`Article::attach_tags`] 在查询之后批量挂载，
+    /// 不是 `articles` 表上的列：由 [`Article::attach_tags`] 在查询之后批量挂载，
     /// 因此 `FromRow` 派生用 `#[sqlx(skip)]` 跳过（按列名取值会得到 `ColumnNotFound`）。
     /// 只做聚合/计数、不渲染列表的查询可以不管它，此时保持空数组，前端按"无标签"处理。
     #[sqlx(skip)]
@@ -183,7 +183,7 @@ pub struct Article {
 /// # 为什么单独建一个结构体
 /// [`batch_score_entities`] 只需要标题与摘要做实体子串匹配，不需要正文。
 /// 此前它复用 [`Article`] 承接 `SELECT id, title, summary`，而 `Article` 有 18 个字段，
-/// sqlx 的 `FromRow` 按**列名**逐字段取值，查出来的结果里没有 `feed_id` 等列时
+/// sqlx 的 `FromRow` 按列名逐字段取值，查出来的结果里没有 `feed_id` 等列时
 /// 直接返回 `ColumnNotFound`——命令于是长期报错，全库 `entity_score` 始终为 NULL，
 /// 批量提取的 `entity_score >= 40` 粗筛永远命中 0 篇（且任务仍记为 success，无人察觉）。
 ///
@@ -191,8 +191,8 @@ pub struct Article {
 ///
 /// # 共享注意（改动前必读）
 /// 本结构体被 [`batch_score_entities`] 与 [`Entity::graph`] 两处 `query_as` 共同映射。
-/// `FromRow` 按列名取值、**要求列必须存在**：凡映射本结构体的 SELECT 都必须提供以下
-/// **全部**列（含 `entity_score`），少一列即运行期 `ColumnNotFound`。日后给本结构体加列时，
+/// `FromRow` 按列名取值、要求列必须存在：凡映射本结构体的 SELECT 都必须提供以下
+/// 全部列（含 `entity_score`），少一列即运行期 `ColumnNotFound`。日后给本结构体加列时，
 /// 务必同步这两处 SQL（这正是"承接结构体与查询列集不匹配"的老坑）。
 #[derive(Debug, Clone, FromRow)]
 struct ArticleDigest {
@@ -237,7 +237,7 @@ pub struct Entity {
     pub enabled: bool,
     /// 上级实体 ID（"它属于谁"）：产品→公司、子公司→母公司、人物→其公司
     ///
-    /// 只表达**归属**，不改变任何匹配或评分口径——事件、论点、覆盖仍挂在本行上。
+    /// 只表达归属，不改变任何匹配或评分口径——事件、论点、覆盖仍挂在本行上。
     /// 允许成链（子公司→母公司→集团），但 [`Entity::set_parent`] 会拒绝成环。
     /// 上级被删除时置空（不连带删除下级）。
     pub parent_id: Option<i64>,
@@ -253,7 +253,7 @@ pub struct Entity {
 /// 2. 屏蔽表匹配（删除时写入、抽取时归一化读取）。
 ///
 /// 两处口径只要差一点（比如一边 `trim` 一边不 `trim`，或大小写处理不同），
-/// 就会出现"删了照样被重建"，而且**不报错、不告警**，只表现为删除没用。
+/// 就会出现"删了照样被重建"，而且不报错、不告警，只表现为删除没用。
 /// 所以这里收敛成唯一实现，两边都调它。
 pub(crate) fn normalize_entity_key(name: &str) -> String {
     name.trim().to_lowercase()
@@ -325,7 +325,7 @@ pub struct EntityBlock {
 
 /// 两个实体合并（而不是删除）会带来什么
 ///
-/// 给"合并确认框"的收尾提示用：合并是**搬东西**，不是删东西，但唯一约束
+/// 给"合并确认框"的收尾提示用：合并是搬东西，不是删东西，但唯一约束
 /// 撞车的那部分必须丢掉一侧——这些数字就是"到底丢了什么"。
 /// 字段名保持 snake_case，与 [`EntityImpact`] 同一口径（跨边界契约）。
 #[derive(Debug, Clone, Serialize)]
@@ -353,7 +353,7 @@ pub struct MergeReport {
     pub children_moved: i64,
     /// 因"已被其它实体占用"而没写进来的别名个数
     ///
-    /// 单独报出来的理由：它意味着**并入方的某个写法仍指向别人**，
+    /// 单独报出来的理由：它意味着并入方的某个写法仍指向别人，
     /// 下次文章里出现那个写法仍可能重新建行。静默跳过会让用户以为合并万事大吉。
     pub aliases_skipped: i64,
 }
@@ -459,7 +459,7 @@ impl Entity {
         Ok(None)
     }
 
-    /// 被**其它**实体占用的名字键（主名 + 别名）
+    /// 被其它实体占用的名字键（主名 + 别名）
     ///
     /// # 为什么自动写入别名前必须查这个
     /// 同一个写法挂在两个实体上时，归一化按实体 id 先后命中——先建的赢。
@@ -491,7 +491,7 @@ impl Entity {
 
     /// 追加别名（自动路径：抽取合并、命名判定命中、新增实体时补全）
     ///
-    /// 已被**其它**实体占用的名字不会被抢：同一个名字挂在两个实体上时，
+    /// 已被其它实体占用的名字不会被抢：同一个名字挂在两个实体上时，
     /// 归一化按 id 先后命中，先建的赢——与其留下这种"看起来都能匹配"的
     /// 不确定状态，不如让当前这次留在原实体上。
     ///
@@ -529,7 +529,7 @@ impl Entity {
 
     /// 覆盖别名表（人工编辑路径）
     ///
-    /// 与 [`Self::add_aliases`] 的差别是**不做占用检查**：用户明确写下的别名就是
+    /// 与 [`Self::add_aliases`] 的差别是不做占用检查：用户明确写下的别名就是
     /// 他要的，静默丢掉一条比留着一条更让人困惑。冲突的后果是归一化按 id 先后
     /// 命中——仍然确定，只是可能不是他以为的那个实体。
     pub async fn set_aliases(
@@ -554,9 +554,9 @@ impl Entity {
     /// 给实体改名（也就是"把某个别名提升为主名"，同一件事）
     ///
     /// # 为什么旧名字必须留成别名
-    /// `name` 是**匹配用的键**：抽取时按它建索引、提示词里要求模型"原样照抄"。
+    /// `name` 是匹配用的键：抽取时按它建索引、提示词里要求模型"原样照抄"。
     /// 改完不保留旧写法，下一篇文章里出现 `TSMC` 就会被当成新实体再建一行，
-    /// 时间线从此裂成两半，而且**不报错**。所以改名是"换主名 + 旧名进别名表"，
+    /// 时间线从此裂成两半，而且不报错。所以改名是"换主名 + 旧名进别名表"，
     /// 是位置互换，不是覆盖。
     ///
     /// # 为什么撞名要拒绝
@@ -635,7 +635,7 @@ impl Entity {
     /// # 为什么必须防环
     /// 归属成链是合法的（子公司→母公司→集团），但环会让所有"沿父链向上"的
     /// 展示与校验变成死循环。这里从目标上级沿 `parent_id` 一路向上，遇到自己就拒绝：
-    /// 环的**每一种**情形（A→B→A、A→A、更长的圈）都会在这条路上撞见自己。
+    /// 环的每一种情形（A→B→A、A→A、更长的圈）都会在这条路上撞见自己。
     pub async fn set_parent(
         pool: &SqlitePool,
         id: i64,
@@ -690,7 +690,7 @@ impl Entity {
     /// 把一个实体并入另一个实体（不可逆，合并七张表的引用）
     ///
     /// # 为什么必须由人触发
-    /// 这不是删除而是"搬家"，但**一定会丢一部分**：两边都有覆盖记录时只能留一份；
+    /// 这不是删除而是"搬家"，但一定会丢一部分：两边都有覆盖记录时只能留一份；
     /// 事件/标的/财务撞唯一约束的那部分必须丢一侧。规则写死在这里，
     /// 选择与确认交给界面（先看影响面，再点合并）。
     ///
@@ -698,12 +698,12 @@ impl Entity {
     /// - `research_events`：`(article_id, event_type, fact)` 相同视为同一条，
     ///   留保留方的；其余改挂。`event_sentiments` 靠外键跟着事件走。
     /// - `theses` / `thesis_falsifiers`：无唯一约束，直接改挂。
-    /// - `coverage`：`entity_id` 就是主键。两边都有时留**保留方**那份
+    /// - `coverage`：`entity_id` 就是主键。两边都有时留保留方那份
     ///   （"为什么盯它、何时退出"写在保留方上更符合直觉），并入方的丢弃。
     /// - `market_symbols` / `financial_data`：撞唯一约束时丢并入方的。
     /// - 并入方的名字写进保留方的 `aliases`，否则下一轮抽取会把它当新实体建回来
-    ///   （与"删除"同一个坑）。注意**不写** `entity_blocklist`——那是删除的语义。
-    /// - 若某个写法已被**第三方**实体占用，则跳过并计入 `aliases_skipped`：
+    ///   （与"删除"同一个坑）。注意不写 `entity_blocklist`——那是删除的语义。
+    /// - 若某个写法已被第三方实体占用，则跳过并计入 `aliases_skipped`：
     ///   抢别人的名字等于把那个实体的事件也吸过来，比分裂更糟。
     pub async fn merge(
         pool: &SqlitePool,
@@ -962,7 +962,7 @@ impl Entity {
             .await
             .map_err(|e| e.to_string())?;
         // 待跟踪备忘录显式删：与 thesis::delete 同一条口径，删除不依赖 CASCADE。
-        // 跟踪点必须**先**删——它靠 `note_id` 定位，备忘行没了这条 IN 子查询就查不到
+        // 跟踪点必须先删——它靠 `note_id` 定位，备忘行没了这条 IN 子查询就查不到
         // 任何行，孤儿点永远留下且不报错（与 thesis_evidence_source 同一个坑）。
         sqlx::query(
             "DELETE FROM watch_note_items \
@@ -1096,7 +1096,7 @@ impl Entity {
 
     /// 解除屏蔽：该名字之后又能被自动创建
     ///
-    /// 只移除屏蔽项，**不会**把实体行建回来——恢复是"不再拦着"，
+    /// 只移除屏蔽项，不会把实体行建回来——恢复是"不再拦着"，
     /// 而不是"替用户决定重新关注"。名字下次出现在文章里时会被重新提取，
     /// 或者用户自己在实体页签手动添加。
     pub async fn unblock(pool: &SqlitePool, name: &str) -> Result<(), String> {
@@ -1224,17 +1224,17 @@ impl Entity {
 
     /// 构建实体共现图（关系图的唯一数据来源）
     ///
-    /// **边的定义**：两个实体只要「同时出现在同一篇文章的标题或摘要里」就连一条边，
+    /// 边的定义：两个实体只要「同时出现在同一篇文章的标题或摘要里」就连一条边，
     /// 权重 = 共现的文章数。判定口径与 [`batch_score_entities`]、
-    /// [`get_high_score_articles_grouped`] **完全一致**（实体 `name` 在
+    /// [`get_high_score_articles_grouped`] 完全一致（实体 `name` 在
     /// `title + summary` 中的大小写不敏感子串命中），否则会出现「图里的邻居」
     /// 与「高分分组里的邻居」对不上的错位。
     ///
-    /// **为什么不读 `research_events`**：事件表是 AI 抽取的产物，只覆盖被显式
+    /// 为什么不读 `research_events`：事件表是 AI 抽取的产物，只覆盖被显式
     /// 提取过的少量文章（当前全库仅百余条），据此成图会稀疏到没有信息量；
     /// 而共现口径对全库可用、零 AI 依赖、无需任何新表。
     ///
-    /// **只在内存里做一次匹配**：每篇文章对「全部实体名」做一次子串扫描，
+    /// 只在内存里做一次匹配：每篇文章对「全部实体名」做一次子串扫描，
     /// 复杂度 O(文章数 × 实体数)。当前量级（千余篇 × 数十实体）是毫秒级，
     /// 换来的是零 SQL 往返与零 schema 变更。
     pub async fn graph(
@@ -1400,7 +1400,7 @@ impl Entity {
 
 /// 实体关系图的节点
 ///
-/// `article_count` 是**时间窗内**标题或摘要命中该实体名的文章数，
+/// `article_count` 是时间窗内标题或摘要命中该实体名的文章数，
 /// 前端据此决定节点半径；与 [`batch_score_entities`] 的命中口径一致。
 #[derive(Debug, Clone, Serialize)]
 pub struct GraphNode {
@@ -1530,7 +1530,7 @@ impl ResearchEvent {
     /// 供研究工作台的"删除该条事实"入口使用：抽错 / 已过期 / 不关心的事件
     /// 可以由用户手工清掉，避免噪声事件污染时间线与生成的报告。
     ///
-    /// 注意这是**物理删除**：唯一索引是 `(article_id, entity_id, event_type, fact)`，
+    /// 注意这是物理删除：唯一索引是 `(article_id, entity_id, event_type, fact)`，
     /// 与"是否被删过"无关，因此若日后对同一篇文章再次运行提取，模型仍可能
     /// 抽出相同事实并重新入库。当前阶段接受该行为（正常流程下已提取过的
     /// 文章不会被反复重跑），暂不引入"忽略名单"这类额外状态。
@@ -1642,7 +1642,7 @@ impl ResearchEvent {
     ) -> Result<Vec<EventWithContext>, String> {
         // 列定义段（两分支共用，避免重复书写）
         //
-        // `display_date` 是**展示用**的日期：事件发生日优先，没有就退到报道日
+        // `display_date` 是展示用的日期：事件发生日优先，没有就退到报道日
         // （文章发布日 → 入库日）。两者必须分开：`event_date` 是"事实发生在哪天"，
         // 行情对齐、报告、来源锚点都按这个语义用，混入报道日会改变它们的含义；
         // 而事件列表只有一列日期可放，空着就成了「日期未知」——抽取层本就有
@@ -1774,7 +1774,7 @@ pub struct EventWithContext {
     pub sentiment: String,
     /// 情感置信度（LEFT JOIN event_sentiments，无记录时 COALESCE 为 0.0）
     pub sentiment_confidence: f64,
-    /// 来源档（LEFT JOIN article_grades，无记录时空串 = **未判定**）
+    /// 来源档（LEFT JOIN article_grades，无记录时空串 = 未判定）
     ///
     /// 空串与"最低档"是两件事：未判定表示没人（规则、模型、人）给出过结论，
     /// 界面必须显示成「未判」而不是「新闻转述」。
@@ -2272,7 +2272,7 @@ pub struct Stats {
     pub read_today: i64,
 }
 
-// ─── 数据库连接 ────────────────────────────────────────────────────────────────
+// ─── 数据库连接
 
 /// 获取数据库文件路径
 ///
@@ -2350,7 +2350,7 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
     // - `create_if_missing`：上面已预先建空文件以暴露目录权限问题，这里再声明一次，
     //   避免文件被外部删除后连接直接失败。
     //
-    // **不设置 `journal_mode`**：它是持久化属性，写在库文件头里，由库自身状态决定。
+    // 不设置 `journal_mode`：它是持久化属性，写在库文件头里，由库自身状态决定。
     // 每次连接再声明一遍，只会让"代码里的值"与"库里的实际状态"各说一套。
     let options = SqliteConnectOptions::from_str(&database_url)?
         .create_if_missing(true)
@@ -2380,14 +2380,14 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
 /// 在 `create_tables` 之后调用一次：写入关键设置项的默认值（AI 端点与模型、
 /// 功能开关、刷新频率、字体、主题、保留策略等），使应用开箱即可用。
 /// 已存在同名 key 时不写入，避免覆盖用户后续修改。
-/// **AI 密钥不在种子之列**：它属于用户私有凭据，留空由用户自行填写。
+/// AI 密钥不在种子之列：它属于用户私有凭据，留空由用户自行填写。
 ///
 /// 采用 `INSERT ... SELECT ... WHERE NOT EXISTS` 的写法而非先查后插，
 /// 把"判断是否存在"与"插入"合并为单条原子语句，避免并发下的竞态。
 async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
     // key -> 默认值：
     // - ai_agnes_url 存的是 Base URL（不含 /chat/completions，由 ai.rs 自动补全）；
-    // - ai_agnes_key **刻意留空**：密钥属于用户私有凭据，不能随代码分发，
+    // - ai_agnes_key 刻意留空：密钥属于用户私有凭据，不能随代码分发，
     //   由用户在「设置 → AI」里自行填写。
     // - ai_agnes_model 为默认模型名；
     // - 两个开关默认开启 AI 摘要与翻译。
@@ -2435,16 +2435,16 @@ async fn seed_default_settings(pool: &SqlitePool) -> Result<(), String> {
 ///
 /// 种子化五个默认任务：
 /// - 智能提取（启用）：夜间批量提取，执行器 Phase A 已就绪；
-/// - 周期日报（**停用**）：窗口锚在昨天整日，由用户早上手动生成后自行发布；
+/// - 周期日报（停用）：窗口锚在昨天整日，由用户早上手动生成后自行发布；
 ///   08:00 定时会在图已经发出去之后再改一遍内容，因此默认不跑（理由见下方插入处）；
-/// - 每日研究报告（**停用**）：事件驱动的旧格式日报，与新周期日报撞车，
-///   默认关掉但**不删除**——旧链路「原来的研究报告不动」，用户随时可在设置里重新启用；
+/// - 每日研究报告（停用）：事件驱动的旧格式日报，与新周期日报撞车，
+///   默认关掉但不删除——旧链路「原来的研究报告不动」，用户随时可在设置里重新启用；
 /// - 周报（默认停用，channel=obsidian）：需用户先配置 Vault 路径再启用；
 /// - 每周论点复盘（启用）：周一 09:00 只判断有没有该复查的判断，
 ///   有料才发通知、无料彻底安静（执行器在 `research::review::remind`）。
 ///
 /// 只在任务表为空时写入：已有任务的库直接返回，不覆盖用户改过的配置。
-/// **因此存量库不会补种**——复盘任务在「设置 → 自动化」里的人类可建入口
+/// 因此存量库不会补种——复盘任务在「设置 → 自动化」里的人类可建入口
 /// 是必需的，不是可选的。
 async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM automation_tasks")
@@ -2474,11 +2474,11 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    // 周期日报：**默认停用**。
+    // 周期日报：默认停用。
     //
     // 它的使用场景是"早上手动生成一份，发到朋友圈"：用户往往 7 点前就发出去了，
     // 8 点再自动跑一次既晚了、又会覆盖掉他刚看过的那一版。日报窗口锚在
-    // **昨天整日**（见 period::natural_window），与执行时刻无关，所以随时手动生成
+    // 昨天整日（见 period::natural_window），与执行时刻无关，所以随时手动生成
     // 都得到同一份；定时反而变成"在已经发出去之后再改一次内容"。
     //
     // 任务行保留、cron 保留：想要每天定时汇总的用户可以在「设置 → 自动化」里自行启用。
@@ -2497,7 +2497,7 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     // 每日研究报告：事件驱动的旧格式（按实体分节、落盘到 reports/）。
-    // 与新周期日报撞车（两者都叫"日报"、口径完全不同），故**默认停用**，
+    // 与新周期日报撞车（两者都叫"日报"、口径完全不同），故默认停用，
     // 但保留任务行与 cron 配置——旧链路本身一行未改，用户想用随时可启用。
     let daily_config = serde_json::json!({
         "channel": "app",
@@ -2535,7 +2535,7 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    // 每周论点复盘：周一 09:00 检查"该复查 / 结构有偏"的判断，**只在有料时提醒**。
+    // 每周论点复盘：周一 09:00 检查"该复查 / 结构有偏"的判断，只在有料时提醒。
     // config 为空对象：执行器不读任何配置（口径全在 `review::remind` 里写死）。
     // 通用「任务完成」回执已在 `run_task_once` 里对 `thesis_review` 关闭，
     // 否则每周会多一条"任务完成：每周论点复盘"，把安静态设计冲掉。
@@ -2556,11 +2556,11 @@ async fn seed_default_tasks(pool: &SqlitePool) -> Result<(), String> {
 
 /// 创建数据库表结构与索引
 ///
-/// 全部表按**最终形态**用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`
+/// 全部表按最终形态用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`
 /// 一次性定义，可在每次启动时安全重复执行。项目未发布，schema 演进采取
 /// "改定义 + 重置开发库"的方式，不做运行时补列/补丁式迁移。
 ///
-/// 可见性放宽到 `pub(crate)`：其他模块的测试需要建出**真实 schema** 的内存库
+/// 可见性放宽到 `pub(crate)`：其他模块的测试需要建出真实 schema 的内存库
 /// （手抄表结构会在 schema 演进时静默漂移）。
 pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     // 订阅源表：url 唯一约束保证同一个源不会被重复添加
@@ -2675,7 +2675,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .await?;
 
     // 文件夹表：用于把订阅源分组（对齐 Folo 的 SubscriptionColumn 分组）。
-    // position 决定侧边栏内的显示顺序；订阅源与文件夹是**唯一**的分组关系
+    // position 决定侧边栏内的显示顺序；订阅源与文件夹是唯一的分组关系
     // （feeds.folder_id = 0 表示"未分类"组）。
     sqlx::query(
         r#"
@@ -2696,7 +2696,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // action:命中后的动作 mark_read(自动已读) / star(收藏) / hide(隐藏=标记已读)
     //                                   / tag(自动打标签)
     // action_arg: 动作参数——仅 action='tag' 时使用，存标签名（不存在则自动创建）。
-    //             其余动作为空串。存**名字**而非 tag_id，是为了让规则可引用尚未创建的标签，
+    //             其余动作为空串。存名字而非 tag_id，是为了让规则可引用尚未创建的标签，
     //             且规则行自身不因标签被删而失效。代价是标签改名时必须同步本列，
     //             由 `Tag::update` / `Tag::delete` 负责（见其实现），否则规则会
     //             悄悄重新创建一个同名标签。
@@ -2836,7 +2836,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // # 为什么主键是名字而不是实体 id
     // 实体行已经被删了，id 不再存在；而屏蔽的语义是"这个名字别再出现"，
     // 名字才是稳定的主语。存 `LOWER(TRIM(name))`，与 `normalize::register`
-    // 的大小写口径**逐字一致**——口径不一致会导致删了照样重建，且不报错。
+    // 的大小写口径逐字一致——口径不一致会导致删了照样重建，且不报错。
     //
     // `entity_type` 只用于在"已屏蔽"列表里显示，不参与匹配（同名不同类型一并拦）。
     sqlx::query(
@@ -2966,7 +2966,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // ⚠️ 必须声明 `content='articles', content_rowid='id'`（content-linked 外部内容表）：
     //    不声明时 FTS5 会把列值自行存一份副本，而 'delete' 指令需要按"原始 token 序列"
     //    精确回滚，纯 FTS5 表在 trigram 分词器下会因拿不到原始值而抛 "SQL logic error"，
-    //    导致**任何** UPDATE articles（含 is_read / is_bookmarked）全部失败。
+    //    导致任何 UPDATE articles（含 is_read / is_bookmarked）全部失败。
     //    声明后 'delete' 会直接从 articles 表按 rowid 读取旧值，问题消失。
     sqlx::query(
         "CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(\
@@ -3033,7 +3033,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 行情/财务数据层（market 模块；铁律 #3：全部在此 create_tables 单一真源）───
+    // ─── 行情/财务数据层（market 模块；铁律 #3：全部在此 create_tables 单一真源）
     // 与 `financial_data` 表（AI 从文章抽取的实体指标）语义不同：本组表存**行情时序 / 财务快照 /
     // 财报日历 / 实体-代码映射 / 价格预警**，来源是外部金融数据源（新浪 / Tushare / 东财），
     // 经 `src-tauri/src/market` 模块拉取落库。全部 IF NOT EXISTS，应用下次启动对既有真实库自动建表，
@@ -3123,8 +3123,8 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 周期报告（按日/周/月汇总全部文章）──────────────────────────────────
-    // 与旧研究报告的本质区别：旧报告是**纯文件**（列表靠解析文件名，元信息只有
+    // ─── 周期报告（按日/周/月汇总全部文章）
+    // 与旧研究报告的本质区别：旧报告是纯文件（列表靠解析文件名，元信息只有
     // size/mtime），周期报告需要「篇数/主题数/源数/引用源→article_id」这些结构化
     // 字段，其中"引用源能点回原文"只能靠 article_id，文件里的文字做不到。
     //
@@ -3177,15 +3177,15 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 论点台账（Thesis Ledger） ──────────────────────────────────────────
+    // ─── 论点台账（Thesis Ledger）
     //
     // 定位：项目此前的所有表都是"系统产出"（文章/事件/报告/高亮），
-    // 唯独没有地方放**用户自己的判断**。三张表补的就是这一层：
+    // 唯独没有地方放用户自己的判断。三张表补的就是这一层：
     // 论点 = 一句话判断 + 标的实体 + 状态 + 证据集 + 变更留痕。
     //
     // 与既有表的关系（都是"挂上去"，不改动既有表）：
     //   thesis_evidence.ref_id 可指向 research_events / highlights / articles 三者之一，
-    //   **故意不建外键**——理由见该表注释。
+    //   故意不建外键——理由见该表注释。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS theses (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3203,7 +3203,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
 
     // 证据关联表：把"系统的产出"接到"我的判断"上。
     //
-    // ⚠️ ref_id 不建外键，这是**有意为之**，别"修正"它：
+    // ⚠️ ref_id 不建外键，这是有意为之，别"修正"它：
     //   1) 它指向三张结构不同的表（events / highlights / articles），单列外键表达不了；
     //   2) 我们恰恰要"源数据被删了，证据还在"——文章有保留策略、research_events 是级联删除，
     //      建了外键反而会被一起删掉，论点就变成了空壳。
@@ -3260,9 +3260,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 三席审查记录（模块 20） ────────────────────────────────────────────
+    // ─── 三席审查记录（模块 20）
     //
-    // 这是**旁路记录**，不是台账：三席审查不写论点、不建证据、不建提案。
+    // 这是旁路记录，不是台账：三席审查不写论点、不建证据、不建提案。
     // 落库的唯一理由是"上次剩几条腿、这次剩几条"可对比——判断是在变好还是在
     // 无声崩塌，这是库内唯一的量化痕迹。
     //
@@ -3270,7 +3270,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // 维护 schema 又要写反序列化，收益为零。可查询的只有 legs_left / legs_total /
     // verdict 三个对比字段。
     //
-    // ⚠️ 本表与 thesis_revisions 一样**不能依赖 CASCADE**：本项目 PRAGMA
+    // ⚠️ 本表与 thesis_revisions 一样不能依赖 CASCADE：本项目 PRAGMA
     //    foreign_keys 未开启，删除论点时必须显式删（见 thesis::delete）。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS thesis_debates (
@@ -3293,17 +3293,17 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 证据的来源身份（TASK-00） ──────────────────────────────────────────
+    // ─── 证据的来源身份（TASK-00）
     //
     // 为什么必须单独一张表、且必须现在建：
     //   `research_events` / `highlights` 对 `articles` 都是 ON DELETE CASCADE，
-    //   而清理判据是 **published_at**（不是抓取时间），豁免只有「收藏 / 未到未读保留期
+    //   而清理判据是 published_at（不是抓取时间），豁免只有「收藏 / 未到未读保留期
     //   / published_at 为空 / 被报告或档案引用」四种（见 cleanup_articles）。
-    //   文章一被清理，事件与高亮级联消失，"谁说的、哪天说的"就永久丢失，且**不可回填**。
+    //   文章一被清理，事件与高亮级联消失，"谁说的、哪天说的"就永久丢失，且不可回填。
     //
-    // ⚠️ 故意**不**对 `articles` 建外键：它的全部价值就是"文章没了它还在"。
+    // ⚠️ 故意不对 `articles` 建外键：它的全部价值就是"文章没了它还在"。
     //    这与 `thesis_evidence.ref_id` 不建外键是同一条理由，别"修正"它。
-    // ⚠️ 对 `thesis_evidence` 建了外键，但删除**不依赖** CASCADE —— 本项目
+    // ⚠️ 对 `thesis_evidence` 建了外键，但删除不依赖 CASCADE —— 本项目
     //    PRAGMA foreign_keys 未开启，必须走显式删（见 thesis::delete /
     //    thesis::remove_evidence），且顺序是"先删子表的子表"。
     //
@@ -3337,9 +3337,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 周复盘（阶段二） ───────────────────────────────────────────────────
+    // ─── 周复盘（阶段二）
     //
-    // 四张表全是新表，对存量库零风险。产品口径：**一个论点至多一条判据**，
+    // 四张表全是新表，对存量库零风险。产品口径：一个论点至多一条判据，
     // 用 `UNIQUE(thesis_id)` 在存储层强制，不靠应用层自觉。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS thesis_falsifiers (
@@ -3368,7 +3368,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // 复盘会话：一次复盘一行。计数列**一个都不存** —— 处理几条、改几条全部由
+    // 复盘会话：一次复盘一行。计数列一个都不存 —— 处理几条、改几条全部由
     // items 聚合得出，少存一份就少一处不一致。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS thesis_reviews (
@@ -3384,7 +3384,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // 复盘处置：一次会话 × 一个论点 = 一行**最终**处置。
+    // 复盘处置：一次会话 × 一个论点 = 一行最终处置。
     //
     // 这张表是"看了没改"的唯一载体：`thesis::update()` 在 `sets.is_empty()` 时
     // 直接 return、不写任何行，所以"无变化"在 thesis_revisions 里完全不可表达。
@@ -3417,7 +3417,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .await?;
 
     // 提醒状态：一个论点一行，只记"系统最后一次吵他是什么时候"。
-    // ⚠️ 与"上次复盘时间"是两个时间戳，**不合并**：漏提醒时前者要重算，
+    // ⚠️ 与"上次复盘时间"是两个时间戳，不合并：漏提醒时前者要重算，
     //    而后者是事实，不该被提醒逻辑改写。
     // 主键是 (thesis_id, kind) 而非 thesis_id：表还没建，多一列成本为零，
     // 换来阶段三能区分"该复盘了 / 判据到期了"，省掉一次小表重建。本轮只写 'review'。
@@ -3434,7 +3434,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 覆盖范围与组装（阶段三） ────────────────────────────────────────────
+    // ─── 覆盖范围与组装（阶段三）
     //
     // 覆盖 = "我盯哪些标的 / 为什么盯 / 什么条件才不盯了"。这三件事此前无处存放：
     // `entities` 只有 name/entity_type/aliases/enabled/alert_rules，都有别的职责。
@@ -3462,7 +3462,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
 
     // 覆盖变更史：append-only。
     //
-    // **只在档位变化（含创建 / 移出）时写一行**，改错别字不写。理由：这表要回答的是
+    // 只在档位变化（含创建 / 移出）时写一行，改错别字不写。理由：这表要回答的是
     // ROADMAP 的验收问题——"上次把一只移出覆盖，是在什么条件下决定的"。
     // 每次文本编辑都记进去，真变化会被淹没，用户也就不看了。
     //
@@ -3486,12 +3486,12 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 待跟踪备忘录（模块 21） ─────────────────────────────────────────────
+    // ─── 待跟踪备忘录（模块 21）
     //
     // # 为什么必须单独一张表，而不是复用论点 / 判据 / 笔记
     //
     // 这三者都装不下"我还没判断、但得到时候看一眼"这件事：
-    //   · `theses` 必填 statement + confidence，且**会进准确率分母**。一条
+    //   · `theses` 必填 statement + confidence，且会进准确率分母。一条
     //     "我也不知道"混进去，校准数据立刻失真（记忆里 resolve_outcome 的口径
     //     就建立在"分母全是已成型判断"之上）。
     //   · `thesis_falsifiers` 语义是"什么情况下我这条判断算错"，绑论点、一对一。
@@ -3500,7 +3500,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     //     不是"我接下来要等什么"。
     //
     // # 三条刻意选的约束
-    //   ① `entity_id` **必填**：没有归属的提醒三个月后自己都不知道在说谁，
+    //   ① `entity_id` 必填：没有归属的提醒三个月后自己都不知道在说谁，
     //     而且编年史按实体组织，无归属条目进不了任何时间线，只会变成只增不减的堆积。
     //     行业级的事挂 `entity_type='industry'` 的实体，口不开。
     //   ② `due_at` 可空且不强制：强制填到期日等于逼用户编一个日期，与覆盖清单
@@ -3511,7 +3511,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // 复用 `todo_snooze` 做"再等两周"，到期条目进现有待办（`watch_due` 类）。
     // 再建一套提醒机制就要维护"同一件事在两处各响一次"。
     //
-    // ⚠️ 与 `thesis_*` / `thesis_debates` 同一条口径：删除**不依赖** CASCADE
+    // ⚠️ 与 `thesis_*` / `thesis_debates` 同一条口径：删除不依赖 CASCADE
     //    （`PRAGMA foreign_keys` 是否在每个连接上生效不由本模块保证），
     //    一律走 `research::watch::delete` 显式删；实体合并时还要显式改挂。
     sqlx::query(
@@ -3540,14 +3540,14 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 待跟踪备忘录的跟踪点（模块 21 · 子表）────────────────────────────────
+    // ─── 待跟踪备忘录的跟踪点（模块 21 · 子表）
     //
-    // 一条备忘 = **一轮跟踪**（共享标的与到期日），下面挂若干跟踪点。
+    // 一条备忘 = 一轮跟踪（共享标的与到期日），下面挂若干跟踪点。
     // "下季度财报出来要看三件事"是常态：三个点各有一句结论、成熟时间也不同，
     // 塞进 `watch_notes.title` 一句话里，结论与升级就都没地方放了。
     //
     // # 为什么 `thesis_id` 挂在点上而不是只挂在备忘上
-    // 备忘级 `watch_notes.thesis_id` 是**单值**：三个点里成熟一个、升级成判断之后，
+    // 备忘级 `watch_notes.thesis_id` 是单值：三个点里成熟一个、升级成判断之后，
     // 另两个还得继续跟——单值字段表达不了"这条备忘带出了三条判断"。
     // 备忘级字段保留，是为了"整条备忘就是一个观点"（没有点）的旧路径与存量数据。
     //
@@ -3558,7 +3558,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // # 点级「已看」不等于备忘落幕
     // 部分看完继续跟是常态。整条落幕仍走 `watch::close`，`done` 必须写总结论。
     //
-    // ⚠️ 与父表同一条口径：删除**不依赖** CASCADE，删备忘/删实体/删论点都要显式处理本表。
+    // ⚠️ 与父表同一条口径：删除不依赖 CASCADE，删备忘/删实体/删论点都要显式处理本表。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS watch_note_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3580,7 +3580,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 待办静默（首页就地处理用） ──────────────────────────────────────────
+    // ─── 待办静默（首页就地处理用）
     //
     // 为什么需要它：待办里有两类"看见了但今天不打算动"的条目——静默标的、
     // 覆盖待定。它们既不该被永久屏蔽（那可是一条真信号），也不该每次开机
@@ -3588,7 +3588,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // 所以需要一个带到期日的落库静默。
     //
     // 主键是 (kind, target_id) 而不是自增 id：静默的语义是"这一类这件事",
-    // 再次点「知道了」应当**顺延**而不是堆第二行。
+    // 再次点「知道了」应当顺延而不是堆第二行。
     //
     // 为什么不复用 settings 表存 JSON：settings 是 KV 字符串，按实体查询要么
     // 全表读回来在内存里筛，要么正则；一张表反而更简单。
@@ -3607,14 +3607,14 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 周期报告「本期值得跟进」（P4） ─────────────────────────────────────
+    // ─── 周期报告「本期值得跟进」（P4）
     //
     // 为什么不给 report_periods 加一列存 JSON：
     //   给已有表加列对存量库有风险（IF NOT EXISTS 不补列，写入/读取/回填三条路一起炸），
     //   而新表对存量库零风险。且这条数据本身是"多行结构"（一个报告多个候选实体），
     //   独立成表后"是否已跟踪"可以直接 JOIN entities 算出来，不用在 JSON 里维护状态。
     //
-    // **为什么必须落表而不是只渲染进 markdown**：
+    // 为什么必须落表而不是只渲染进 markdown：
     //   段落里的「跟踪」按钮要在报告读完之后仍然可用、且能显示"已跟踪"，
     //   这需要持久化。markdown 是给人读的产物，不是状态存储。
     sqlx::query(
@@ -3666,7 +3666,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 笔记索引（阶段四：统一检索自己写的东西） ──────────────────────────
+    // ─── 笔记索引（阶段四：统一检索自己写的东西）
     //
     // 三张外部内容 FTS（`content='表'`）而不是合成一张：外部内容表只能挂一张源表，
     // 三源合一就必须手工维护同步，而"手工维护"意味着每条写入路径都要记得更新索引——
@@ -3766,7 +3766,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 分类体系（首页「来源分布」按行业合并，速览图降级提纲也用它）───────────
+    // ─── 分类体系（首页「来源分布」按行业合并，速览图降级提纲也用它）
     //
     // 三张新表而不是给 feeds / entities 补列：本项目的约定是「建表语句即完整真相」，
     // 直接改老表会让已有本地库因缺列而报错、只能重置。新表用 IF NOT EXISTS，
@@ -3829,9 +3829,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 主题层（模块 6）─────────────────────────────────────────────────────
+    // ─── 主题层（模块 6）
     //
-    // 行业是**分类维度**（少而稳定，订阅源打标用），主题是**研究对象**（可增可归档，
+    // 行业是分类维度（少而稳定，订阅源打标用），主题是研究对象（可增可归档，
     // 如「固态电池」「低空经济」「关税」）。两者不合并：一个行业下可以有任意多个主题，
     // 主题也能跨行业（关税同时影响半导体与化工）。
     sqlx::query(
@@ -3853,7 +3853,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // 文章 ↔ 主题：多对多，且**只在文章级归属**。
+    // 文章 ↔ 主题：多对多，且只在文章级归属。
     //
     // 不建 event_topics 是有意的：同一篇文章里的事件属于不同主题的极少，多一张
     // 冗余表就多一份一致性风险；而「主题 → 事件」查询本来就是
@@ -3878,12 +3878,12 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 本机资料影子文章 ────────────────────────────────────────────────────
+    // ─── 本机资料影子文章
     //
     // 笔记与导入的 PDF 不在 `articles` 里，但它们要进研究时间线：抽取、报告、
     // 主题归属、Agent 检索全都只认 `articles.id`。与其把 `research_events`
     // 改成多态来源（`article_id` 是 NOT NULL + 外键 + 唯一去重索引，改它要动
-    // 十余处查询），不如把源文件**物化**成一条普通文章行，整条管线零改动。
+    // 十余处查询），不如把源文件物化成一条普通文章行，整条管线零改动。
     //
     // 这张表就是"影子文章 ↔ 源文件"的对应关系。没有它会出现两个真问题：
     // 重复纳入会产出第二份事件；源文件改名后认不出是同一份东西。
@@ -3910,9 +3910,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── 文章级来源等级（置信度）─────────────────────────────────────────────
+    // ─── 文章级来源等级（置信度）
     //
-    // 置信度是**文章级**属性：一篇文章是公告原文还是转述，跟它里面抽出几条事件无关。
+    // 置信度是文章级属性：一篇文章是公告原文还是转述，跟它里面抽出几条事件无关。
     // 判一次存在这里，事件继承——逐条判会让同一篇的几条事件给出互相矛盾的档位。
     //
     // 为什么是旁表而不是 articles 的列：主表已有一万多行，加列要手工 ALTER；
@@ -3953,7 +3953,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // 笔记索引：**文件是真源，这张表只是缓存**。
+    // 笔记索引：文件是真源，这张表只是缓存。
     //
     // # 为什么笔记不存进数据库
     // 笔记落在用户自选的目录里，要能用 Obsidian / Typora / VS Code 打开、用 Git 管、
@@ -4008,7 +4008,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     //
     // # excerpt 是引文快照，不是冗余字段
     // 文章被保留策略清理时 highlights 会级联删除，note_links 里的边随之悬空。
-    // 但笔记正文里的引文是写死在 md 里的——**引用的耐久性来自快照，不来自外键**。
+    // 但笔记正文里的引文是写死在 md 里的——引用的耐久性来自快照，不来自外键。
     // 所以 ref_id 只用来"可回跳"，断了不影响笔记还能读。
     //
     // # 不做外键约束
@@ -4016,7 +4016,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     // 而且被引用的笔记可能被用户在文件管理器里删掉，外键会阻止这种正当操作。
     //
     // # 为什么 UNIQUE 里带上 excerpt
-    // 双链 `[[标题]]` 的身份是**标题文本**而不是 id：标题改了链接就该失效（Obsidian 的
+    // 双链 `[[标题]]` 的身份是标题文本而不是 id：标题改了链接就该失效（Obsidian 的
     // 行为），所以 note 类型的 ref_id 恒为 0、真正区分目标的是 excerpt。少带这一列，
     // 同一篇笔记里链两个不同标题会被误判成重复。
     sqlx::query(
@@ -4041,7 +4041,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── 要闻速览图存档 ──────────────────────────────────────────────────────
+    // ─── 要闻速览图存档
     //
     // # 为什么要存档
     // 图的内容由模型生成（temperature 采样 + 当日素材），同样的操作两次结果不同。
@@ -4073,7 +4073,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── PDF 文档（资料库里的研报、公告）──────────────────────────────────────
+    // ─── PDF 文档（资料库里的研报、公告）
     //
     // # 原文件是唯一真源
     // 导入即把文件复制进应用数据目录的 documents/ 子目录，数据库只存元数据与
@@ -4143,7 +4143,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // 高亮批注（PDF 与笔记共用一张表）：**原文件永远不被回写**。
+    // 高亮批注（PDF 与笔记共用一张表）：原文件永远不被回写。
     //
     // # PDF（doc_id）：rects 存归一化坐标的 JSON
     // 批注的几何信息必须随页面缩放自适应：存渲染像素，换一次缩放或窗口宽度
@@ -4194,7 +4194,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
         .execute(pool)
         .await?;
 
-    // ─── Agent 运行轨迹 ─────────────────────────────────────────────────────
+    // ─── Agent 运行轨迹
     //
     // # 为什么落库
     // 桌面应用的 stderr 用户看不到，出问题时也没有"把日志发给你"这条通路。
@@ -4208,7 +4208,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     //
     // # 为什么不建外键
     // 两种语义都不对：`ON DELETE CASCADE` 会让"清理旧 trace"连带删步骤（本就要删），
-    // 但不设级联又会留下孤儿行。这里选择**不设外键 + trace_id 上建索引**，
+    // 但不设级联又会留下孤儿行。这里选择不设外键 + trace_id 上建索引，
     // 清理时两条 DELETE 各删各的，语义最直白。
     sqlx::query(
         r#"
@@ -4301,15 +4301,15 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     .execute(pool)
     .await?;
 
-    // ─── AI 用量（设置页「本月用量」） ────────────────────────────────────────
+    // ─── AI 用量（设置页「本月用量」）
     //
     // 只记"每次调用一行"，不做日聚合表：数据量是每月几百到几千行，按 created_at
     // 现算比维护一张汇总表更不容易错（汇总表一旦漏记就永久错，原始行永远可重算）。
     //
-    // **不换算费用**：各家单价不同、还随模型变，写死一个汇率式的换算只会误导。
+    // 不换算费用：各家单价不同、还随模型变，写死一个汇率式的换算只会误导。
     // 场景用中文标签（摘要 / 翻译 / 起标题 …）直接落库，省掉前端一张映射表。
     //
-    // 服务商不返回 usage 时（不少流式实现如此）**不写行**，而不是写一行 0——
+    // 服务商不返回 usage 时（不少流式实现如此）不写行，而不是写一行 0——
     // 写 0 会把"没数据"混进平均值里，让"本月合计"看起来比实际少。
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS ai_usage (
@@ -4334,12 +4334,12 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
-// ─── Feed CRUD ────────────────────────────────────────────────────────────────
+// ─── Feed CRUD
 
 impl Feed {
     /// 手动收录条目的归属源地址（表级 UNIQUE 保证库里最多一行）
     ///
-    /// 为什么仍然塞进 `feeds` 而不是另起一套表：手动条目要和 RSS 文章走**同一条**
+    /// 为什么仍然塞进 `feeds` 而不是另起一套表：手动条目要和 RSS 文章走同一条
     /// 评分 / 抽取 / 周期报告管线，而这条管线的入口条件全是「按 feed_id 关联 feeds」。
     /// 另建表就得在每个查询里 union，代价远高于多一行所谓"假源"。
     ///
@@ -4715,7 +4715,7 @@ impl Feed {
     }
 }
 
-// ─── Article CRUD ─────────────────────────────────────────────────────────────
+// ─── Article CRUD
 
 /// 文章列表的排序方式（对应列表栏顶部的"排序"切换）
 ///
@@ -4758,7 +4758,7 @@ impl ArticleSort {
 impl Article {
     /// 列出文章（支持分页、排序，以及按订阅源 / 标签 / 书签 / 未读筛选）
     ///
-    /// `feed_id` 为 `Some(id)` 时只返回该订阅源的文章；为 `None` 时返回**全部订阅源**的文章
+    /// `feed_id` 为 `Some(id)` 时只返回该订阅源的文章；为 `None` 时返回全部订阅源的文章
     ///（统一时间线，仿 Folo 的 "Articles" 视图）。`tag_id` 为 `Some(id)` 时只返回带该标签的
     /// 文章。`bookmarked` 为 `Some(true)` 时只返回已收藏的文章，`unread` 为 `Some(true)` 时
     /// 只返回未读文章——四个条件可任意组合，例如"某源下的书签"或"某标签下的未读"。
@@ -4861,7 +4861,7 @@ impl Article {
 
     /// 统计未读文章数（可按订阅源 / 标签限定范围）
     ///
-    /// 供列表栏顶部的「全部已读」按钮使用：按钮的可用性与提示语都需要一个**准确**的
+    /// 供列表栏顶部的「全部已读」按钮使用：按钮的可用性与提示语都需要一个准确的
     /// 未读数。单源视图能直接读 `feeds.unread_count`、全部视图把它求和即可，但**标签视图
     /// 没有预存的数字**（标签横跨所有源，未读数不落在任何一张表上），只能回后端数一次——
     /// 否则计数退化成"已加载那几页里的未读"，与按钮实际会影响的文章数不符。
@@ -5026,7 +5026,7 @@ impl Article {
     ///
     /// 与 `mark_as_read`（只能置已读）不同，本方法可双向切换：
     /// 正文工具条的"标记为已读/未读"按钮就依赖它把已读文章重新置回未读。
-    /// 关键点：写入 `is_read` 后**立即重算所属订阅源的 `unread_count`**，
+    /// 关键点：写入 `is_read` 后立即重算所属订阅源的 `unread_count`，
     /// 因为未读数来自 `articles` 表的实时聚合，仅靠单篇 UPDATE 不会自动反映到 `feeds` 表，
     /// 不重算则侧边栏数字会与正文状态长期不一致。
     pub async fn set_read(pool: &SqlitePool, id: i64, is_read: bool) -> Result<(), String> {
@@ -5056,7 +5056,7 @@ impl Article {
 
     /// 记录文章的阅读进度（正文滚动比例）
     ///
-    /// 由前端在正文滚动时节流调用。**进度不属于关键路径**：写失败不影响阅读，
+    /// 由前端在正文滚动时节流调用。进度不属于关键路径：写失败不影响阅读，
     /// 因此调用方应容忍错误、不打断用户（前端为此静默失败）。
     ///
     /// 两处写入抑制：
@@ -5066,7 +5066,7 @@ impl Article {
     /// 2. SQL 侧 `ABS(read_progress - ?) > 0.01`——滚动是连续事件，只有变化超过 1%
     ///    才真的落盘，顺带让 0/1 的边界抖动不再反复改库。
     ///
-    /// **刻意不更新 `updated_at`**：该字段语义是"内容变更时间"，与 `set_read` 等
+    /// 刻意不更新 `updated_at`：该字段语义是"内容变更时间"，与 `set_read` 等
     /// 阅读状态写入保持一致；把滚动也算作内容更新会让它失去意义。
     pub async fn set_progress(pool: &SqlitePool, id: i64, progress: f64) -> Result<(), String> {
         let p = if progress.is_finite() {
@@ -5212,8 +5212,8 @@ impl Article {
     /// # 去重与更新策略
     /// 以 `UNIQUE(feed_id, guid)` 为唯一键：
     /// - 首次出现 → 直接插入；
-    /// - 已存在（刷新命中）→ **只更新内容类字段**（`link` / `title` / `summary` /
-    ///   `content` / `author` / `published_at`），**不动**用户的本地状态
+    /// - 已存在（刷新命中）→ 只更新内容类字段（`link` / `title` / `summary` /
+    ///   `content` / `author` / `published_at`），不动用户的本地状态
     ///   （`is_read` / `is_bookmarked`）与 AI 产物（`ai_summary` / `ai_translation`）。
     /// 这样刷新既能把最新的正文/摘要同步进来（例如后端改为保留富文本 HTML），
     /// 又不会让"已读"变回"未读"或丢失收藏与 AI 摘要。
@@ -5317,7 +5317,7 @@ impl Article {
                         .await
                         .map_err(|e| e.to_string())?;
                 }
-                // 自动打标签：**追加**语义（Tag::attach 是 INSERT OR IGNORE），
+                // 自动打标签：追加语义（Tag::attach 是 INSERT OR IGNORE），
                 // 不清理用户已有标签——规则只负责"补",不负责"删"
                 for name in tag_names {
                     // 先 copied() 结束对 map 的不可变借用，否则下面的插入会与之冲突
@@ -5340,7 +5340,7 @@ impl Article {
     }
 }
 
-// ─── Setting CRUD ─────────────────────────────────────────────────────────────
+// ─── Setting CRUD
 
 /// 自定义事件类型（用户在预设领域之外自行定义的事件分类）
 ///
@@ -5430,13 +5430,13 @@ impl Setting {
     }
 }
 
-// ─── 统计与备份 ─────────────────────────────────────────────────────────────
+// ─── 统计与备份
 
 /// 汇总全库统计信息
 ///
 /// 用四条独立的 `COUNT(*)` 一次性取出订阅源数、文章总数、已读/未读数、收藏数，
 /// 全部为聚合查询、开销可忽略，结果组装为 [`Stats`] 供前端"数据"标签页展示。
-// ─── 过滤规则（规则引擎） ──────────────────────────────────────────────────────
+// ─── 过滤规则（规则引擎）
 
 /// 过滤规则模型
 ///
@@ -5622,7 +5622,7 @@ impl FilterRule {
     }
 }
 
-// ─── 文件夹（订阅源分组） ──────────────────────────────────────────────────────
+// ─── 文件夹（订阅源分组）
 
 /// 文件夹模型
 ///
@@ -5705,7 +5705,7 @@ impl Folder {
     }
 }
 
-// ─── 高亮 / 批注 ──────────────────────────────────────────────────────────────
+// ─── 高亮 / 批注
 
 /// 高亮片段模型
 ///
@@ -5804,7 +5804,7 @@ impl Highlight {
     /// 平铺出来会把别的文章全挤出屏幕。进到文章之后再列它的全部批注（`list_by_article`）。
     ///
     /// # 排序
-    /// 按**最近一条**批注的时间倒序：刚写的东西应该在最上面，与笔记列表同一套直觉。
+    /// 按最近一条批注的时间倒序：刚写的东西应该在最上面，与笔记列表同一套直觉。
     pub async fn annotated_articles(
         pool: &SqlitePool,
         limit: i64,
@@ -5848,11 +5848,11 @@ pub struct AnnotatedArticle {
     pub last_at: DateTime<Utc>,
 }
 
-// ─── 标签 ──────────────────────────────────────────────────────────────────────
+// ─── 标签
 
 /// 标签模型
 ///
-/// 对应 `tags` 表。标签是**用户侧**的整理维度：既可在正文页手工打标，
+/// 对应 `tags` 表。标签是用户侧的整理维度：既可在正文页手工打标，
 /// 也可由过滤规则（`action = "tag"`）在文章入库时自动打标。
 ///
 /// # 与 [`Entity`] 的分工（不要合并二者）
@@ -5871,7 +5871,7 @@ pub struct Tag {
     pub created_at: DateTime<Utc>,
     /// 该标签下的文章数
     ///
-    /// **不是 `tags` 表上的列**，由 [`Tag::list_all`] 的 LEFT JOIN 聚合而来。
+    /// 不是 `tags` 表上的列，由 [`Tag::list_all`] 的 LEFT JOIN 聚合而来。
     /// 用 `#[sqlx(default)]` 承接：按 id 反查单个标签等查询不提供该列时，
     /// 派生逻辑会捕获 `ColumnNotFound` 并落回 `Default::default()`（0），
     /// 而不是直接报错——否则任何新增的「只取标签本体」查询都会踩雷。
@@ -5926,7 +5926,7 @@ impl Tag {
     /// 重命名 / 改色
     ///
     /// # 为什么要在事务里同步 `filters.action_arg`
-    /// 规则引擎的「打标签」动作以**标签名**为参数（见 `filters` 表注释）。
+    /// 规则引擎的「打标签」动作以标签名为参数（见 `filters` 表注释）。
     /// 若重命名不同步过去，规则会继续按旧名打标，而旧名已不存在于 `tags` 表，
     /// 引擎就会在下一次刷新时创建一个同名新标签——用户的标签被静默裂成两半。
     /// 因此改名与同步更新必须同事务提交，不能一成功一失败。
@@ -5987,7 +5987,7 @@ impl Tag {
     /// 关联行（`article_tags`）由外键级联删除，无需在此手工清理。
     ///
     /// # 引用该标签的规则怎么处理
-    /// 把规则的 `action_arg` 置空但**保留 `action = 'tag'`**：规则本身不删、
+    /// 把规则的 `action_arg` 置空但保留 `action = 'tag'`：规则本身不删、
     /// 也不偷偷改成别的动作（改成 `mark_read` 会让它忽然开始标记已读，属意外副作用）。
     /// 置空后该规则在引擎里被跳过，界面会把它显示成「打标签（未指定）」，
     /// 用户可自行改指其它标签或删除规则——把决定权交回用户，而不是替他做选择。
@@ -6047,7 +6047,7 @@ impl Tag {
 
     /// 给一篇文章追加一个标签（幂等，供规则引擎自动打标使用）
     ///
-    /// 与 [`Self::set_for_article`] 的区别：这里**不做清空**，只做追加，
+    /// 与 [`Self::set_for_article`] 的区别：这里不做清空，只做追加，
     /// 因为自动打标是在用户已有标签之上叠加，绝不该抹掉用户手工打的标签。
     pub async fn attach(pool: &SqlitePool, article_id: i64, tag_id: i64) -> Result<(), String> {
         sqlx::query("INSERT OR IGNORE INTO article_tags (article_id, tag_id) VALUES (?, ?)")
@@ -6102,7 +6102,7 @@ impl Tag {
     }
 }
 
-// ─── 全文检索 ─────────────────────────────────────────────────────────────────
+// ─── 全文检索
 
 /// 全文搜索文章（支持标题/正文/摘要的子串匹配，含中文）
 ///
@@ -6250,7 +6250,7 @@ pub fn default_backup_file_name() -> String {
 /// 用 [`tokio::fs::copy`] 而非 `std::fs::copy`：命令跑在异步运行时里，
 /// 数据库可能有数百 MB，同步复制会长时间阻塞工作线程。
 ///
-/// 复制主库文件成立的前提是**未启用 WAL**（本项目使用 SQLite 默认的 journal 模式）；
+/// 复制主库文件成立的前提是未启用 WAL（本项目使用 SQLite 默认的 journal 模式）；
 /// 若将来改用 WAL，须先 checkpoint，否则会漏掉尚在 `-wal` 文件里的已提交数据。
 ///
 /// # 注意
@@ -6280,13 +6280,13 @@ const PRE_RESTORE_SUFFIX: &str = ".before-restore";
 ///
 /// 与 [`db_backup_to`] 对称，由 Rust 直接操作文件（不再经 Base64 + IPC 传整个库）。
 ///
-/// 覆盖是**破坏性操作**，因此按顺序做了三道保护：
+/// 覆盖是破坏性操作，因此按顺序做了三道保护：
 /// 1. 拒绝"源文件就是当前库"——自己复制到自己是损坏行为（先做，不需要读盘）；
-/// 2. 校验源文件前 16 字节是否为 SQLite 魔数，不是则明确报错且**不碰**目标库；
+/// 2. 校验源文件前 16 字节是否为 SQLite 魔数，不是则明确报错且不碰目标库；
 /// 3. 覆盖前把现有库复制为 `<库路径>.before-restore`，误恢复时可自行回滚。
 ///
 /// # 注意
-/// 覆盖完成后已建立的连接池仍指向旧库，**必须重启应用**才能真正生效
+/// 覆盖完成后已建立的连接池仍指向旧库，必须重启应用才能真正生效
 /// （由命令层的 [`crate::app_restart`] 完成）；否则旧连接可能把旧页缓存写回新文件。
 pub async fn db_restore_from(app: &tauri::AppHandle, src: &str) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
@@ -6329,7 +6329,7 @@ pub async fn db_restore_from(app: &tauri::AppHandle, src: &str) -> Result<(), St
     Ok(())
 }
 
-// ─── 文章删除与空间回收 ──────────────────────────────────────────────────────
+// ─── 文章删除与空间回收
 
 /// 单批删除条数
 ///
@@ -6350,7 +6350,7 @@ const ARTICLE_DELETE_PAUSE_MS: u64 = 50;
 /// 四张引用表的 `article_id` 都设计成可空，配套快照字段（`report_sources.title`、
 /// `report_citations.article_title`、`dossier_references.article_title`、
 /// `thesis_evidence_source.source_name` / `published_at`）独立保存"当时是什么"，
-/// 意图就是**文章删了、引用还在，只是回跳不了**。
+/// 意图就是文章删了、引用还在，只是回跳不了。
 ///
 /// 但这些表都没有指向 `articles` 的外键，`ON DELETE CASCADE` 不会替我们置空：
 /// 直接 `DELETE FROM articles` 会让 `article_id` 变成指向不存在行的悬挂值。
@@ -6678,7 +6678,7 @@ pub struct VacuumReport {
     pub fts_optimized: usize,
     /// FTS 合并失败的原因；`None` 表示成功
     ///
-    /// 合并失败**不阻断** VACUUM：索引段多只是体积大，不影响正确性，
+    /// 合并失败不阻断 VACUUM：索引段多只是体积大，不影响正确性，
     /// 而回收空间是用户点这个按钮的目的。失败原因如实上报，不静默吞掉。
     pub fts_optimize_error: Option<String>,
 }
@@ -6690,8 +6690,8 @@ pub struct VacuumReport {
 /// 空闲页），所以这个操作有实际意义。
 ///
 /// # 为什么必须由用户主动触发
-/// - 需要**独占锁**：执行期间其他连接的读写全部阻塞，界面会卡住
-/// - 需要约 **2 倍库大小的临时空间**：VACUUM 先写临时文件再替换
+/// - 需要独占锁：执行期间其他连接的读写全部阻塞，界面会卡住
+/// - 需要约 2 倍库大小的临时空间：VACUUM 先写临时文件再替换
 /// 因此不放进每日清理流程，只作为数据管理页的一个按钮。
 ///
 /// # 安全顺序
@@ -6735,7 +6735,7 @@ pub async fn vacuum(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<VacuumR
         Err(e) => (0, Some(e)),
     };
 
-    // 4) 把自动回收模式切成 INCREMENTAL，让**后续**的删除能在提交时把空闲页还给文件系统，
+    // 4) 把自动回收模式切成 INCREMENTAL，让后续的删除能在提交时把空闲页还给文件系统，
     //    不必每次再跑一次全量 VACUUM。该 PRAGMA 只在 VACUUM 时真正落盘，所以必须排在
     //    下面那句之前；失败只影响后续能否增量回收，不影响本次压缩，故只记 stderr。
     if let Err(e) = sqlx::query("PRAGMA auto_vacuum = INCREMENTAL")
@@ -6771,7 +6771,7 @@ pub async fn vacuum(app: &tauri::AppHandle, pool: &SqlitePool) -> Result<VacuumR
 ///
 /// FTS5 每次写入都会新增一个段，长期累积后索引比实际需要的大（本项目实测
 /// `articles_fts_data` 294 MB）。`optimize` 把全部段合并成一个，能压掉一部分体积，
-/// 但它是**重操作**：会重写整个索引，大库上要几十秒，且需要临时空间。
+/// 但它是重操作：会重写整个索引，大库上要几十秒，且需要临时空间。
 ///
 /// 因此只在 [`vacuum`] 之前由用户主动触发时调用，不放进每日清理。
 pub async fn optimize_fts(pool: &SqlitePool) -> Result<usize, String> {
@@ -6842,7 +6842,7 @@ pub async fn retention_policy(pool: &SqlitePool) -> Result<RetentionPolicy, Stri
     })
 }
 
-// ─── 手动收录的文本处理 ───────────────────────────────────────────────────────
+// ─── 手动收录的文本处理
 
 /// 把粘贴的纯文本转成可入库的 HTML（分段 + 转义）
 ///
@@ -6903,7 +6903,7 @@ pub(crate) fn summarize_plain(text: &str, max_chars: usize) -> String {
     out.trim_end().to_string()
 }
 
-// ─── 文章智能评分 ─────────────────────────────────────────────────────────────
+// ─── 文章智能评分
 
 /// 单批评分的文章条数
 ///
@@ -6928,7 +6928,7 @@ const SCORE_PAUSE_MS: u64 = 20;
 /// 实体的增删改都会改变「命中集合」，从而改变已有文章的应得分数：删掉 / 停用某个实体后，
 /// 其历史命中推高的分数必须回退。若只补算 `entity_score IS NULL OR entity_score = 0` 的文章，
 /// 已得正分的文章永不复算，实体删除 / 停用在数据上就不生效（评分虚高，并污染研究粗筛的
-/// `entity_score >= 阈值`）。故这里对候选文章一律按**当前启用实体**重算，仅跳过「分数未变化」
+/// `entity_score >= 阈值`）。故这里对候选文章一律按当前启用实体重算，仅跳过「分数未变化」
 /// 的写回，避免每次全量重算退化成 N 次 fsync。
 ///
 /// # 注意
@@ -6941,7 +6941,7 @@ pub async fn batch_score_entities(
 ) -> Result<u64, String> {
     // 取全部已启用实体
     let entities = Entity::list_enabled(pool).await?;
-    // 刻意**不**在实体为空时早退：实体全删 / 全停用后，存量文章的旧分数必须被清零，
+    // 刻意不在实体为空时早退：实体全删 / 全停用后，存量文章的旧分数必须被清零，
     // 否则「删除 / 停用实体」在数据上永远不生效（这正是只补算未评分文章的旧逻辑漏掉的一半）。
 
     // 取候选文章
@@ -6975,14 +6975,14 @@ pub async fn batch_score_entities(
     // 等于把"文章数 × 实体数"次分配重做一遍（实测十万量级）
     let names_lower: Vec<String> = entities.iter().map(|e| e.name.to_lowercase()).collect();
 
-    // 写回**分批**：全量重算最多触及上万行，一次性事务持写锁数秒，期间任何别的写入
+    // 写回分批：全量重算最多触及上万行，一次性事务持写锁数秒，期间任何别的写入
     // 都会等满 `busy_timeout` 后报 `database is locked`。按 [`SCORE_BATCH`]
     // 一批一个事务，锁持有时间降到几十毫秒；批间让出 [`SCORE_PAUSE_MS`]，
     // 给排队的写者插进来的机会。
     let mut changed = 0u64;
     let total = articles.len();
     for (i, chunk) in articles.chunks(SCORE_BATCH).enumerate() {
-        // 先在**事务外**算完这一批：计算是纯 CPU、不需要锁，放进事务只会让写锁
+        // 先在事务外算完这一批：计算是纯 CPU、不需要锁，放进事务只会让写锁
         // 跨越整段计算时间（原实现正是如此——一次全量重算持锁期间在算上万篇）
         let updates: Vec<(i64, i64)> = chunk
             .iter()
@@ -7030,7 +7030,7 @@ pub async fn batch_score_entities(
 pub struct TodayStats {
     /// 全库待读数（feeds.unread_count 之和，与侧栏角标同源）
     pub unread_total: i64,
-    /// 今日新文数：发布时间落在**本地日历日**的文章总数
+    /// 今日新文数：发布时间落在本地日历日的文章总数
     pub today_new: i64,
     /// 今日新文中仍未读的条数（today_new − unread_today 即"今日已读"，前端一行减法）
     pub unread_today: i64,
@@ -7070,7 +7070,7 @@ pub async fn today_stats(pool: &SqlitePool) -> Result<TodayStats, String> {
 
 /// 每日新增文章数（今日页 7 日迷你柱的数据源）
 ///
-/// 单条 SQL 用递归 CTE 生成连续日期序列再左连接聚合，**缺失的日期补 0**。
+/// 单条 SQL 用递归 CTE 生成连续日期序列再左连接聚合，缺失的日期补 0。
 /// 补零放在 SQL 而不是前端：柱状图"哪几天是空的"是一个数据事实，
 /// 前端只负责画，不该自己拼日期、也不该因本地时区算法与 SQL 不一致而错位。
 #[derive(Debug, Clone, Serialize)]
@@ -7113,7 +7113,7 @@ pub async fn daily_counts(pool: &SqlitePool, days: i64) -> Result<Vec<DailyCount
         .collect())
 }
 
-// ─── 首页「今日要闻」 ─────────────────────────────────────────────────────────
+// ─── 首页「今日要闻」
 //
 // 首页此前只有读数：进了多少篇、还剩多少篇、库里堆了多少篇。全是"关于信息的
 // 数字"，没有一条信息本身——打开首页知道有 442 篇新文，却不知道今天发生了什么。
@@ -7160,7 +7160,7 @@ pub struct TodaySource {
     pub count: i64,
     /// 该源今天最新一篇的标题：回答"这个源今天在说什么"
     pub latest_title: String,
-    /// 该源的行业标签；**只有唯一标签时**才有值（多标签的综合媒体交给下游判断）
+    /// 该源的行业标签；只有唯一标签时才有值（多标签的综合媒体交给下游判断）
     pub industry: Option<String>,
 }
 
@@ -7247,7 +7247,7 @@ pub(crate) fn plain_text(html: &str) -> String {
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 按**字符**截断（不是字节：按字节切会把汉字劈成半个）
+/// 按字符截断（不是字节：按字节切会把汉字劈成半个）
 fn clip_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
@@ -7561,12 +7561,12 @@ mod tests {
         assert!(err.contains("已被其它订阅源占用"), "实际错误: {}", err);
     }
 
-    // ─── 智能摘要分组 ─────────────────────────────────────────────────────────
+    // ─── 智能摘要分组
 
     /// 建内存库（直接复用正式建表函数，夹具与 schema 不会再漂移）
     ///
     /// 此前这里是手抄的一份 `CREATE TABLE articles` + `entities`，而 `Article`
-    /// 按**列名**映射（`SELECT *` 也要求每一列都在），夹单一少列，测试就会以
+    /// 按列名映射（`SELECT *` 也要求每一列都在），夹单一少列，测试就会以
     /// `no column found for name: ...` 失败——给 `Article` 加 `ai_extracted_at`
     /// 时正是这样炸的。改为调用 [`create_tables`] 后，schema 增删列时夹具自动跟随，
     /// 不必再手工同步两份 DDL。
@@ -7813,7 +7813,7 @@ mod tests {
         assert_eq!(ArticleSort::from_key(""), ArticleSort::Latest);
     }
 
-    // ─── 阅读进度 ─────────────────────────────────────────────────────────────
+    // ─── 阅读进度
 
     /// 读回一篇文章的阅读进度
     async fn read_progress(pool: &SqlitePool, id: i64) -> f64 {
@@ -7887,7 +7887,7 @@ mod tests {
         assert_eq!(read_progress(&pool, id).await, 0.52, "差值 0.02 应写入");
     }
 
-    // ─── 标签 ────────────────────────────────────────────────────────────────
+    // ─── 标签
 
     /// 同名（ASCII 大小写不敏感、首尾空格）复用同一标签，且复用时不覆盖既有颜色
     #[tokio::test]
@@ -8112,7 +8112,7 @@ mod tests {
         }
     }
 
-    /// 用户偏好范围：'like' / 'skip' 均为**只显示该标记**的对称语义，
+    /// 用户偏好范围：'like' / 'skip' 均为只显示该标记的对称语义，
     /// 未标记（NULL）与 `None`（不过滤）互不干扰
     ///
     /// 此前 skip 分支曾写成 `!= 'skip' AND IS NOT NULL`（实际只显示 liked，
@@ -8295,7 +8295,7 @@ mod tests {
         assert_eq!(by_tag, 1, "标签范围内的未读应为 1");
     }
 
-    // ─── 实体合并 ─────────────────────────────────────────────────────────────
+    // ─── 实体合并
 
     /// 建完整 schema 的内存库
     ///
@@ -8588,12 +8588,12 @@ mod tests {
         assert!(Entity::get(&pool, keep).await.unwrap().is_some());
     }
 
-    // ─── 实体改名 ─────────────────────────────────────────────────────────────
+    // ─── 实体改名
 
     /// 改名：新名生效、旧名进别名表、关联数据一条不丢
     ///
     /// 这条断言的存在意义是"改名不是搬数据"：事件、论点都按 `entity_id` 关联，
-    /// 改完必须原地不动。真正会丢的是**匹配能力**——旧名不进别名的话，
+    /// 改完必须原地不动。真正会丢的是匹配能力——旧名不进别名的话，
     /// 下一篇出现 `TSMC` 的文章会被当成新实体建一行。
     #[tokio::test]
     async fn rename_keeps_old_name_as_alias() {
@@ -8657,7 +8657,7 @@ mod tests {
     /// 只改大小写：键没变，不该被"撞自己"挡住
     ///
     /// 旧写法不留别名是有意的：归一化键大小写不敏感，`tsmc` 与 `TSMC` 是同一个键，
-    /// 留着只是一条永远命不中的噪音。真正会丢匹配的是**改变键**的改名，那种情况
+    /// 留着只是一条永远命不中的噪音。真正会丢匹配的是改变键的改名，那种情况
     /// 才必须把旧名收进别名（见上一个用例）。
     #[tokio::test]
     async fn rename_allows_case_only_change() {
@@ -8687,7 +8687,7 @@ mod tests {
         assert!(Entity::rename(&pool, 9999, "X").await.is_err(), "实体不存在应报错");
     }
 
-    // ─── 实体关系图 ───────────────────────────────────────────────────────────
+    // ─── 实体关系图
 
     /// 插入一篇指定发布时间的文章（用于验证关系图的时间窗过滤）
     async fn insert_article_dated(pool: &SqlitePool, title: &str, summary: &str, days_ago: i64) -> i64 {
@@ -8984,7 +8984,7 @@ mod tests {
         assert!(rows.is_empty(), "事件随文章级联删除，应无返回行");
     }
 
-    // ─── 实体删除与屏蔽 ───────────────────────────────────────────────────
+    // ─── 实体删除与屏蔽
 
     /// 跨边界契约：`EntityImpact` 的字段名是 snake_case
     ///
@@ -9153,7 +9153,7 @@ mod tests {
         );
     }
 
-    // ─── 首页今日要闻 ─────────────────────────────────────────────────────────
+    // ─── 首页今日要闻
 
     /// 建内存库（复用正式建表函数，夹具与 schema 不会漂移）
     async fn highlight_pool() -> SqlitePool {
@@ -9296,7 +9296,7 @@ mod tests {
         assert_eq!(rows[1].display_date, "2026-01-01", "写明事件日时原样使用");
     }
 
-    // ─── 文章硬删除与引用脱钩 ────────────────────────────────────────────────
+    // ─── 文章硬删除与引用脱钩
 
     /// 建内存库 + 一条订阅源（`articles.feed_id` 有外键，必须先有 id = 1 的源）
     async fn setup_articles() -> SqlitePool {
@@ -9610,7 +9610,7 @@ mod tests {
         assert_eq!(u2, 1, "源 2 的未读数不受影响");
     }
 
-    // ─── 手动收录（模块 5）──────────────────────────────────────────────────
+    // ─── 手动收录（模块 5）
 
     /// 建内存库（含全量建表语句），不预置任何订阅源
     async fn setup_manual() -> SqlitePool {

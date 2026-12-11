@@ -8,7 +8,7 @@
  *
  * # 输出契约
  * `<a class="md-wikilink" data-wikilink="标题" title="链到：标题">显示文字</a>`，
- * **不带 href**：笔记标题不是 URL，写 href 只会让 WebView 当成导航请求。
+ * 不带 href：笔记标题不是 URL，写 href 只会让 WebView 当成导航请求。
  * 点击由宿主的事件委托处理（`NoteEditor.vue::onPreviewClick`）。
  */
 
@@ -16,7 +16,6 @@ import type MarkdownIt from 'markdown-it'
 import type { RendererRule, StateInline } from 'markdown-it'
 import { escapeHtml } from './escape'
 
-/** `[` 的字符码，避免在热路径里反复构造字符串 */
 const OPEN = 0x5b
 
 /**
@@ -48,7 +47,6 @@ function wikilinkRule(state: StateInline, silent: boolean): boolean {
   return true
 }
 
-/** 把 token 渲染成 chip */
 const wikilinkRender: RendererRule = (tokens, idx) => {
   const { target, label } = tokens[idx].meta as { target: string; label: string }
   const t = escapeHtml(target)
@@ -60,8 +58,6 @@ const wikilinkRender: RendererRule = (tokens, idx) => {
  *
  * 必须排在 `link` 之前：`[[x]]` 的第一个 `[` 也会被 `link` 规则看到，虽然它最终
  * 会失败，但排在前面的规则先命中就不必走一遍失败路径。
- *
- * @param md - markdown-it 实例
  */
 export function wikilinkPlugin(md: MarkdownIt): void {
   md.inline.ruler.before('link', 'readflow_wikilink', wikilinkRule)

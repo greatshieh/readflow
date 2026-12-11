@@ -100,7 +100,6 @@ import { useEntitiesStore } from '@/stores/entities'
 import { useEventTypesStore } from '@/stores/eventTypes'
 
 const props = defineProps<{
-  /** 弹窗显隐 */
   open: boolean
   /** 当前编辑的实体（仅需 id 与 name） */
   entity: { id: number; name: string } | null
@@ -126,31 +125,23 @@ watch(
 /** 事件类型可选项：来自生效枚举（启用预设领域 ∪ 自定义类型，与抽取侧同源） */
 const eventTypeOptions = eventTypesStore.effectiveTypes
 
-/** 情感可选项 */
 const sentimentOptions = [
   { value: 'positive', label: '利好' },
   { value: 'negative', label: '利空' },
   { value: 'neutral', label: '中性' },
 ]
 
-/** 是否启用该实体告警 */
 const enabled = ref(false)
-/** 选中的事件类型 */
 const eventTypes = ref<string[]>([])
-/** 选中的情感 */
 const sentiments = ref<string[]>([])
 /** 关键词输入（逗号 / 空格 / 顿号分隔） */
 const keywordsText = ref('')
-/** 保存中状态 */
 const saving = ref(false)
 /** 校验 / 失败反馈 */
 const error = ref('')
 
 /**
  * 在数组中切换某项的存在（用于事件类型 / 情感的多选）
- *
- * @param arr - 当前选中的字符串数组（直接 mutate）
- * @param value - 待切换的项
  */
 function toggleIn(arr: string[], value: string) {
   const i = arr.indexOf(value)
@@ -160,8 +151,6 @@ function toggleIn(arr: string[], value: string) {
 
 /**
  * 把关键词输入框文本拆成数组（逗号 / 空格 / 顿号 / 中文逗号）
- *
- * @returns 去空白后的非空关键词列表
  */
 function parseKeywords(): string[] {
   return keywordsText.value
@@ -209,8 +198,6 @@ watch(
  *
  * - 未启用：写空串，等价于清空规则；
  * - 已启用：至少选择一个条件（类型 / 情感 / 关键词），否则提示。
- *
- * @returns 无返回值；成功则关闭弹窗，失败写入 `error`
  */
 async function handleSave() {
   if (!props.entity) return

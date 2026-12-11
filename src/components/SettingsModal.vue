@@ -203,7 +203,7 @@ const current = computed(() => {
   return NAV_GROUPS[0].items[0]
 })
 
-/* ── 底栏写入状态 ────────────────────────────────────────────────────────────
+/* ── 底栏写入状态
    三态优先：写入中 > 失败 > 已保存 > 缺省。失败优先于"已保存"，
    因为 user 需要看到的是"有一项没写进去"，而不是"刚才某项写成功了"。 */
 const syncText = computed(() => {
@@ -230,11 +230,6 @@ watch(
   }
 )
 
-/**
- * 关闭模态
- *
- * @returns 无返回值；副作用为向父组件 emit close 事件
- */
 function close() {
   emit('close')
 }

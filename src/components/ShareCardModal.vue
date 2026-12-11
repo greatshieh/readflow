@@ -82,7 +82,7 @@
  * 取数据（`share_card_generate`）→ 画到 Canvas → 预览 → 导出 PNG（`share_card_save`）。
  *
  * # 窗口
- * 固定**昨天整日**，由后端决定，前端不传参。与阅读区里的日报同口径：
+ * 固定昨天整日，由后端决定，前端不传参。与阅读区里的日报同口径：
  * 早上发朋友圈的人要看的是昨天白天发生了什么。
  *
  * # 为什么只有"重新归纳"没有编辑
@@ -122,8 +122,6 @@ const canvasEl = ref<HTMLCanvasElement | null>(null)
  * 同一覆盖日期在后端已有存档，打开即读回那一份——图上写着哪天的事，就该每天
  * 看都一样。只有「重新归纳」按钮才 `force`，因为重跑会换一批措辞与取舍，
  * 换掉的是已经发出去的那张图。
- *
- * @param force - 忽略存档，重新调模型归纳
  */
 async function generate(force = false) {
   loading.value = true
@@ -131,7 +129,7 @@ async function generate(force = false) {
   try {
     const data = await invoke<ShareCard>('share_card_generate', { force })
     card.value = data
-    // ⚠ 必须**先关 loading 再等渲染**：画布在 `v-if="loading"` 的 v-else 分支里，
+    // ⚠ 必须先关 loading 再等渲染：画布在 `v-if="loading"` 的 v-else 分支里，
     // loading 还是 true 时整个预览分支都没挂载，nextTick 之后 canvasEl 仍是 null，
     // 绘制会被静默跳过——用户看到的是一块空白（保存出来是一张 300×150 的白图）。
     loading.value = false
@@ -165,7 +163,7 @@ async function generate(force = false) {
 /**
  * 重新归纳（覆盖已存档的这一期）
  *
- * 必须确认：存档是按覆盖日期唯一的，**没有历史版本**（`share_cards` 主键即日期）。
+ * 必须确认：存档是按覆盖日期唯一的，没有历史版本（`share_cards` 主键即日期）。
  * 早上已经发出去的那张图在朋友圈里不会变，但本机这一份会被换掉——之后每次打开
  * 看到的都是新的一版。无声覆盖会破坏「同一期永远一样」这条承诺，所以要用户点头。
  */

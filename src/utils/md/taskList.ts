@@ -2,7 +2,7 @@
  * 任务列表：`- [ ] 待办` / `- [x] 已办`
  *
  * # 为什么不用 `<input type="checkbox">`
- * 预览是**只读**的。画一个能点的 checkbox，用户点了会以为改了文件——实际什么
+ * 预览是只读的。画一个能点的 checkbox，用户点了会以为改了文件——实际什么
  * 都没发生。这里用 `<span class="md-check">`，靠 CSS 画方框，语义上仍由 `is-done`
  * 表达完成状态。
  *
@@ -13,14 +13,8 @@
 
 import type MarkdownIt from 'markdown-it'
 
-/** 行首的 `[ ]` / `[x]` */
 const TASK_RE = /^\[([ xX])\]\s+/
 
-/**
- * 注册任务列表
- *
- * @param md - markdown-it 实例
- */
 export function taskListPlugin(md: MarkdownIt): void {
   // 必须晚于 `inline`：要改的是已经分词好的 children
   md.core.ruler.after('inline', 'readflow_tasklist', (state) => {

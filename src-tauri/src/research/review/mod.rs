@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool};
 
 use crate::research::thesis::{self, NewEvidence, ThesisPatch};
 
-// ─── 周复盘：入参（**不加 rename**，前端传 snake_case） ──────────────────────
+// ─── 周复盘：入参（不加 rename，前端传 snake_case）
 //
 // 本项目两套约定并存，不是笔误：出参一律 camelCase，入参结构体内层字段一律
 // snake_case（前端手写 `thesis_id` / `window_kind`）。入参写错是硬失败
@@ -53,7 +53,7 @@ pub struct ReviewMarkInput {
     pub confidence: Option<i64>,
     /// `action = "status"` 时必填（归档也走这里，status = "archived"）
     pub status: Option<String>,
-    /// 除 unchanged 外**必须非空**——理由是这个功能的全部产出
+    /// 除 unchanged 外必须非空——理由是这个功能的全部产出
     pub reason: Option<String>,
     /// `action = "falsifier"` 时必填
     pub falsifier: Option<FalsifierInput>,
@@ -61,7 +61,7 @@ pub struct ReviewMarkInput {
     pub evidence: Option<NewEvidence>,
 }
 
-// ─── 周复盘：出参（全部 camelCase，每个都配了断言单测） ──────────────────────
+// ─── 周复盘：出参（全部 camelCase，每个都配了断言单测）
 
 /// 一条判据
 #[derive(Debug, Clone, Serialize)]
@@ -164,13 +164,13 @@ pub struct ReviewOverview {
     pub last_review_at: Option<String>,
 }
 
-// ─── 周复盘：判据读写 ─────────────────────────────────────────────────────────
+// ─── 周复盘：判据读写
 
 /// 保存判据（一个论点至多一条，已有则覆盖）
 ///
 /// # 校验
 /// 判据句非空且 ≤400 字；`window_kind` ∈ date|cycle 且对应字段必填；
-/// 检验线索 ≤3 个。**在写入前全部校验**，避免半截数据落库。
+/// 检验线索 ≤3 个。在写入前全部校验，避免半截数据落库。
 ///
 /// # 为什么不改 `verdict`
 /// 用户编辑判据可能只是改错别字。把结论清回 pending 等于悄悄丢掉"已证实/已证伪"
@@ -318,23 +318,23 @@ const VERDICTS: [&str; 4] = ["pending", "verified", "refuted", "unclear"];
 /// 给一条判据下结论
 ///
 /// # 为什么以前没有这个入口、现在必须有
-/// `thesis_falsifiers.verdict` 建出来之后**从未被写过**，永远是 `pending`。
+/// `thesis_falsifiers.verdict` 建出来之后从未被写过，永远是 `pending`。
 /// 后果有三：① `coverage::list` 的 `falsifier_open` 只增不减；
 /// ② [`due_overdue_days`] 里"非 pending 不再到期"那个分支永远不命中；
 /// ③ "哪条判据先把这条判断推翻的"在库里完全不可见——用户说的"依次验证我的判断"
 /// 缺的就是这一环。
 ///
-/// # 语义（**别弄反**）
-/// `verified` = **判据成立 = 原判断错**；`refuted` = 判据不成立 = 判断仍站得住。
+/// # 语义（别弄反）
+/// `verified` = 判据成立 = 原判断错；`refuted` = 判据不成立 = 判断仍站得住。
 /// 收敛口径在 [`crate::research::calibration::resolve_outcome`]，本函数只写事实、
-/// 不做判定：它**不改 `theses.status`**。人是裁判，判据只是辅助证据；
+/// 不做判定：它不改 `theses.status`。人是裁判，判据只是辅助证据；
 /// 用户下过最终结论（confirmed / refuted）时以 status 为准。
 ///
 /// # 校验
 /// - 判据必须已存在（没有判据就下结论 = 对着空气下结论）；
 /// - `verdict` 必须是四个合法值之一；
 /// - `reason` 非空——半年后"我为什么认定判据成立"比结论本身更值钱；
-/// - `evidence_id` 若给出，必须挂在**同一条论点**上。
+/// - `evidence_id` 若给出，必须挂在同一条论点上。
 pub async fn falsifier_verdict(pool: &SqlitePool, input: VerdictInput) -> Result<(), String> {
     let verdict = input.verdict.trim();
     if !VERDICTS.contains(&verdict) {
@@ -418,7 +418,7 @@ async fn record_verdict_revision(
     Ok(())
 }
 
-// ─── 周复盘：到期判定 ─────────────────────────────────────────────────────────
+// ─── 周复盘：到期判定
 
 /// 判定一条判据是否到期，返回逾期天数
 ///
@@ -451,11 +451,11 @@ pub fn due_overdue_days(
     }
 }
 
-// ─── 周复盘：会话 ─────────────────────────────────────────────────────────────
+// ─── 周复盘：会话
 
 /// 开始（或继续）一次复盘会话
 ///
-/// 幂等：已有进行中的会话就返回它。**打开页面就该调它**，先于 `overview`——
+/// 幂等：已有进行中的会话就返回它。打开页面就该调它，先于 `overview`——
 /// 否则 `overview` 拿不到会话 ID，"本次已处置"恒为 0，卡片点了不会离开三区。
 pub async fn start_session(pool: &SqlitePool) -> Result<ReviewSession, String> {
     if let Some(s) = open_session(pool).await? {
@@ -494,7 +494,7 @@ async fn open_session(pool: &SqlitePool) -> Result<Option<ReviewSession>, String
     }))
 }
 
-// ─── 周复盘：四区装配与处置 ───────────────────────────────────────────────────
+// ─── 周复盘：四区装配与处置
 
 /// 四区取数：一次查询喂满 A/B/C/D
 ///
@@ -507,7 +507,7 @@ async fn open_session(pool: &SqlitePool) -> Result<Option<ReviewSession>, String
 ///    会让"证据都在、来源行还没回填"的论点算成 `src = 0`，进而误报 H3
 ///    （"全部来自同一篇文章"）。
 /// ② 兜底 `'e:' || v.id`：服务"回填没跑到"的脏数据，让每条证据至少算一个独立来源。
-///    **宁可漏报 H3，不可误报**——漏报只是少提醒一次，误报会让用户不信任这个提醒。
+///    宁可漏报 H3，不可误报——漏报只是少提醒一次，误报会让用户不信任这个提醒。
 const REVIEW_SQL: &str = r#"
 SELECT t.id AS thesis_id, t.statement, t.entity_id, t.status, t.confidence,
        COALESCE(e.name, '') AS entity_name,
@@ -560,8 +560,8 @@ WHERE t.status <> 'archived'
 /// 一旦传错（比如传了上次已结束的会话），"本次已处置"集合会完全错位。
 /// 本函数内部自查进行中的会话。
 ///
-/// # 调用契约（**必须先 start，再 overview**）
-/// 本函数只读、**不建会话**。查不到进行中会话时 `session = None`、`handled` 恒 0，
+/// # 调用契约（必须先 start，再 overview）
+/// 本函数只读、不建会话。查不到进行中会话时 `session = None`、`handled` 恒 0，
 /// 表现是"卡片处置后不离开三区"——这是整个设计唯一的静默失效点。
 /// 所以前端加载顺序必须是 `await startSession(); await overview()`。
 pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
@@ -740,7 +740,7 @@ pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
 
 /// 生成三条候选判据句式（C 区用）
 ///
-/// 只给**句式**，不给结论：把"什么情况下算错"替用户想好，等于替他做判断
+/// 只给句式，不给结论：把"什么情况下算错"替用户想好，等于替他做判断
 /// （PRD §4.1 的边界）。这里做的只是把三个必填槽位摆出来，让他少写点字。
 ///
 /// 取不到事件类型时用"相关事件"兜底 —— 不编一个具体类型，那才是替人猜。
@@ -854,7 +854,7 @@ pub async fn mark(pool: &SqlitePool, input: ReviewMarkInput) -> Result<(), Strin
         _ => unreachable!("动作已在上面校验过"),
     }
 
-    // 一次会话里一条论点只留**最终**处置：后一次动作覆盖前一次的 action，
+    // 一次会话里一条论点只留最终处置：后一次动作覆盖前一次的 action，
     // 但证据本身仍在 thesis_evidence / thesis_revisions 里可查，不丢信息
     sqlx::query(
         "INSERT INTO thesis_review_items (review_id, thesis_id, action, reason, from_value, to_value) \
@@ -1012,7 +1012,7 @@ mod tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    /// 建一个**真实 schema** 的内存库
+    /// 建一个真实 schema 的内存库
     ///
     /// 刻意不手抄表结构：手抄会在 schema 演进时静默漂移，而回填逻辑横跨
     /// `thesis_evidence` / `thesis_evidence_source` / `articles` / `feeds` 四张表，
@@ -1067,7 +1067,7 @@ mod tests {
         (tid, aids)
     }
 
-    // ─── 判据结论（模块 21） ─────────────────────────────────────────────────
+    // ─── 判据结论（模块 21）
 
     /// 给一条论点补上判据（走真实写入口，校验与界面上完全一致）
     async fn seed_falsifier(pool: &SqlitePool, thesis_id: i64) {
@@ -1098,7 +1098,7 @@ mod tests {
         }
     }
 
-    /// 结论写进库、留痕、且**不动 `theses.status`**（人是裁判）
+    /// 结论写进库、留痕、且不动 `theses.status`（人是裁判）
     #[tokio::test]
     async fn verdict_writes_and_leaves_trace_without_touching_status() {
         let pool = test_pool().await;

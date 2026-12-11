@@ -184,7 +184,6 @@ const originTrail = useOriginTrailStore()
 const uiStore = useUiStore()
 const toast = useToastStore()
 
-/** 三个粒度 */
 const GRAINS: { value: PeriodKind; label: string }[] = [
   { value: 'daily', label: '日报' },
   { value: 'weekly', label: '周报' },
@@ -199,7 +198,6 @@ const STEPS = [
   { key: 'sources', label: '生成引用源清单' },
 ] as const
 
-/** 当前粒度中文名 */
 const kindLabel = computed(() => periodKindLabel(store.kind))
 
 /** 生成副标题：跟随阶段文案 */
@@ -212,9 +210,6 @@ const genSub = computed(() => {
 
 /**
  * 计算某阶段的状态：done / active / todo
- *
- * @param key - 阶段标识
- * @returns 状态串
  */
 function stepState(key: string): 'done' | 'active' | 'todo' {
   const order = STEPS.map(s => s.key) as readonly string[]
@@ -228,7 +223,6 @@ function stepState(key: string): 'done' | 'active' | 'todo' {
 /** 当前期有没有文章（决定生成按钮可用性） */
 const articleCount = computed(() => store.coverage?.articles ?? 0)
 
-/** 能否生成 */
 const canGenerate = computed(
   () => articleCount.value > 0 && !store.generating && store.currentRange() !== null,
 )
@@ -244,7 +238,6 @@ const generateHint = computed(() => {
   return ''
 })
 
-/** 空态标题 */
 const emptyTitle = computed(() => {
   if (store.currentRange() === null) return '请选择要生成的区间'
   return store.kind === 'daily'
@@ -266,12 +259,6 @@ const emptyFact = computed(() => {
 const exportTarget = ref<ExportTarget | null>(null)
 const exportAnchor = ref<{ x: number; y: number } | null>(null)
 
-/**
- * 打开导出菜单
- *
- * @param report - 目标报告
- * @param anchor - 触发按钮坐标
- */
 function openExport(report: PeriodSummary, anchor: { x: number; y: number }) {
   exportTarget.value = {
     kind: 'period',
@@ -281,13 +268,11 @@ function openExport(report: PeriodSummary, anchor: { x: number; y: number }) {
   exportAnchor.value = anchor
 }
 
-/** 关闭导出菜单 */
 function closeExport() {
   exportTarget.value = null
   exportAnchor.value = null
 }
 
-/** 在自然周期与自定义区间之间切换 */
 function toggleCustom() {
   store.setWindowMode(store.windowMode === 'natural' ? 'custom' : 'natural')
 }
@@ -297,7 +282,6 @@ function toggleCustom() {
  *
  * 失败信息写进 toast（不占界面）：进度卡已经收起，留一个红色区块会长期占位。
  *
- * @param force - 忽略已定稿的同期报告重新归纳。默认 `false`：这一期生成过就
  *   直接打开原来那份，保证同一期每次看到的内容一致
  */
 async function onGenerate(force = false) {
@@ -313,10 +297,8 @@ async function onGenerate(force = false) {
 /**
  * 重新生成某一期（覆盖）
  *
- * 必须明说会覆盖：同一周期在 `UNIQUE` 约束下只能有一份，**没有历史版本**
+ * 必须明说会覆盖：同一周期在 `UNIQUE` 约束下只能有一份，没有历史版本
  * （`CONFLICTS.md` §2.2）。无声覆盖是信任级缺陷。
- *
- * @param report - 目标报告
  */
 async function onRegenerate(report: PeriodSummary) {
   const ok = await showConfirm({
@@ -355,7 +337,7 @@ async function onDelete() {
   if (!ok) return
   try {
     await store.removeReport(target.id)
-    // 删掉的正是某条来源指向的报告 → 那条栏转失效态（**不清**：用户手上还按着原文，
+    // 删掉的正是某条来源指向的报告 → 那条栏转失效态（不清：用户手上还按着原文，
     // 抽走入口等于让他在原地失联，这正是本次改造要消掉的病）
     originTrail.markStaleIfReport(target.id)
     toast.show('已删除')
@@ -375,11 +357,8 @@ async function onDelete() {
  * 没有需要归还焦点的弹窗外壳。
  *
  * 快照里必须一次写全三样东西：锚点与描述（栏的主文案）、跳去的文章 ID（徽标的显示
- * 条件）、**离开时的滚动量**（返回时按它恢复位置）。滚动量由阅读页记着——
+ * 条件）、离开时的滚动量（返回时按它恢复位置）。滚动量由阅读页记着——
  * 它才是滚动容器 `.rd-doc-wrap` 的宿主。
- *
- * @param source - 被点开的引用源
- * @param meta - 阅读页给出的跳转现场（当前只有离开时的滚动量）
  */
 async function onOpenArticle(source: PeriodSource, meta: { scrollTop: number }) {
   if (source.articleId === null) {
@@ -417,8 +396,6 @@ async function onOpenArticle(source: PeriodSource, meta: { scrollTop: number }) 
  *
  * 用户主动换了在读的东西 → 指向旧报告的返回入口作废（`dropIfReportOtherThan`）。
  * 指向同一份时它不动，那正是返回路径本身要走的那一步。
- *
- * @param id - 报告 ID
  */
 function onOpenReport(id: number) {
   originTrail.dropIfReportOtherThan(id)
@@ -441,7 +418,7 @@ onMounted(() => {
   gap: var(--sp-3);
 }
 
-/* ── 工具条 ─────────────────────────────────────────────────────────── */
+/* ── 工具条  */
 .rp-toolbar {
   display: flex;
   align-items: center;
@@ -553,7 +530,7 @@ onMounted(() => {
    是 30px 纯色，描边一个可见一个透明。按钮只有一套外观，这是全应用约定；
    本组件只需要布局，配色和尺寸全部来自全局 `.btn` 族。 */
 
-/* ── 自定义区间 ─────────────────────────────────────────────────────── */
+/* ── 自定义区间  */
 .range-row {
   display: flex;
   align-items: center;
@@ -582,7 +559,7 @@ onMounted(() => {
   color: var(--text-tertiary);
 }
 
-/* ── 空态 ───────────────────────────────────────────────────────────── */
+/* ── 空态  */
 .rp-empty {
   border: 1px dashed var(--border);
   border-radius: var(--r-lg);
@@ -604,7 +581,7 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-/* ── 列表 ───────────────────────────────────────────────────────────── */
+/* ── 列表  */
 .rp-list {
   display: flex;
   flex-direction: column;
@@ -635,7 +612,7 @@ onMounted(() => {
   padding: var(--sp-2) 2px;
 }
 
-/* ── 生成进度 ───────────────────────────────────────────────────────── */
+/* ── 生成进度  */
 .rp-gen {
   display: flex;
   flex-direction: column;

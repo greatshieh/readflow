@@ -6,19 +6,19 @@
 //!
 //! # 为什么要有它
 //! 分析师的真实循环是「假设 → 找证据 → 主动找反证 → 更新假设 → 输出」。
-//! 前两步工具都能做（`research_events` 已在抽事实），但**第三步（找反证）和第四步（更新）**
+//! 前两步工具都能做（`research_events` 已在抽事实），但第三步（找反证）和第四步（更新）
 //! 必须有人写下判断才能发生。没有这一层，工具只是在生产数据，用户只是被动消费。
 //!
 //! # 设计上的三个硬约束
-//! 1. **证据带快照**：文章有保留策略、`research_events` 是级联删除，
+//! 1. 证据带快照：文章有保留策略、`research_events` 是级联删除，
 //!    只存 `ref_id` 的话三个月后打开论点会看到一片"已删除"。见 [`EvidenceSnapshot`]。
-//! 2. **变更留痕**：置信度/状态/判断文本的每次变化都记一行，
+//! 2. 变更留痕：置信度/状态/判断文本的每次变化都记一行，
 //!    半年后能回答"我当初为什么这么判断"。见 [`Revision`]。
-//! 3. **反驳必须可被看见**：排序与分区在 SQL 与前端都刻意把 `oppose` 放前
+//! 3. 反驳必须可被看见：排序与分区在 SQL 与前端都刻意把 `oppose` 放前
 //!    （对抗确认偏误，见 `README` §3.2）。
 //!
 //! # 边界
-//! 本模块不调 AI、不做语义判断——"这条证据支持还是反驳"是**人**填的。
+//! 本模块不调 AI、不做语义判断——"这条证据支持还是反驳"是人填的。
 //! 让模型替人判断立场，等于把确认偏误换了个来源。
 
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,7 @@ const STANCES: [&str; 3] = ["support", "oppose", "mixed"];
 /// 论点（列表与详情共用）
 ///
 /// 字段全部 camelCase 序列化：前端 `stores/theses.ts` 的 `Thesis` 接口如此声明。
-/// 两边不一致时**不报错**，只表现为字段 `undefined`（周期报告踩过一次，见
+/// 两边不一致时不报错，只表现为字段 `undefined`（周期报告踩过一次，见
 /// `period::tests::summary_and_source_serialize_as_camel_case`）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,7 +158,7 @@ pub struct NewEvidence {
     pub note: Option<String>,
 }
 
-// ─── 内部工具 ──────────────────────────────────────────────────────────────────
+// ─── 内部工具
 
 /// 校验并规范化枚举取值
 ///
@@ -186,7 +186,7 @@ fn clip_statement(s: &str) -> String {
     s.trim().chars().take(MAX_STATEMENT).collect()
 }
 
-// ─── 读 ────────────────────────────────────────────────────────────────────────
+// ─── 读
 
 /// 论点列表的统一 SELECT 前缀
 ///
@@ -365,7 +365,7 @@ pub async fn get_detail(pool: &SqlitePool, id: i64) -> Result<ThesisDetail, Stri
 /// 把一条论点组装成一页 markdown（「组装」出口的取数端）
 ///
 /// # 为什么拼接放在后端
-/// 章节顺序、引用写法、日期截断都是**内容格式**，不是渲染。前端的
+/// 章节顺序、引用写法、日期截断都是内容格式，不是渲染。前端的
 /// `utils/markdown.ts::renderMarkdown` 只负责把已有 markdown 变成 HTML；
 /// 若拼接也搬到前端，同一套格式就会在 `period.rs` / `coverage.rs` / 这里
 /// 各长一份，改一处漏一处，三个出口的产出物迟早互相不认识。
@@ -441,7 +441,7 @@ pub async fn compose_markdown(pool: &SqlitePool, id: i64) -> Result<String, Stri
         }
         for (i, e) in items.iter().enumerate() {
             // 标题取源文章标题并标注来源类型；源文章被删时退回"某类快照"的说法，
-            // **绝不写「已删除」**——快照正文还在，这一条证据依然可读
+            // 绝不写「已删除」——快照正文还在，这一条证据依然可读
             let head = if e.article_title.is_empty() {
                 format!("{}快照", kind_cn(&e.kind))
             } else {
@@ -590,7 +590,7 @@ pub async fn evidence_theses_of(
         .collect())
 }
 
-// ─── 写 ────────────────────────────────────────────────────────────────────────
+// ─── 写
 
 /// 新建论点
 ///
@@ -631,7 +631,7 @@ pub async fn create(pool: &SqlitePool, input: NewThesis) -> Result<i64, String> 
 
 /// 更新论点
 ///
-/// 只对**真正变化的字段**写变更记录。全量写会让历史里塞满"3 → 3"的噪声，
+/// 只对真正变化的字段写变更记录。全量写会让历史里塞满"3 → 3"的噪声，
 /// 把真正的判断变化淹掉。
 ///
 /// # 返回
@@ -729,7 +729,7 @@ fn field_label(field: &str) -> &'static str {
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     // 顺序是"子表的子表 → 子表 → 主表"，三级都不能反：`thesis_evidence_source`
     // 靠 `thesis_evidence.id` 定位，一旦证据行先被删掉，这条 IN 子查询就查不到
-    // 任何行，孤儿行永远留下且**不报错**。
+    // 任何行，孤儿行永远留下且不报错。
     sqlx::query(
         "DELETE FROM thesis_evidence_source \
          WHERE evidence_id IN (SELECT id FROM thesis_evidence WHERE thesis_id = ?)",
@@ -820,7 +820,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 /// - `article` → 标题 + 摘要（不存正文：正文可能很长，而论点里的证据不需要全文）
 ///
 /// # 幂等
-/// 同一论点 + 同一来源只存一行（表上有 UNIQUE）。重复挂载时**更新立场与备注**——
+/// 同一论点 + 同一来源只存一行（表上有 UNIQUE）。重复挂载时更新立场与备注——
 /// 用户改主意（支持→反驳）时应该就地改，而不是报"已存在"。
 pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, String> {
     let kind = check(&input.kind, &KINDS, "证据类型")?.to_string();
@@ -832,7 +832,7 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
 
     let (snapshot, article_id) = load_snapshot(pool, &kind, input.ref_id).await?;
 
-    // 来源身份在**挂载那一刻**定格。文章会被清理（判据是 `published_at` 而非抓取时间），
+    // 来源身份在挂载那一刻定格。文章会被清理（判据是 `published_at` 而非抓取时间），
     // 一被清理，事件/高亮随之级联消失，"谁说的、哪天说的"就永久丢失且不可回填。
     // 所以这里必须留一份独立拷贝，而不只是记一个 ref_id。
     let identity = match article_id {
@@ -863,7 +863,7 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
         // 证据变了，论点"最近动过"的时间要跟着走（列表按 updated_at 排序）
         touch(pool, input.thesis_id).await?;
         // 老证据可能还没有 source 行（本表建出来之前挂的），`INSERT OR IGNORE` 顺手补齐；
-        // 已有行时**不覆盖**——来源身份记的是"我当时从哪看到的"，不该随改立场而重写。
+        // 已有行时不覆盖——来源身份记的是"我当时从哪看到的"，不该随改立场而重写。
         write_source_identity(pool, eid, article_id, &identity).await?;
         // 改立场 / 备注也算一次变更：台账的价值在于"什么时候因为什么改了主意"
         let _ = crate::audit::record(
@@ -931,12 +931,12 @@ async fn load_source_identity(
 /// 写一行证据来源身份（幂等，不覆盖已有行）
 ///
 /// 用 `INSERT OR IGNORE` 而非 `REPLACE`，理由有二：
-/// 1. **不覆盖**——来源身份是"我当时从哪看到的"，用户把立场从支持改成反驳，
+/// 1. 不覆盖——来源身份是"我当时从哪看到的"，用户把立场从支持改成反驳，
 ///    不该连带改写来源；
-/// 2. **自动补齐**——"证据行存在但没有 source 行"的情况不需要额外判断分支。
+/// 2. 自动补齐——"证据行存在但没有 source 行"的情况不需要额外判断分支。
 ///
 /// 文章查不到时（`identity` 为 `None`）仍要写行，只是 `article_id` 写 NULL、
-/// 两个文本列写空串（状态②）。**不能跳过**：跳过会让它永远停在"待回填"，
+/// 两个文本列写空串（状态②）。不能跳过：跳过会让它永远停在"待回填"，
 /// 每次启动都白扫一遍，且无法区分"没跑过"与"跑过但当时就丢了"。
 async fn write_source_identity(
     pool: &SqlitePool,
@@ -995,7 +995,7 @@ pub async fn remove_evidence(pool: &SqlitePool, evidence_id: i64) -> Result<(), 
     Ok(())
 }
 
-// ─── 内部：快照与留痕 ──────────────────────────────────────────────────────────
+// ─── 内部：快照与留痕
 
 /// 更新论点的 `updated_at`
 async fn touch(pool: &SqlitePool, thesis_id: i64) -> Result<(), String> {
@@ -1100,7 +1100,7 @@ async fn load_snapshot(
     }
 }
 
-// ─── 测试 ──────────────────────────────────────────────────────────────────────
+// ─── 测试
 
 #[cfg(test)]
 mod tests {
@@ -1125,7 +1125,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("建实体表失败");
-        // 订阅源与文章的列按**真实 schema** 给全：TASK-00 起 `load_source_identity`
+        // 订阅源与文章的列按真实 schema 给全：TASK-00 起 `load_source_identity`
         // 要 JOIN feeds 并读 author / published_at。缺列不会报错，只会静默取到空串
         // ——那正是"测试全绿但来源身份全是空"的来源。
         sqlx::query(
@@ -1537,7 +1537,7 @@ mod tests {
         let id = create(&pool, NewThesis { statement: "判断".into(), entity_id: eid, confidence: None })
             .await
             .expect("新建失败");
-        // 另一条论点：它的备忘**不该**被误删（按 thesis_id 删，不是按实体删）
+        // 另一条论点：它的备忘不该被误删（按 thesis_id 删，不是按实体删）
         let other = create(&pool, NewThesis { statement: "另一条".into(), entity_id: eid, confidence: None })
             .await
             .expect("新建失败");
@@ -1579,7 +1579,7 @@ mod tests {
             .expect("插入备忘失败");
             note_ids.push(nid);
         }
-        // 点级升级的判断被删：点挂在**别的**备忘名下，不能被这条判断带走，
+        // 点级升级的判断被删：点挂在别的备忘名下，不能被这条判断带走，
         // 只该退回"还没升级"
         let item_id: i64 = sqlx::query_scalar(
             "INSERT INTO watch_note_items (note_id, seq, text, thesis_id) \
@@ -1765,7 +1765,7 @@ mod tests {
         }
     }
 
-    // ─── TASK-00：证据来源身份 ────────────────────────────────────────────────
+    // ─── TASK-00：证据来源身份
 
     #[tokio::test]
     async fn add_evidence_writes_source_snapshot() {
@@ -1921,12 +1921,12 @@ mod tests {
     /// 「组装」产出：反驳排在支持之前、没有证据的档位不留空小节、没判据要说人话
     ///
     /// 三条断言都是"有牙齿"的：
-    /// - **先挂支持、后挂反驳**，导出后反驳仍在前——若有人把顺序改成
+    /// - 先挂支持、后挂反驳，导出后反驳仍在前——若有人把顺序改成
     ///   "按挂载时间"，这条立刻变红。顺序不是排版偏好，是对抗确认偏误的
     ///   核心主张，产物里抹掉它比界面里抹掉更彻底（产物是给别人看的）；
-    /// - **没有对应证据的档位不留空小节**（用「存疑」档验证）：空标题会让
+    /// - 没有对应证据的档位不留空小节（用「存疑」档验证）：空标题会让
     ///   读者以为数据丢了；
-    /// - **没写判据时要有明确一句话**，留白等于默许一条无法被证伪的判断。
+    /// - 没写判据时要有明确一句话，留白等于默许一条无法被证伪的判断。
     ///
     /// 另注：`create()` 自己会写一条「建立论点」的变更记录，所以这里断言的是
     /// "变更小节只出现一次"而不是"不出现"——想测"无变更"，得绕过 create 直接写库。

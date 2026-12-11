@@ -164,7 +164,7 @@ const isWorkbenchView = computed(
 /** 今日待办 store 实例：主屏「今天要处理」的数据源与展开状态 */
 const workbenchStore = useWorkbenchStore()
 
-// ─── 「今天要处理」的刷新策略 ──────────────────────────────────────────────
+// ─── 「今天要处理」的刷新策略
 //
 // 待办是"此刻该做什么"，需要三个时机刷新，缺一不可：
 // 1. 首屏（onMounted）——打开就能看见；
@@ -183,11 +183,6 @@ const WORKBENCH_TIMER_INTERVAL = 5 * 60_000
 /** 定时器句柄（卸载时清理） */
 let workbenchTimer: number | undefined
 
-/**
- * 按节流规则加载一次待办
- *
- * @param force - 为 true 时忽略节流（首屏用）
- */
 function refreshWorkbench(force = false) {
   const now = Date.now()
   if (!force && now - lastWorkbenchLoadAt < WORKBENCH_MIN_INTERVAL) return
@@ -200,7 +195,6 @@ function onWindowFocus() {
   refreshWorkbench()
 }
 
-/** 启动定时刷新与焦点监听 */
 function startWorkbenchRefresh() {
   window.addEventListener('focus', onWindowFocus)
   workbenchTimer = window.setInterval(onWindowFocus, WORKBENCH_TIMER_INTERVAL)
@@ -272,7 +266,6 @@ function handleOpenShareCard() {
 
 /**
  * 打开设置模态的回调（绑定到 window 的 `open-settings` 事件，由 TitleBar 齿轮按钮派发）
- * @returns 无返回值；副作用为把 showSettings 置为 true
  */
 function handleOpenSettings() {
   showSettings.value = true
@@ -290,8 +283,6 @@ function handleOpenSettings() {
  * originTrail 的返回凭据由 ResearchWorkbench 在进入工作台时消费；
  * 全屏视图经 v-if 挂载，挂载即在其 setup 里消费，
  * 与旧弹窗打开时的消费时机等价。
- *
- * @returns 无返回值；副作用为把主屏切到 research 视图
  */
 function handleOpenResearch() {
   uiStore.setMainView('research')
@@ -301,8 +292,6 @@ function handleOpenResearch() {
  * 打开快捷键一览模态的回调（由命令面板底栏入口经 `open-shortcuts` 事件派发）
  *
  * 与 `?` 键是同一件事的两个入口：键盘入口快但难发现，命令面板入口可被点到。
- *
- * @returns 无返回值；副作用为把 showShortcuts 置为 true
  */
 function handleOpenShortcuts() {
   showShortcuts.value = true
@@ -313,8 +302,6 @@ function handleOpenShortcuts() {
  *
  * 写入 `onboarded=1` 标记避免下次启动再弹；`getSetting` 拿到的是字符串，与 `=== undefined`
  * 比较即可判断"从未设置过"。
- *
- * @returns 无返回值；副作用为写入设置项并隐藏引导弹窗
  */
 async function onOnboardingFinish(): Promise<void> {
   await settingsStore.setSetting('onboarded', '1').catch((e) => console.error('写入引导标记失败:', e))
@@ -327,9 +314,6 @@ async function onOnboardingFinish(): Promise<void> {
  *
  * 以弹窗形态承载——调用 uiStore.openEntityDashboard 打开仪表盘弹窗
  * （区别于关系图的全屏视图），由 store 维护 entityDashboardOpen 与 entityDashboardId。
- *
- * @param e - 自定义事件，detail 为 `{ entityId: number }`
- * @returns 无返回值；副作用为调用 uiStore.openEntityDashboard(id)
  */
 function handleOpenEntityDashboard(e: Event) {
   const detail = (e as CustomEvent<{ entityId: number }>).detail
@@ -343,8 +327,6 @@ function handleOpenEntityDashboard(e: Event) {
  * 弹窗本体挂在 `FeedPanel` 里、由它的局部状态 `showAdd` 控制，本组件够不着。
  * 走 window 事件而非把开关提升到 store：与既有的 `open-settings`（TitleBar 派发、
  * 本组件接收）完全同构，只是这里方向反过来。一个瞬时开关进全局 store 语义偏重。
- *
- * @returns 无返回值；副作用为派发 `open-add-feed` 事件
  */
 function openAddFeed() {
   window.dispatchEvent(new CustomEvent('open-add-feed'))
@@ -356,8 +338,6 @@ function openAddFeed() {
  * 与 {@link openAddFeed} 同构：弹窗挂在 `FeedPanel` 里，开关是它的局部状态。
  * 收录（粘贴一段材料）与添加订阅（接一条源头）是两个动作，键位也分开：
  * `o` = 订阅，`c` = 收录。
- *
- * @returns 无返回值；副作用为派发 `open-collect` 事件
  */
 function openCollect() {
   window.dispatchEvent(new CustomEvent('open-collect'))
@@ -365,8 +345,6 @@ function openCollect() {
 
 /**
  * 加载更多文章（按当前列表长度继续向后取）
- *
- * @returns 无返回值
  */
 function loadMoreArticles() {
   void articlesStore.loadArticles(
@@ -376,50 +354,25 @@ function loadMoreArticles() {
   )
 }
 
-/**
- * 回到列表顶部并重新加载第一页
- *
- * @returns 无返回值
- */
 function reloadArticlesFromTop() {
   void articlesStore.loadArticles(feedsStore.selectedFeed?.id ?? null, 20, 0)
 }
 
-/**
- * 在系统浏览器中打开当前文章的原文
- *
- * @returns 无返回值；未选中文章时静默
- */
 function openInBrowser() {
   const a = articlesStore.selectedArticle
   if (a) void invoke('open_external', { url: a.link })
 }
 
-/**
- * 把当前文章导出到 Obsidian
- *
- * @returns 无返回值；未选中文章时静默
- */
 function exportToObsidian() {
   const a = articlesStore.selectedArticle
   if (a) void invoke('article_export_obsidian', { articleId: a.id })
 }
 
-/**
- * 切换当前文章的收藏状态
- *
- * @returns 无返回值；未选中文章时静默
- */
 function toggleBookmarkCurrent() {
   const a = articlesStore.selectedArticle
   if (a) void articlesStore.toggleBookmark(a.id)
 }
 
-/**
- * 标记当前范围全部已读
- *
- * @returns 无返回值
- */
 function markAllReadCurrent() {
   void articlesStore.markAllRead(feedsStore.selectedFeed?.id ?? null)
 }
@@ -428,8 +381,6 @@ function markAllReadCurrent() {
  * 聚焦文章列表顶部的搜索框
  *
  * 选择器 `.tb-search input` 由 ArticleListToolbar 提供并被注释锁定，不可改名。
- *
- * @returns 无返回值
  */
 function focusSearchBox() {
   document.querySelector<HTMLInputElement>('.tb-search input')?.focus()
@@ -439,8 +390,6 @@ function focusSearchBox() {
  * 回到全部文章视图
  *
  * 直接置空选中态即可：store 内部对 `selectedFeed` 的读写本就是 ref 语义。
- *
- * @returns 无返回值
  */
 function gotoAllArticles() {
   // 回到全部文章时同步退出关系图 / 仪表盘全屏视图，否则会停在「全屏视图 + 旧列表」的错位态
@@ -453,9 +402,6 @@ function gotoAllArticles() {
  * 跳到第 N 个订阅源（数字键 1–9）
  *
  * 序号按 `feedsStore.feeds` 的原始顺序，不做本地重排——它也是 store 的权威顺序。
- *
- * @param n - 1 起的序号
- * @returns 无返回值；越界时静默
  */
 function selectFeedByIndex(n: number) {
   const target = feedsStore.feeds[n - 1]
@@ -471,15 +417,12 @@ function selectFeedByIndex(n: number) {
  * 在其中前后移动会让跳出来的文章与用户看到的列表不一致。
  *
  * # 边界策略
- * - 向上越界、向下且确无更多时**静默**，不循环回另一端——循环会导致连续按 n
+ * - 向上越界、向下且确无更多时静默，不循环回另一端——循环会导致连续按 n
  *   绕回第一篇重复标记，属于误读；
  * - 向下走到当前列表末尾但 `hasMore` 为真时先加载更多，加载成功再前进一格。
  *
  * # 已读标记无需本函数关心
  * `selectArticle` 内部已组合了 markAsRead，移动即自动落已读。
- *
- * @param delta - 位移：1 向下，-1 向上
- * @returns 无返回值
  */
 async function moveSelection(delta: number) {
   const before = articlesStore.displayArticles
@@ -525,7 +468,7 @@ async function moveSelection(delta: number) {
  *
  * # 与 utils/shortcuts.ts 的分工
  * 拦截集合取自那里的元数据而非本表的键：元数据是用户可见的"说明"，
- * 漏登元数据只会得到"按了没反应"这种**可见**的失败；反过来若以本表为准，
+ * 漏登元数据只会得到"按了没反应"这种可见的失败；反过来若以本表为准，
  * 漏登就会变成"能触发却不见说明"的隐形漂移。
  *
  * @see {@link file://./utils/shortcuts.ts} 展示用的键位说明
@@ -572,9 +515,6 @@ for (let n = 1; n <= 9; n += 1) {
  * `Alt+←`（Win/Linux）与 `Cmd+[`（macOS）是同一次"后退"在两个平台上的写法。
  * 只认这两个，且要求另一个修饰键不同时按下——避免把 `Ctrl+Alt+←`（某些输入法/
  * 窗口管理器的组合）也吃进来。
- *
- * @param e - 键盘事件
- * @returns 命中时 true
  */
 function isBackToReportKey(e: KeyboardEvent): boolean {
   if (e.key === 'ArrowLeft' && e.altKey && !e.metaKey && !e.ctrlKey) return true
@@ -584,9 +524,6 @@ function isBackToReportKey(e: KeyboardEvent): boolean {
 
 /**
  * 事件目标是否为文本输入类元素（输入框 / 文本域 / contenteditable）
- *
- * @param target - 键盘事件的目标
- * @returns 是文本输入目标时 true
  */
 function isTextEntryTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
@@ -600,7 +537,7 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
  * # 为什么单独判定、不进 `SHORTCUTS` 表
  * 那张表按 `KeyboardEvent.key` 逐字比较，`Alt+←` 的 `key` 是 `ArrowLeft`。
  * 一旦进表，主屏任何位置的 `←`（包括输入框里向左移光标）都会被 `preventDefault`
- * 吞掉——所以必须在下面 `if (e.metaKey || e.ctrlKey || e.altKey) return` **之前**处理。
+ * 吞掉——所以必须在下面 `if (e.metaKey || e.ctrlKey || e.altKey) return` 之前处理。
  *
  * # 两个落点共用一个键
  * `originTrail`（研究工作台 → 原文）优先：它带位置快照，回得去的语义更强。
@@ -617,9 +554,6 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
  * 来源记录的 `back()` 要读一次 store（是否需要临时阻塞）再派发打开意图。这里不 await：
  * 键盘处理必须同步返回 `true`（调用方据此 `preventDefault` 与提前 return），
  * 失败原因在 then 里 toast。
- *
- * @param e - 键盘事件
- * @returns 命中并已处理时 true（调用方据此提前返回）
  */
 function handleBackToOrigin(e: KeyboardEvent): boolean {
   if (!isBackToReportKey(e)) return false
@@ -654,7 +588,7 @@ function handleBackToOrigin(e: KeyboardEvent): boolean {
  * 4. 没有弹窗打开 —— 否则弹窗里按 `m` 会在用户看不见列表的情况下触发"全部已读"。
  *
  * Esc 退出专注模式的判断放在最前，因为它不涉及修饰键冲突，且应当在任何情况下可用。
- * `Alt+←` / `Cmd+[`（回到来源）紧随其后、**在组合键放行之前**判定，
+ * `Alt+←` / `Cmd+[`（回到来源）紧随其后、在组合键放行之前判定，
  * 理由见 {@link handleBackToOrigin}。
  *
  * # 弹窗判定为何读全局计数
@@ -666,18 +600,15 @@ function handleBackToOrigin(e: KeyboardEvent): boolean {
  * # 为何不再用 switch
  * 键位增至 20 个后 switch 会膨胀到 60 行以上。改为「守卫 + 查表」后本函数只负责
  * "该不该响应"，具体做什么由 `ACTIONS` 决定，新增键位是加一行而非加一个分支。
- *
- * @param e - 键盘事件
- * @returns 无返回值；命中接管范围内的按键时阻止默认行为并执行对应动作
  */
 function handleKeydown(e: KeyboardEvent) {
   // Esc 退出全屏视图放在最前：不涉及修饰键冲突，且应当在任何情况下可用。
   // 优先级：专注模式 > 关系图 / 推荐流 / 复盘页（任何非文章视图） > 否则交给后续逻辑（弹窗自行处理 Esc）。
   // mainView 非 articles 即视为"需要退出的视图"，统一回到 articles。
   //
-  // ⚠ 对复盘页来说，"退出视图"**不等于"结束会话"**：复盘是有进行状态的（见 PRD-05 §4.1），
+  // ⚠ 对复盘页来说，"退出视图"不等于"结束会话"：复盘是有进行状态的（见 PRD-05 §4.1），
   // Esc 只把人带离页面，会话数据必须留在 store 里，下次按 W 回来还能接着看。
-  // 所以这里只 setMainView，**不要**顺手清任何复盘状态——那会把"按 Esc 看一眼别处"
+  // 所以这里只 setMainView，不要顺手清任何复盘状态——那会把"按 Esc 看一眼别处"
   // 变成"这次复盘作废"。
   if (e.key === 'Escape') {
     // 研究助手抽屉是最上层的临时浮层：先收它，再谈退出当前视图。
@@ -728,10 +659,9 @@ function handleKeydown(e: KeyboardEvent) {
 
 /**
  * 应用挂载后加载订阅源与设置
- * @returns 无返回值（Promise 在两路加载完成后 resolve）
  * @副作用 触发 feedsStore.loadFeeds() 与 settingsStore.loadSettings()、回填图标、应用外观
  */
-/* ─── 分栏宽度：偏好值 vs 有效值 ────────────────────────────────────────────
+/* ─── 分栏宽度：偏好值 vs 有效值
    拖拽写入的是"用户偏好"，但偏好不能无条件执行：窗口收到 1100 时，260 + 360
    仍会硬占 620，正文栏只剩 460 出头，一行不足 30 个汉字，且再窄一点就抖动。
    所以这里把偏好值过一道「可用空间」约束，得出一组有效宽度交给 CSS。
@@ -754,7 +684,6 @@ function onViewportResize() {
 /**
  * 两栏的有效宽度
  *
- * @returns `{ feed, article }`，单位 px，均已落在各自 min/max 区间内，
  *          且在窗口过窄时按「先订阅栏、后列表栏」的顺序让位
  */
 const colWidths = computed(() => {
@@ -777,8 +706,6 @@ const colWidths = computed(() => {
  * 这里只做夹紧，不做空间让位。参考栏「该不该出现」由 ContentColumn 按**正文栏
  * 自身宽度**判定（见那里的 railShown）——它手上是真实可用宽度，比在这里再排一套
  * 压缩顺序准；而一旦判定通过，让位额度就是用户拖出来的这个值，不需要第二套规则。
- *
- * @returns 落在 [RAIL_W_MIN, RAIL_W_MAX] 内的宽度，单位 px
  */
 const railW = computed(() => Math.min(RAIL_W_MAX, Math.max(RAIL_W_MIN, uiStore.railWidth)))
 
@@ -802,8 +729,6 @@ let resizeStart: {
 
 /**
  * 按下分隔条开始拖拽：记录起始位置并挂载全局鼠标监听
- * @param key - 被调整宽度的栏：'feed' = 订阅栏，'article' = 文章列表栏
- * @param e - 鼠标按下事件
  */
 function startResize(key: 'feed' | 'article', e: MouseEvent) {
   // preventDefault：阻断 WebView 在拖拽起点触发的原生文本选择，避免光标闪变成 I-beam
@@ -824,7 +749,6 @@ function startResize(key: 'feed' | 'article', e: MouseEvent) {
 
 /**
  * 拖拽过程中实时计算新列宽并写入 store（带最小/最大约束，避免栏过窄或过宽）
- * @param e - 鼠标移动事件
  */
 function onResizeMove(e: MouseEvent) {
   if (!resizeStart) return
@@ -854,15 +778,13 @@ function onResizeEnd() {
  *
  * 拖拽只有单向动作没有回退路径：把栏拖窄之后想还原，只能靠手感拖回原位。
  * 双击复位是这类分隔条的通行的第二操作，成本一行，省掉"差 3px 反复微调"。
- *
- * @param key - 'feed' = 订阅栏，'article' = 文章列表栏
  */
 function resetColWidth(key: 'feed' | 'article') {
   if (key === 'feed') uiStore.setFeedColWidth(FEED_W_DEFAULT)
   else uiStore.setArticleColWidth(ARTICLE_W_DEFAULT)
 }
 
-// ─── 右键菜单：全局接管原生菜单 ─────────────────────────────────────────────
+// ─── 右键菜单：全局接管原生菜单
 //
 // WebView 自带的右键菜单（后退 / 前进 / 重新加载 / 检查元素）不受页面控制，
 // 只能在 document 上显式拦。三条规则：
@@ -871,12 +793,6 @@ function resetColWidth(key: 'feed' | 'article') {
 // 3. 其余区域只吞掉原生菜单，不弹任何东西——没有对象时能弹的只剩全局命令，
 //    而全局命令已经有命令面板。
 
-/**
- * document 上的右键拦截
- *
- * @param e - contextmenu 事件
- * @returns 无返回值
- */
 function onGlobalContextMenu(e: MouseEvent): void {
   if (e.defaultPrevented) return
   e.preventDefault()
@@ -895,9 +811,6 @@ function onGlobalContextMenu(e: MouseEvent): void {
  * 只处理输入区——列表行各自实现了键盘入口（订阅源行、论点行等），
  * 在 document 上再兜一层会与它们的处理重复；而输入区此前没有任何右键入口，
  * 键盘用户在那里连粘贴都够不到。
- *
- * @param e - keydown 事件
- * @returns 无返回值
  */
 function onGlobalMenuKey(e: KeyboardEvent): void {
   const isMenuKey = e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')
@@ -939,7 +852,6 @@ onMounted(async () => {
   startWorkbenchRefresh()
 })
 
-/** 组件卸载时移除全局事件监听，避免泄漏 */
 onUnmounted(() => {
   stopWorkbenchRefresh()
   document.removeEventListener('contextmenu', onGlobalContextMenu)

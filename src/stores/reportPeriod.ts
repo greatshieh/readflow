@@ -3,18 +3,18 @@
  *
  * # 职责
  * 承载「周期报告」（日报 / 周报 / 月报）的全部前端状态与后端调用：
- * - 报告页签内的**分段**（周期报告 / 研究报告）——放在 store 而不是组件里，
+ * - 报告页签内的分段（周期报告 / 研究报告）——放在 store 而不是组件里，
  *   因为分段控件由外壳 `ResearchWorkbench` 渲染（它必须位于 `.m-body` 之外，
  *   否则会与内容区争同一个滚动容器），而内容由页签组件渲染，两者要共享同一份真源；
  * - 当前浏览器周期（粒度 / 口径 / 锚点日期）与列表、阅读中的报告；
  * - 生成流程（进度、取消、失败原因）；
- * - **报告这一侧的"回到原处"**：`pendingRestore` 位置快照 + `focusReport` 打开落点。
+ * - 报告这一侧的"回到原处"：`pendingRestore` 位置快照 + `focusReport` 打开落点。
  *
  * # 来源记录的归属已经搬走（本次改造）
  * 「从哪跳进原文的、栏上写什么」原本也在这里（旧的来源上下文一节）。现在五种来源
  * （报告 / 时间线 / 论点 / 覆盖 / 实体）共用一条栏，那份快照与 `kind` 强相关，
  * 留在报告域会变成"报告的字段 + 四个别人的字段"混装。所以栏的数据搬到
- * `stores/originTrail.ts`；**报告域的这套位置恢复机制原样保留**，只是入口从
+ * `stores/originTrail.ts`；报告域的这套位置恢复机制原样保留，只是入口从
  * "自己读来源快照"变成"由 `originTrail` 把快照递进来"（见 `prepareReportReturn`）。
  *
  * # 边界
@@ -80,7 +80,6 @@ interface PeriodFollowup {
   tracked: boolean
 }
 
-/** 阅读页载荷 */
 export interface PeriodDetail {
   summary: PeriodSummary
   markdown: string
@@ -94,26 +93,20 @@ export interface PeriodDetail {
  *
  * 未知值按日报处理：旧实现里"日"分支是 `return ...日报` 的兜底分支，
  * 收口一次能让下面两个函数对同一个输入给出一致的类别词。
- *
- * @param kind - 后端 `PeriodSummary.kind`（字符串）
- * @returns 三档之一
  */
 function normalizePeriodKind(kind: string): PeriodKind {
   return kind === 'weekly' ? 'weekly' : kind === 'monthly' ? 'monthly' : 'daily'
 }
 
 /**
- * 期号的**跨度部分**（不含类别词）
+ * 期号的跨度部分（不含类别词）
  *
  * # 为什么要把它单独拆出来
- * 上下文栏的主文案是「跨度 + 类别词 + 描述」三段，窄栏时**先弃跨度、保类别词**：
+ * 上下文栏的主文案是「跨度 + 类别词 + 描述」三段，窄栏时先弃跨度、保类别词：
  * 「10.26 – 11.01 周报」被压窄时，用户必须还能看出这是周报。
  * 若把类别词拼在跨度里、再靠字符串切割拆开，任何一次格式调整（换分隔符、
  * 改月份写法）都会让切割悄悄失效，且没有编译错误兜底。
  *
- * @param kind - 周期粒度（`PeriodSummary.kind` 原样传入，后端是字符串）
- * @param periodStart - 该期起点（ISO 字符串；按**本地时区**取日期，不做 UTC 换算）
- * @returns 日报「10月30日」/ 周报「10.26 – 11.01」/ 月报「2026年10月」；
  *          日期无法解析时返回空串（调用方据此只显示类别词）
  */
 export function compactPeriodSpan(kind: string, periodStart: string): string {
@@ -140,7 +133,7 @@ type FocusReportFailure = 'missing' | 'list'
  * `focusReport` 抛出的错误（带可判定的类别）
  *
  * # 为什么要有类型，而不是让调用方比字符串
- * 调用方（`ResearchWorkbench`）要按失败类别分流：报告**真的**不存在才允许把来源上下文
+ * 调用方（`ResearchWorkbench`）要按失败类别分流：报告真的不存在才允许把来源上下文
  * 转成终态 `stale`；列表加载失败这类临时故障绝不能标死（标死等于"失败即失联"，
  * 正是本次改造要消掉的病）。文案会改、类别不会，所以用 `kind` 而不是 `message` 判定。
  */
@@ -148,10 +141,6 @@ export class FocusReportError extends Error {
   /** 失败类别：`missing` = 报告已不存在；`list` = 列表加载失败（临时故障） */
   readonly kind: FocusReportFailure
 
-  /**
-   * @param kind - 失败类别
-   * @param message - 面向用户的文案（会被直接 toast 出来）
-   */
   constructor(kind: FocusReportFailure, message: string) {
     super(message)
     this.name = 'FocusReportError'
@@ -162,7 +151,6 @@ export class FocusReportError extends Error {
 /** 生成阶段（与后端 `report:progress` 的 stage 取值对应） */
 type GenStage = 'collect' | 'cluster' | 'compose' | 'sources'
 
-/** 阶段中文文案 */
 const STAGE_LABELS: Record<GenStage, string> = {
   collect: '收集窗口内文章',
   cluster: '归并主题',
@@ -174,23 +162,17 @@ const STAGE_LABELS: Record<GenStage, string> = {
 const STAGE_ORDER: GenStage[] = ['collect', 'cluster', 'compose', 'sources']
 
 export const useReportPeriodStore = defineStore('reportPeriod', () => {
-  // ─── 页签内分段 ────────────────────────────────────────────────────────────
+  // ─── 页签内分段
 
   /** 报告页签内的分段：`period` = 周期报告（默认）；`research` = 原来的研究报告 */
   const segment = ref<'period' | 'research'>('period')
 
-  /**
-   * 切到指定分段
-   *
-   * @param next - 目标分段
-   */
   function setSegment(next: 'period' | 'research') {
     segment.value = next
   }
 
-  // ─── 浏览周期 ──────────────────────────────────────────────────────────────
+  // ─── 浏览周期
 
-  /** 当前粒度 */
   const kind = ref<PeriodKind>('daily')
 
   /** 当前窗口口径 */
@@ -203,7 +185,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   const customStart = ref('')
   const customEnd = ref('')
 
-  /** 当前窗口的展示标签 */
   const windowLabel = computed(() =>
     windowMode.value === 'natural'
       ? periodLabel(kind.value, anchor.value)
@@ -220,10 +201,8 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   /**
    * 当前窗口的实际起止时间戳（RFC3339）
    *
-   * 自定义区间按**本地日**解释：`start` 取当天 00:00，`end` 取次日 00:00（排他）。
+   * 自定义区间按本地日解释：`start` 取当天 00:00，`end` 取次日 00:00（排他）。
    * 这里不用 `toISOString().slice(0,10)` 拼日期——那是 UTC 日期，东八区会差一天。
-   *
-   * @returns `{ start, end }` 字符串；自定义区间没填全时返回 null
    */
   function currentRange(): { start: string; end: string } | null {
     if (windowMode.value === 'natural') {
@@ -240,11 +219,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
     return { start: start.toISOString(), end: end.toISOString() }
   }
 
-  /**
-   * 翻页
-   *
-   * @param delta - 翻几期（负数为向前）
-   */
   function shift(delta: number) {
     if (windowMode.value !== 'natural') return
     anchor.value = shiftPeriod(kind.value, anchor.value, delta)
@@ -256,8 +230,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    *
    * 切粒度时把锚点重置回"当前期"：从月报切回日报时若保留上个月的锚点，
    * 用户会看到 30 天前的日报，与"切粒度"的意图不符。
-   *
-   * @param next - 目标粒度
    */
   function setKind(next: PeriodKind) {
     kind.value = next
@@ -267,28 +239,18 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
 
   /**
    * 切换窗口口径
-   *
-   * @param next - natural / custom
    */
   function setWindowMode(next: WindowMode) {
     windowMode.value = next
     void refresh()
   }
 
-  // ─── 列表 ──────────────────────────────────────────────────────────────────
+  // ─── 列表
 
-  /** 当前粒度的报告列表 */
   const list = ref<PeriodSummary[]>([])
-  /** 列表加载中 */
   const listLoading = ref(false)
-  /** 列表错误 */
   const listError = ref('')
 
-  /**
-   * 拉取列表
-   *
-   * @throws 不向外抛出：错误写入 `listError`
-   */
   async function loadList(): Promise<void> {
     listLoading.value = true
     listError.value = ''
@@ -349,18 +311,12 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
     )
   })
 
-  // ─── 阅读 ──────────────────────────────────────────────────────────────────
+  // ─── 阅读
 
   /** 正在阅读的报告（null = 在列表/空态） */
   const detail = ref<PeriodDetail | null>(null)
-  /** 阅读页加载中 */
   const detailLoading = ref(false)
 
-  /**
-   * 打开一份报告
-   *
-   * @param id - 报告 ID
-   */
   async function openReport(id: number): Promise<void> {
     detailLoading.value = true
     try {
@@ -388,9 +344,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    *
    * 就地更新 `detail.followups` 里的这一条，不整份重拉：
    * 重拉会让阅读区滚动位置跳动，而用户此刻正停在跟进段落上。
-   *
-   * @param followupId - `report_followups` 行 ID
-   * @returns 实体 ID
    */
   async function trackFollowup(followupId: number): Promise<number> {
     const entityId = await invoke<number>('report_followup_track', { followupId })
@@ -405,12 +358,10 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   /**
    * 删除一份报告
    *
-   * 若删掉的正是某条来源指向的报告：这里**不做任何来源处理**——来源记录的
+   * 若删掉的正是某条来源指向的报告：这里不做任何来源处理——来源记录的
    * "转失效态"由调用方（`PeriodReports` 的删除分支）调 `originTrail.markStaleIfReport`
    * 完成。放在这里会把报告域与来源域绑成一个环（两者互相 import store），
    * 而删除成功后的提示与界面刷新本来就发生在组件层。
-   *
-   * @param id - 报告 ID
    */
   async function removeReport(id: number): Promise<void> {
     await invoke('report_period_delete', { id })
@@ -418,11 +369,10 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
     if (detail.value?.summary.id === id) detail.value = null
   }
 
-  // ─── 生成 ──────────────────────────────────────────────────────────────────
+  // ─── 生成
 
   /** 生成中（阻塞态：期间工作台不可关闭，见 §4.5） */
   const generating = ref(false)
-  /** 当前阶段 */
   const stage = ref<GenStage>('collect')
   /** 阶段内已完成 / 总数（0 表示不确定） */
   const stageDone = ref(0)
@@ -432,7 +382,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   /** 本次生成的请求 ID（取消键） */
   let genRequestId = ''
 
-  /** 阶段文案 */
   const stageLabel = computed(() => STAGE_LABELS[stage.value])
   /** 进度百分比（阶段数为主、阶段内计数为辅） */
   const progressPercent = computed(() => {
@@ -478,13 +427,9 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    * 成功后直接打开新报告（不要用户再点一次列表）。
    *
    * # 为什么默认不重跑
-   * 同一期的报告是**定稿**：早上生成的那份，晚上再打开必须还是那份。后端命中
+   * 同一期的报告是定稿：早上生成的那份，晚上再打开必须还是那份。后端命中
    * `status='ready'` 时会直接返回已有 ID，不调模型。要覆盖必须走 `force`
    * （UI 上就是「重新生成」＋确认框那条路径）。
-   *
-   * @param force - 忽略已定稿的同期报告，重新归纳并覆盖
-   * @returns 生成的报告 ID
-   * @throws 窗口非法、无文章、AI 未配置或模型失败时抛出；错误同时写入 `genError`
    */
   async function generate(force = false): Promise<number> {
     const range = currentRange()
@@ -533,13 +478,13 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
     })
   }
 
-  // ─── 返回报告的落点 ───────────────────────────────────────────────────────
+  // ─── 返回报告的落点
   //
   // # 生命周期：先回退，送达成功才回收
   //
   // 旧实现是「先清再试」：栏的返回按钮先清上下文再 `requestOpen()`，一次失败就永久
   // 失去入口（票在上车之前就被收走了）。现在顺序反过来——返回动作只写 `pendingRestore`
-  // 并派发打开意图，**它自己绝不清任何记录**；清除发生在 `ResearchWorkbench` 里
+  // 并派发打开意图，它自己绝不清任何记录；清除发生在 `ResearchWorkbench` 里
   // `await focusReport()` 之后的成功分支，语义是"送达即回收"。
   //
   // # 来源记录的清除规则已搬到 `originTrail`
@@ -555,7 +500,7 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    * # 为什么位置恢复的唯一数据源是它，而不是来源记录
    * 来源记录的清除发生在"送达之后"，位置恢复也发生在"送达之后"，两者有先后竞争：
    * 若恢复逻辑从来源记录取 `scrollTop`，记录先被清就拿到 null，表现为
-   * **"回来了但位置丢了"**——比原问题（回不去）更难查。
+   * "回来了但位置丢了"——比原问题（回不去）更难查。
    * 所以职责切干净：来源记录只管栏的显隐与文案，位置只走这里。
    */
   const pendingRestore = ref<{ refNo: number | null; scrollTop: number } | null>(null)
@@ -563,12 +508,9 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
   /**
    * 准备一次"回到报告"：把位置快照交给报告域
    *
-   * 由 `originTrail.back()` 在派发打开意图**之前**调用。参数化而不是让来源域直接写
+   * 由 `originTrail.back()` 在派发打开意图之前调用。参数化而不是让来源域直接写
    * `pendingRestore`：这份快照的生命周期（何时消费、消费不掉怎么办）只有报告域清楚，
    * 外部写入等于把内部时序契约公开出去。
-   *
-   * @param refNo - 离开时点的那条引用编号（null = 不是从引用跳出去的）
-   * @param scrollTop - 离开时 `.rd-doc-wrap` 的滚动量
    */
   function prepareReportReturn(refNo: number | null, scrollTop: number) {
     pendingRestore.value = { refNo, scrollTop }
@@ -580,8 +522,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    * 工作台可能没显示，这里只登记意图并派发与「研究工作台」同一个 window 事件，
    * 由 `App.vue` 的 `open-research` 回调把主屏切到 research 视图、
    * `ResearchWorkbench` 负责切到报告页签并读这份。
-   *
-   * @param id - 报告 ID
    */
   function requestOpen(id: number) {
     pendingOpenId.value = id
@@ -598,8 +538,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
 
   /**
    * 消费一次待恢复位置（读后立即清空，避免下一次打开报告时被重复应用）
-   *
-   * @returns `{ refNo, scrollTop }`；没有待恢复内容时为 null
    */
   function consumeRestore(): { refNo: number | null; scrollTop: number } | null {
     const snapshot = pendingRestore.value
@@ -611,7 +549,7 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    * 打开报告页签并定位到指定报告（供外壳在进入工作台后调用）
    *
    * # 回退 vs 重放
-   * 工作台里**已经是这份报告**时直接短路：只把浏览周期对齐，然后返回。
+   * 工作台里已经是这份报告时直接短路：只把浏览周期对齐，然后返回。
    * 不 `loadList()`、不 `openReport()`（即不重发 `report_period_get`）——
    * "回退"是回到我刚才停的地方，"重放"是重新拉一遍，后者既慢又会让位置与
    * 会话感丢失（DESIGN §4.3 第 2 步）。
@@ -621,8 +559,6 @@ export const useReportPeriodStore = defineStore('reportPeriod', () => {
    * 用户再点一次就好；后者才是终态。调用方据此决定要不要把来源上下文标成 `stale`
    * （终态只有 ✕ 能收），所以这里抛带 `kind` 的 {@link FocusReportError}。
    *
-   * @param id - 报告 ID
-   * @throws {FocusReportError} `kind === 'list'` 表示列表加载失败（可重试）；
    *         `kind === 'missing'` 表示列表正常但没有这一份（降级重放也救不回来）
    */
   async function focusReport(id: number): Promise<void> {

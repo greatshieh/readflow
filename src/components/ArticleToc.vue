@@ -44,7 +44,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TocItem } from '@/utils/articleToc'
 
 const props = defineProps<{
-  /** 目录条目，由父组件从已渲染的正文 DOM 中提取 */
   items: TocItem[]
   /** 正文滚动容器：既是观察器的 root，也是跳转的滚动目标 */
   scrollEl: HTMLElement | null
@@ -52,13 +51,11 @@ const props = defineProps<{
 
 /** 点击跳转后锁住高亮的时长（毫秒）：需覆盖平滑滚动，否则高亮会来回跳 */
 const SCROLL_LOCK_MS = 600
-/** 跳转落点距容器顶部的留白，避免标题紧贴上沿 */
 const SCROLL_OFFSET = 8
 /** 探测带高度占比：只有落在容器顶部这条带里的标题才算「当前章节」 */
 const BAND_BOTTOM_MARGIN = '-58%'
 
 const listRef = ref<HTMLElement | null>(null)
-/** 当前高亮的条目下标 */
 const activeIndex = ref(0)
 
 /** 缩进基准取文章内最浅的层级：有的文章直接从 h2 起，从 1 起算会凭空多缩一级 */
@@ -71,11 +68,6 @@ const states = new Map<Element, 'passed' | 'band' | 'below'>()
 let observer: IntersectionObserver | null = null
 let lockTimer: ReturnType<typeof setTimeout> | undefined
 
-/**
- * 当前是否处于「减弱动效」偏好下
- *
- * @returns true 表示应跳转即时完成、不做平滑滚动
- */
 function reducedMotion(): boolean {
   return (
     typeof window.matchMedia === 'function' &&
@@ -127,17 +119,11 @@ function start(): void {
   observer = io
 }
 
-/** 断开观察器并释放引用 */
 function stop(): void {
   observer?.disconnect()
   observer = null
 }
 
-/**
- * 跳转到第 `i` 条
- *
- * @param i - 目录条目下标；越界或容器缺失时为空操作
- */
 function goTo(i: number): void {
   const item = props.items[i]
   const container = props.scrollEl

@@ -146,7 +146,7 @@
  *
  * # 为什么复用现有的 `articles_search` 而不加新命令
  * 后端那条命令已经是 FTS5 全文检索（标题 / 正文 / 摘要，含中文短查询的 LIKE 回退），
- * 与面板需求完全重合。**不新增任何 Rust 命令**，也因此无需改动 `lib.rs` 的
+ * 与面板需求完全重合。不新增任何 Rust 命令，也因此无需改动 `lib.rs` 的
  * 命令清单与模块文档。
  *
  * # 标题 / 全文两段式检索
@@ -155,10 +155,10 @@
  * 一个都没有才退到全文（宁多勿缺）。右上角的模式标签如实标注当前处于哪一段。
  *
  * # 跳转后的三步顺序（顺序错一步就定位不到）
- * 1. **切订阅源** —— 不切的话两栏都停在当前范围，目标条目根本不在列表里；
- * 2. **等列表就绪** —— 切源触发 ArticleColumn 经 scopeKey watch 异步重载，
+ * 1. 切订阅源 —— 不切的话两栏都停在当前范围，目标条目根本不在列表里；
+ * 2. 等列表就绪 —— 切源触发 ArticleColumn 经 scopeKey watch 异步重载，
  *    `nextTick` 只覆盖 Vue 渲染、覆盖不到后端往返，故用 rAF 轮询等元素进 DOM；
- * 3. **交给 `navigateToArticle`** —— 切范围与定位都收在那条编排里，事件派发放在最后：事件早于选中态更新的话，
+ * 3. 交给 `navigateToArticle` —— 切范围与定位都收在那条编排里，事件派发放在最后：事件早于选中态更新的话，
  *    两栏量到的还是旧位置，胶囊停在原地不动。
  *
  * 定位用事件而非直接跨组件调 ref，是让两栏各自在 nextTick 后处理
@@ -226,7 +226,6 @@ interface PaletteHits {
   reports: ReportHit[]
 }
 
-/** 面板是否打开 */
 const open = ref(false)
 /** 输入框内容（v-model） */
 const keyword = ref('')
@@ -255,15 +254,12 @@ const keyword = ref('')
  *   故此处的"模块级"与"实例级"等价。）
  */
 let lastKeyword = ''
-/** 检索结果 */
 const results = ref<PalItem[]>([])
-/** 当前高亮项下标 */
 const index = ref(0)
 /** 是否正在检索：用于区分"没有结果"与"还没查完" */
 const loading = ref(false)
 /** 当前处于标题检索还是全文检索（决定右上角标签） */
 const mode = ref<'title' | 'full'>('title')
-/** 输入框 DOM，唤起时聚焦 */
 const inputRef = ref<HTMLInputElement | null>(null)
 /**
  * 结果滚动容器 DOM
@@ -329,7 +325,7 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined
  * 顶掉再闪回来**——比多查一次更难接受。故程序化回填时必须屏蔽这一次触发。
  *
  * # 为什么只在"值确实要变且要沿用旧词"时置位
- * 值没变时 watch 根本不会触发，标记会留下来吞掉用户之后的**第一次真实击键**
+ * 值没变时 watch 根本不会触发，标记会留下来吞掉用户之后的第一次真实击键
  * （那次击键就搜不出东西了）。故严格限定置位条件，让标记必定被本次回填消费掉。
  *
  * # 为什么空词路径不屏蔽
@@ -369,7 +365,7 @@ watch(results, async () => {
  * 一次性搜索框用完就丢是合理的，多结果浏览工具丢掉上下文则是纯粹的摩擦。
  * 故改为沿用 `lastKeyword`，让面板回到"随时回到刚才那次检索"的工具形态。
  *
- * 注意这只改**起点**，不改**结果**：结果仍然每次现搜（见 lastKeyword 的注释），
+ * 注意这只改起点，不改结果：结果仍然每次现搜（见 lastKeyword 的注释），
  * 因此不存在"面板里挂着过期的检索快照"这种问题。
  *
  * # 为什么要 select() 全选而不是只 focus()
@@ -385,8 +381,6 @@ watch(results, async () => {
  * # 为什么先置 loading 再开面板
  * results 已清空而检索尚未发起，这一帧若不置 loading 会闪出"没有匹配…"——
  * 那是在说谎（真相是"还没查"）。loading 先置位、骨架先出现，结果回来再替换。
- *
- * @returns 无返回值；副作用为置位 open、回填关键词、按需重跑检索、选中或聚焦输入框
  */
 async function show() {
   const q = lastKeyword
@@ -407,7 +401,7 @@ async function show() {
     //   · focus() 只定位光标、不选中文本，全选仍要靠 select()。
     // 同帧连续调用，不引入时延，"唤起即可打字"的手感不受影响。
     //
-    // 为什么要显式补 focus()：它把「不保证」变成「保证」，从而**不依赖引擎实现细节**
+    // 为什么要显式补 focus()：它把「不保证」变成「保证」，从而不依赖引擎实现细节
     // （本项目三端分别是 WebKitGTK / WKWebView / WebView2，出自不同引擎团队）。
     // 附带收益是让两个分支对称——空词分支本就调 focus()，原先沿用分支不调，本身就不一致。
     //
@@ -431,7 +425,6 @@ async function show() {
   }
 }
 
-/** 关闭命令面板 */
 function close() {
   open.value = false
 }
@@ -440,10 +433,8 @@ function close() {
  * 打开快捷键一览
  *
  * 弹窗由 `App.vue` 持有，故走 window 事件（与 `open-settings` 同构）。
- * **必须先关本面板**：两层浮层都在 body 下，命令面板的 z-index 更高，
+ * 必须先关本面板：两层浮层都在 body 下，命令面板的 z-index 更高，
  * 不关会盖住帮助弹窗的遮罩，看起来像点了没反应。
- *
- * @returns 无返回值
  */
 function openShortcuts() {
   close()
@@ -455,7 +446,7 @@ function openShortcuts() {
  *
  * 与 {@link openShortcuts} 同构：走既有的 `open-research` 窗口事件，
  * 由 `App.vue` 把主屏切到研究工作台（无需新增接线）。
- * 同样**必须先关本面板**——两者的浮层都在 body 下，工作台是整屏视图，本面板不关会
+ * 同样必须先关本面板——两者的浮层都在 body 下，工作台是整屏视图，本面板不关会
  * 一直盖在上面，看着像"点了没反应"。
  *
  * # 为什么放底栏，而不是塞进结果列表
@@ -465,8 +456,6 @@ function openShortcuts() {
  *
  * 补这个入口是为了降低"误关之后重新打开"的成本：DESIGN §4.6.2 把
  * `Ctrl/⌘K → 打开研究工作台` 列为建议后续补的入口，此前一直缺。
- *
- * @returns 无返回值
  */
 function openResearch() {
   close()
@@ -476,13 +465,11 @@ function openResearch() {
 /**
  * 打开研究助手抽屉
  *
- * 与 {@link openResearch} 一样**必须先关本面板**：抽屉的 z-index 低于命令面板，
+ * 与 {@link openResearch} 一样必须先关本面板：抽屉的 z-index 低于命令面板，
  * 不关会被面板盖住，交互上表现为"点了没反应"。
  *
  * 抽屉的开合状态归 `useAgentStore` 所有（标题栏那枚按钮也读写同一份），
  * 所以这里直接改 store，不像工作台那样需要 window 事件转发。
- *
- * @returns 无返回值
  */
 function openAgent() {
   close()
@@ -500,8 +487,6 @@ function openAgent() {
  *
  * 走 `requestThesisOpen(null, 'watch')` 这条既有通道：它本来就负责
  * "打开工作台并落到指定位置"，不新造一个 window 事件。
- *
- * @returns 无返回值
  */
 function openWatch() {
   close()
@@ -514,9 +499,6 @@ function openWatch() {
  *
  * 两段式：先按标题子串过滤本地列表（订阅源文章的标题较短，前端过滤足够快、
  * 无需往返）；标题无命中才走后端 `articles_search` 做全文检索。
- *
- * @param q - 已 trim 的关键词
- * @returns 无返回值；结果写入 results / mode / index
  */
 async function runSearch(q: string) {
   if (!q) {
@@ -529,12 +511,12 @@ async function runSearch(q: string) {
   //
   // # 为什么复位必须放在入口，而不是每条分支各自记得清
   // 下面有三条出口（标题早退 / 全文 try / 全文 catch），原先只有走完整 invoke 的
-  // 那条能被 `finally` 兜住。标题命中是**同步早退**——早于本轮把 loading 置 true 的
+  // 那条能被 `finally` 兜住。标题命中是同步早退——早于本轮把 loading 置 true 的
   // 任何一次 await，于是"沿用上次关键词唤起"（show() 先置 loading=true 再调本函数）
   // 碰上标题命中时，loading 永久为 true，模板 `v-if="loading"` 会把骨架屏
   // 永久留在结果列表上——恰好废掉本次需求的核心承诺。
   //
-  // 收口到入口后不变式变得可读：**loading 为 true 当且仅当本轮有 invoke 在途**。
+  // 收口到入口后不变式变得可读：loading 为 true 当且仅当本轮有 invoke 在途。
   // 入口清零保证任何"不发请求就返回"的出口都自动收尾；真正要发请求前再置回 true。
   loading.value = false
   const lower = q.toLowerCase()
@@ -547,7 +529,7 @@ async function runSearch(q: string) {
     results.value = titleHits.slice(0, LIMIT).map(articleItem)
     mode.value = 'title'
     index.value = 0
-    // 笔记命中异步补在后面，**不阻塞**标题结果：标题命中是同步可得的，
+    // 笔记命中异步补在后面，不阻塞标题结果：标题命中是同步可得的，
     // 为一次额外往返把整列压住会让面板看起来变慢了。
     // 这里确实有一次 invoke 在途而 loading 仍为 false——与"loading ⟺ 有请求在途"
     // 的旧不变式不同，是有意的：已有结果可看时，骨架屏比结果本身更碍事。
@@ -581,12 +563,6 @@ async function runSearch(q: string) {
   }
 }
 
-/**
- * 把文章包成结果行
- *
- * @param article - 文章
- * @returns 带标签的结果行
- */
 function articleItem(article: Article): PalItem {
   return { kind: 'article', article }
 }
@@ -595,16 +571,12 @@ function articleItem(article: Article): PalItem {
  * 检索用户自己写的东西（高亮 / 论点 / 证据快照）
  *
  * # 为什么失败只记日志不抛
- * 面板是高频入口，一次笔记检索失败不该把**已经拿到的文章结果**一起清掉。
+ * 面板是高频入口，一次笔记检索失败不该把已经拿到的文章结果一起清掉。
  * 返回空数组＝"这一类没命中"，用户仍能正常找文章。
  *
  * # 为什么带 seq 而不是让调用方判断
  * 序号校验必须发生在这里：`await` 回来时调用方可能已被新的检索覆盖，
  * 而"把过期的笔记拼到新结果后面"比"少几条结果"难查得多。
- *
- * @param q - 已 trim 的关键词
- * @param seq - 本轮请求序号
- * @returns 笔记结果行（过期或失败时为空数组）
  */
 async function fetchNoteItems(q: string, seq: number): Promise<PalItem[]> {
   try {
@@ -622,10 +594,6 @@ async function fetchNoteItems(q: string, seq: number): Promise<PalItem[]> {
  *
  * 与 [`fetchNoteItems`] 同一套失败策略：失败只记日志、返回空数组，
  * 不清掉已经拿到的文章结果。
- *
- * @param q - 已 trim 的关键词
- * @param seq - 本轮请求序号
- * @returns 事件在前、报告在后的结果行（过期或失败时为空数组）
  */
 async function fetchExtraItems(q: string, seq: number): Promise<PalItem[]> {
   try {
@@ -649,10 +617,6 @@ async function fetchExtraItems(q: string, seq: number): Promise<PalItem[]> {
  *
  * 笔记与事件 / 报告并行发：两类互不依赖，串行只是把延迟相加。
  * 序号校验在各条内部完成，过期的结果不会拼到新结果后面。
- *
- * @param q - 已 trim 的关键词
- * @param seq - 本轮请求序号
- * @returns 笔记 → 事件 → 报告 顺序的结果行
  */
 async function fetchTailItems(q: string, seq: number): Promise<PalItem[]> {
   const [notes, extras] = await Promise.all([fetchNoteItems(q, seq), fetchExtraItems(q, seq)])
@@ -674,9 +638,6 @@ function noteKindLabel(kind: NoteHit['kind']): string {
  * - 判断：它挂在哪个标的下（实体名）；
  * - 高亮 / 证据：它被挂在哪条判断下——这正是 ROADMAP 要求的
  *   "每条结果标注被挂在哪个论点下"。
- *
- * @param n - 笔记命中
- * @returns 一行说明文字
  */
 function noteSub(n: NoteHit): string {
   if (n.kind === 'thesis') return n.meta || '判断'
@@ -699,9 +660,6 @@ const EVENT_TYPE_LABELS: Record<string, string> = (() => {
  *
  * 顺序是「哪个标的 · 哪天 · 什么类型」：先看标的（是不是我盯的那家），
  * 再看时间（新不新），类型放最后。
- *
- * @param e - 事件命中
- * @returns 一行说明文字
  */
 function eventSub(e: EventHit): string {
   const parts = [e.entity || '未标实体', e.eventDate || '日期未知']
@@ -710,7 +668,6 @@ function eventSub(e: EventHit): string {
   return parts.join(' · ')
 }
 
-/** 报告粒度 → 中文 */
 const REPORT_KIND_LABELS: Record<string, string> = {
   daily: '日报',
   weekly: '周报',
@@ -722,9 +679,6 @@ const REPORT_KIND_LABELS: Record<string, string> = {
  *
  * 有一句话结论就用它——那是判断"要不要点开"最快的信息；没有才退到
  * 「粒度 · 起始日期」。
- *
- * @param r - 报告命中
- * @returns 一行说明文字
  */
 function reportSub(r: ReportHit): string {
   const lead = r.lead.trim()
@@ -737,10 +691,6 @@ function reportSub(r: ReportHit): string {
  *
  * 文章与笔记的 ID 空间各自独立，直接拼在一起会让 `a-12` 与 `n-12` 撞——
  * 用类型前缀分开，避免上一轮的行被复用成另一种类型（hover 高亮会串）。
- *
- * @param item - 结果行
- * @param i - 下标（仅在高亮/证据同 ID 重复时兜底）
- * @returns 唯一 key
  */
 function rowKey(item: PalItem, i: number): string {
   switch (item.kind) {
@@ -782,14 +732,12 @@ watch(keyword, (v) => {
  * 表现就是"按了方向键没反应"。必须显式滚。
  *
  * # 为什么不用 scrollIntoView()
- * 它会连带滚动**所有**可滚动祖先，容器外若还有可滚层就会把整块界面一起挪。
+ * 它会连带滚动所有可滚动祖先，容器外若还有可滚层就会把整块界面一起挪。
  * 项目里 SelectCapsule 已因同样理由禁用过，这里保持一致：直接写容器 scrollTop，
  * 把影响范围锁死在结果区内。
  *
  * # 上下各留 8px 余量
  * 差一两像素也别滚，否则贴边的行会让列表频繁小幅抖动。
- *
- * @returns 无返回值；副作用为按需改写结果容器的 scrollTop
  */
 function ensureVisible() {
   const box = listRef.value
@@ -812,12 +760,12 @@ function ensureVisible() {
  *
  * # 为什么需要
  * 结果行上挂着 `@mouseenter`，鼠标移进某行就把高亮改到那行。但 mouseenter
- * 不只由"鼠标移动"触发，**元素移动到鼠标底下**同样触发。于是按方向键 → 列表滚动
+ * 不只由"鼠标移动"触发，元素移动到鼠标底下同样触发。于是按方向键 → 列表滚动
  * → 鼠标没动、下方却换了一行 → 补发 mouseenter → 高亮被拽回鼠标那一行，
  * 键盘就走不动了。换结果集时列表重排，同理。
  *
  * # 何时解锁
- * 只在鼠标发生**真实位移**时解除。滚动会让 Chromium 合成 mousemove，但合成事件的
+ * 只在鼠标发生真实位移时解除。滚动会让 Chromium 合成 mousemove，但合成事件的
  * `movementX/Y` 恒为 0，据此过滤掉——否则滚动自己就把锁解开了。
  *
  * 非响应式：它只参与事件回调里的判断，不驱动渲染，用普通 let 即可。
@@ -828,21 +776,12 @@ let hoverLocked = false
  * 鼠标划过结果行时同步高亮
  *
  * 键盘导航挂起期间直接忽略，避免高亮在两种输入方式之间来回跳。
- *
- * @param i - 鼠标所在行的下标
- * @returns 无返回值
  */
 function onRowEnter(i: number) {
   if (hoverLocked) return
   index.value = i
 }
 
-/**
- * 鼠标在面板内移动 → 解除 hover 挂起
- *
- * @param e - 鼠标事件；用 movementX/Y 判定是否为真实位移
- * @returns 无返回值
- */
 function onMouseMove(e: MouseEvent) {
   // 位移为 0 说明是滚动合成的事件，不是用户真的动了鼠标
   if (e.movementX === 0 && e.movementY === 0) return
@@ -852,7 +791,7 @@ function onMouseMove(e: MouseEvent) {
 /**
  * 上下移动高亮项
  *
- * **不循环**：走到首项再按上、或走到末项再按下，都停在原地。此前用取模实现
+ * 不循环：走到首项再按上、或走到末项再按下，都停在原地。此前用取模实现
  * 环绕，结果是按到底部时高亮突然翻回第一项、列表整个滚回顶部，方向感和视线
  * 都断了。命令面板的结果集通常是"从上往下找"，到头即止比绕圈更符合预期。
  *
@@ -861,9 +800,6 @@ function onMouseMove(e: MouseEvent) {
  *
  * 移动后也必须滚一次：index 变了不代表那一行在视口里。
  * 等 nextTick 再量——高亮类的切换要等 Vue 渲染完，此刻 DOM 才是新的一行。
- *
- * @param d - 位移方向：1 下一项，-1 上一项
- * @returns 无返回值
  */
 async function move(d: number) {
   if (results.value.length === 0) return
@@ -882,21 +818,12 @@ async function move(d: number) {
   ensureVisible()
 }
 
-/**
- * 取某个订阅源的显示名
- *
- * @param feedId - 订阅源 ID
- * @returns 源名；查不到时退回 `Feed {id}`，保证不出现空白来源
- */
 function feedName(feedId: number): string {
   return feedsStore.feeds.find((f) => f.id === feedId)?.name ?? `Feed ${feedId}`
 }
 
 /**
  * 取某个订阅源的首字母（结果行左侧的小方块）
- *
- * @param feedId - 订阅源 ID
- * @returns 名称首字符；源名为空时返回 '?'
  */
 function feedInitial(feedId: number): string {
   const n = feedsStore.feeds.find((f) => f.id === feedId)?.name
@@ -908,9 +835,6 @@ function feedInitial(feedId: number): string {
  *
  * 复用订阅源自己的 icon：有图标就显示图标（与左侧列表一致），
  * 没有则退回首字母底色。不写死颜色——与 .feed-item-avatar 用同一套观感。
- *
- * @param feedId - 订阅源 ID
- * @returns CSSProperties；无图标时给出渐变底与内描边
  */
 function avStyle(feedId: number) {
   const icon = feedsStore.feeds.find((f) => f.id === feedId)?.icon
@@ -934,10 +858,6 @@ function esc(s: string): string {
  *
  * 先把整段文本转义，再按原串的命中位置切插 `<mark>`——顺序不能反：
  * 先插标签再转义会把标签本身也转义掉。
- *
- * @param text - 原始文本
- * @param q - 关键词（已 trim，空串表示不高亮）
- * @returns 带 `<mark>` 的安全 HTML 字符串
  */
 function mark(text: string, q: string): string {
   const safe = esc(text)
@@ -950,11 +870,8 @@ function mark(text: string, q: string): string {
 /**
  * 取结果行的摘要片段
  *
- * 优先取**命中位置前后**的一小段：用户判断"是不是这篇"靠的就是命中上下文，
+ * 优先取命中位置前后的一小段：用户判断"是不是这篇"靠的就是命中上下文，
  * 截开头很可能什么都没命中，等于没给信息。取不到（标题阶段）则用 summary 前段。
- *
- * @param a - 文章
- * @returns 摘要片段字符串
  */
 function snippet(a: Article): string {
   const src = a.summary || a.content || ''
@@ -971,8 +888,6 @@ function snippet(a: Article): string {
  * 由 `navigateToArticle` 切范围、写选中态触发正文渲染，最后派发 `reveal-in-list`
  * 让两栏的胶囊各自播一次定位脉冲。派发而非直接调 ref，是因为两栏可能
  * 尚未渲染出目标条目（首次展开某分组等），由它们在 nextTick 后自行处理更稳。
- *
- * @returns 无返回值；副作用为记下本次检索词、写 store、关闭面板、派发定位事件
  */
 async function jump() {
   const item = results.value[index.value]
@@ -1022,9 +937,6 @@ async function jump() {
  * 用 `e.key.toLowerCase()` 兼容不同键盘布局（有些布局下 K 的 key 需配合修饰键才可打出）。
  * 与 Tauri 的全局快捷键无关——那是系统级注册，而面板仅在窗口内可用，
  * 走 DOM 监听更简单，也避免多占一个系统快捷位。
- *
- * @param e - 键盘事件
- * @returns 无返回值
  */
 function onKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1041,7 +953,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* ── 遮罩：压暗 + 降饱和 + 轻模糊，让整窗退到面板之后 ────────────── */
+/* ── 遮罩：压暗 + 降饱和 + 轻模糊，让整窗退到面板之后  */
 .pal-scrim {
   position: fixed;
   inset: 0;
@@ -1081,8 +993,8 @@ onUnmounted(() => {
     var(--shadow-pop);
 }
 
-/* ── 输入行 ───────────────────────────────────────────── */
-/* 头部 = 输入区。刻意给它一块**独立底色**与下边分隔线：
+/* ── 输入行  */
+/* 头部 = 输入区。刻意给它一块独立底色与下边分隔线：
    没有这两样时，整块面板是一整片同色，输入框与结果列表之间毫无结构感，
    看起来就"像个灰盒子"。分区之后才有"上面是搜索、下面是结果"的层次。 */
 .pal-head {
@@ -1122,8 +1034,8 @@ onUnmounted(() => {
 }
 .pal-mode.full { background: var(--cap-accent-bg); color: var(--cap-accent-line); }
 
-/* ── 结果区 ───────────────────────────────────────────── */
-/* 结果区：比面板底**压深**一档（--float-body-bg），使"输入区/ 结果区"
+/* ── 结果区  */
+/* 结果区：比面板底压深一档（--float-body-bg），使"输入区/ 结果区"
    除了分隔线之外还有底色差。浅色主题下靠加深而非加白——面板已接近白，
    加白等于没加。 */
 .pal-body {
@@ -1164,7 +1076,7 @@ onUnmounted(() => {
   cursor: pointer;
   transition: background var(--dur) var(--ease);
 }
-/* 两态都用**半透明**色，不要用 --surface（不透明纯白）：
+/* 两态都用半透明色，不要用 --surface（不透明纯白）：
    浮层底已是纯白，再叠一块不透明的白会把它"挖穿"，
    高亮行反而比周围更亮、显得脏，且下方文字对比度骤降。 */
 .pal-row:hover { background: var(--pal-row-hover); }
@@ -1253,7 +1165,7 @@ onUnmounted(() => {
 .pal-feed { color: var(--primary); white-space: nowrap; }
 .pal-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* ── 底栏 ─────────────────────────────────────────────── */
+/* ── 底栏  */
 .pal-foot {
   display: flex;
   align-items: center;
@@ -1282,7 +1194,7 @@ onUnmounted(() => {
 }
 .pal-action:hover { color: var(--primary); background: var(--cap-feed); }
 
-/* ── 进出过渡：面板比遮罩晚一点到位，读起来像"从背景里浮起" ────────── */
+/* ── 进出过渡：面板比遮罩晚一点到位，读起来像"从背景里浮起"  */
 .pal-enter-active .pal, .pal-leave-active .pal { transition: transform var(--dur-slide) var(--ease-slide), opacity var(--dur) var(--ease); }
 .pal-enter-active, .pal-leave-active { transition: opacity var(--dur) var(--ease); }
 .pal-enter-from, .pal-leave-to { opacity: 0; }

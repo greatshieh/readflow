@@ -74,7 +74,6 @@ const unreadTotal = computed(() =>
   feedsStore.feeds.reduce((sum, f) => sum + (f.unread_count || 0), 0),
 )
 
-/** 今日新增数 */
 const todayNew = computed(() => todayStats.value?.todayNew ?? 0)
 
 /** 数字变化时的短促高亮：让"数字动了"被看见，否则状态栏是一张静态表 */
@@ -83,7 +82,6 @@ let flashTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
  * 触发一次高亮闪动（420ms 后自动熄灭）
- * @returns 无返回值
  */
 function flash(): void {
   flashing.value = true
@@ -99,8 +97,6 @@ let statsTimer: ReturnType<typeof setTimeout> | null = null
  *
  * 失败静默：非 Tauri 环境（浏览器预览）下状态栏退化为只显示未读总量，
  * 不该因为一个附加指标就在控制台刷错误。
- *
- * @returns 无返回值；结果写入 todayStats
  */
 async function loadStats(): Promise<void> {
   try {
@@ -123,8 +119,6 @@ watch(unreadTotal, () => {
  *
  * 与 TitleBar 唤起设置同一套做法：派发 window 事件，由 App.vue 控制模态显隐，
  * 状态栏不持有模态组件实例。
- *
- * @returns 无返回值
  */
 function openShortcuts(): void {
   window.dispatchEvent(new CustomEvent('open-shortcuts'))

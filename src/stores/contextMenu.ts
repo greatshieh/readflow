@@ -4,7 +4,7 @@
  * # 为什么需要一个中央 store
  * 此前只有订阅源行拦了原生右键，其余区域的事件一路冒到 WebView，露出
  * 「后退 / 前进 / 重新加载 / 检查元素」这套浏览器菜单。这不是样式问题，
- * 而是**没有应用级接管点**。接管必须满足三条：
+ * 而是没有应用级接管点。接管必须满足三条：
  *
  * 1. 一处拦截：`App.vue` 在 document 上统一 `preventDefault`，从根上掐掉原生菜单；
  * 2. 一个宿主：全应用只渲染一个菜单实例（`ContextMenuHost`），否则 z-index、
@@ -14,7 +14,7 @@
  *
  * # 为什么菜单项由调用方构造
  * 「文章」「事件」「论点」各自认识自己的数据，中央层不该 import 五个 store 去拼菜单。
- * 这里只负责**收下 items + actions、渲染、分发**；谁能弹什么由区域自己决定，
+ * 这里只负责收下 items + actions、渲染、分发；谁能弹什么由区域自己决定，
  * 菜单的视觉与关闭策略由宿主统一。
  */
 import { acceptHMRUpdate, defineStore } from 'pinia'
@@ -26,9 +26,7 @@ import { CTX_ICONS } from '@/utils/ctxIcons'
 /** 菜单出现的区域（用于调试与埋点，不参与渲染分支） */
 export type CtxScope = 'article' | 'content' | 'feed' | 'event' | 'entity' | 'thesis' | 'editable'
 
-/** 一次弹出所需的全部数据 */
 export interface CtxOpenOptions {
-  /** 出现的区域 */
   scope: CtxScope
   /** 视口坐标（鼠标事件的 clientX / clientY） */
   x: number
@@ -57,9 +55,6 @@ export interface CtxMenuState extends CtxOpenOptions {}
  *
  * 只认文本类输入：`checkbox` / `radio` / `file` 上弹剪切粘贴本身就是无意义项，
  * 按普通区域吞掉原生菜单更干净。
- *
- * @param target - 事件目标
- * @returns 需要提供编辑菜单时返回 true
  */
 export function isEditableTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
@@ -72,12 +67,6 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return ['text', 'search', 'url', 'email', 'password', 'tel', 'number'].includes(type)
 }
 
-/**
- * 取输入元素里的选区文本
- *
- * @param el - 输入框 / 文本域 / 可编辑区
- * @returns 选中的文本；无选区时为空串
- */
 function selectedTextOf(el: HTMLElement): string {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     const { selectionStart: s, selectionEnd: e } = el
@@ -87,13 +76,6 @@ function selectedTextOf(el: HTMLElement): string {
   return window.getSelection()?.toString() ?? ''
 }
 
-/**
- * 把文本插入到输入元素的当前光标位置
- *
- * @param el - 输入框 / 文本域
- * @param text - 待插入文本
- * @returns 无返回值；失败时抛错由调用方提示
- */
 function insertAtCursor(el: HTMLInputElement | HTMLTextAreaElement, text: string): void {
   const start = el.selectionStart ?? el.value.length
   const end = el.selectionEnd ?? el.value.length
@@ -111,9 +93,6 @@ export const useContextMenuStore = defineStore('contextMenu', () => {
    * 在指定位置弹出菜单
    *
    * 空菜单不弹：那是一套没有对象的空壳，只会挡住用户视线。
-   *
-   * @param options - 菜单项、动作、坐标与焦点锚点
-   * @returns 无返回值
    */
   function open(options: CtxOpenOptions): void {
     if (!options.items.length) {
@@ -128,9 +107,6 @@ export const useContextMenuStore = defineStore('contextMenu', () => {
    *
    * 键盘打开的菜单在关闭后把焦点还给来源行——否则用户的 Tab 位置会掉到 body，
    * 下一次 Tab 从页面顶部重新开始，等于丢了位置。
-   *
-   * @param restoreFocus - 是否归还焦点（执行动作后由调用方决定）
-   * @returns 无返回值
    */
   function close(restoreFocus = true): void {
     const opened = menu.value
@@ -147,9 +123,6 @@ export const useContextMenuStore = defineStore('contextMenu', () => {
    *
    * 先关菜单再跑动作：动作可能打开弹窗（编辑订阅 / 确认框），菜单留到那时才关
    * 会在弹窗之上残留一层浮层面板。
-   *
-   * @param key - 菜单项的 key
-   * @returns 动作完成时 resolve；失败已用弹窗告知用户
    */
   async function select(key: string): Promise<void> {
     const opened = menu.value
@@ -174,11 +147,6 @@ export const useContextMenuStore = defineStore('contextMenu', () => {
    * 这是「一刀切禁掉右键」的唯一例外。粘贴优先走 `execCommand`（WebView 内
    * 通常放行），失败再退到 `navigator.clipboard.readText()`；两条都失败时提示
    * 用快捷键——不同 WebView 的剪贴板权限差异很大，硬扛只会得到一个静默失败的按钮。
-   *
-   * @param el - 触发右键的输入元素
-   * @param x - 视口 x
-   * @param y - 视口 y
-   * @returns 无返回值
    */
   function openEditable(el: HTMLElement, x: number, y: number): void {
     const hasSelection = selectedTextOf(el).length > 0

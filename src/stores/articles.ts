@@ -8,24 +8,24 @@
  * 主要被 `components/ArticleColumn.vue`（文章列表）与 `components/ContentColumn.vue`（正文）消费。
  *
  * # 设计意图（核心架构规则：前端只做展示 + 必要数据处理）
- * - **所有数据读写都在 Rust 后端**：本 store 不做任何 RSS 抓取、AI HTTP 调用或
+ * - 所有数据读写都在 Rust 后端：本 store 不做任何 RSS 抓取、AI HTTP 调用或
  *   数据库操作，只通过 `invoke('command_name', { 参数 })` 请求后端；
  *   AI 请求由 Rust 侧发起（见 `ai.rs`），前端只负责传 `providerId` 等入参并渲染结果。
- * - **乐观的本地状态同步**：后端返回后立刻把结果写回 `articles` / `selectedArticle`，
+ * - 乐观的本地状态同步：后端返回后立刻把结果写回 `articles` / `selectedArticle`，
  *   避免整列表重新拉取，保证交互即时反馈。
- * - **前端仅做已加载列表的筛选 / 搜索**：`viewFilter` 与 `search` 作用在
+ * - 前端仅做已加载列表的筛选 / 搜索：`viewFilter` 与 `search` 作用在
  *   已经从后端取回的 `articles` 上（按已读状态、收藏状态、标题关键字过滤），
  *   不发起新的网络请求——这是规则允许的"必要数据处理"。
- *   例外是**标签范围**（`tagFilterId`）：标签下的文章横跨所有订阅源，前端过滤必漏，
+ *   例外是标签范围（`tagFilterId`）：标签下的文章横跨所有订阅源，前端过滤必漏，
  *   故它作为范围参数下推给后端，与 `selectedFeed` 互斥。
- * - **错误不冒泡到 UI 崩溃**：加载类操作捕获异常并写入 `error`，AI 类操作
+ * - 错误不冒泡到 UI 崩溃：加载类操作捕获异常并写入 `error`，AI 类操作
  *   （摘要 / 翻译）则重新抛出，由界面决定是否弹出提示——因为 AI 结果需要显式反馈。
  *
  * # 运行环境
  * 本应用为 Tauri 桌面应用，前端不持有业务数据副本（无浏览器预览态的 mock 回退）。
  *
  * # Tauri invoke 参数约定（改动前必读）
- * 前端传参一律使用 **camelCase**（`feedId`、`articleId`、`providerId`、`targetLanguage`），
+ * 前端传参一律使用 camelCase（`feedId`、`articleId`、`providerId`、`targetLanguage`），
  * Rust 端以 snake_case 形参接收，Tauri 自动完成两者转换。切勿改成 snake_case，否则后端收不到值。
  */
 
@@ -47,7 +47,7 @@ export type ViewFilter = 'all' | 'unread' | 'bookmarked' | 'liked' | 'skipped'
  * 列表排序方式
  *
  * 取值与后端 `db::ArticleSort` 的解析规则一一对应（`latest` / `score` / `title`）；
- * 排序在后端完成——只有后端能在**全库**范围内排序，前端只能在已加载的那几页里排，
+ * 排序在后端完成——只有后端能在全库范围内排序，前端只能在已加载的那几页里排，
  * 会出现"第 51 条重要文章永远排在最后"的错觉。
  */
 export type ArticleSortKey = 'latest' | 'score' | 'title'
@@ -138,19 +138,13 @@ export const useArticlesStore = defineStore('articles', () => {
   /**
    * 当前生效的标签范围（null 表示不按标签筛选）
    *
-   * 标签是**范围**而非叠加筛选：它由侧边栏的标签分区写入，与 `feeds.selectedFeed`
+   * 标签是范围而非叠加筛选：它由侧边栏的标签分区写入，与 `feeds.selectedFeed`
    * 互斥（选中标签即取消选源，反之亦然），由 `ArticleColumn` 的「范围键」统一驱动重载。
    * 之所以必须在后端过滤，是因为标签下的文章可能横跨所有订阅源，
    * 前端只能在已加载的那几页里过滤，会漏掉范围之外的命中项。
    */
   const tagFilterId = ref<number | null>(null)
 
-  /**
-   * 设置标签范围
-   *
-   * @param id - 标签 ID；null 表示退出标签视图
-   * @returns 无返回值；副作用为更新 `tagFilterId`，由列表栏监听后重新加载
-   */
   function setTagFilter(id: number | null) {
     tagFilterId.value = id
   }
@@ -160,17 +154,15 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 在 `articles` 之上做一层前端过滤，按 `viewFilter` 过滤已读 / 收藏状态。
    *
-   * 注意**书签与未读两个视图后端都已过滤过一遍**（`loadArticles` 分别传
+   * 注意书签与未读两个视图后端都已过滤过一遍（`loadArticles` 分别传
    * `bookmarked: true` / `unread: true`），这里的两层过滤于是成了等价的兜底：
    * 它让切换视图的瞬间就能按旧列表给出即时反馈，不必等重新拉取返回；
-   * 更关键的是**读完一篇 / 取消收藏后能立刻把它移出列表**——单篇状态变化并不
+   * 更关键的是读完一篇 / 取消收藏后能立刻把它移出列表——单篇状态变化并不
    * 触发列表重新拉取，没有这层兜底它就会滞留在列表里。保留它不会造成双重过滤错误。
    *
-   * 标题 / 正文 / 摘要的**全文搜索**走后端 `articles_search`（见 [`searchArticles`]），
+   * 标题 / 正文 / 摘要的全文搜索走后端 `articles_search`（见 [`searchArticles`]），
    * 结果存于 `searchResults`，不再在客户端做标题子串过滤，
    * 否则会与后端的全文检索重复过滤、且搜不到正文。
-   *
-   * @returns 最终用于渲染的文章数组（响应式，随 `articles` / `viewFilter` 变化）
    */
   const displayArticles = computed<Article[]>(() => {
     let list = articles.value
@@ -192,15 +184,8 @@ export const useArticlesStore = defineStore('articles', () => {
 
   /** 全文搜索结果（后端 `articles_search` 返回，覆盖标题 / 正文 / 摘要） */
   const searchResults = ref<Article[]>([])
-  /** 全文搜索进行中标志 */
   const searching = ref(false)
 
-  /**
-   * 设置视图筛选条件
-   *
-   * @param v - 'all' | 'unread' | 'bookmarked' | 'liked' | 'skipped'
-   * @returns 无返回值；副作用为更新 `viewFilter` 并联动 `displayArticles`
-   */
   function setViewFilter(v: ViewFilter) {
     viewFilter.value = v
   }
@@ -211,20 +196,11 @@ export const useArticlesStore = defineStore('articles', () => {
    * 书签按钮、未读按钮与快捷键做的都是同一件事：当前已是该筛选就回全部，
    * 否则切过去。此前这段三元判断在 App.vue 与 ArticleListToolbar.vue 里
    * 各写了一份（四个函数两两重复），改判定条件必然漏改其一。
-   *
-   * @param filter - 目标筛选值（'unread' / 'bookmarked' 等）
-   * @returns 无返回值；副作用为更新 `viewFilter`
    */
   function toggleViewFilter(filter: ViewFilter) {
     viewFilter.value = viewFilter.value === filter ? 'all' : filter
   }
 
-  /**
-   * 设置文章搜索关键字
-   *
-   * @param q - 搜索串
-   * @returns 无返回值；副作用为更新 `search` 并联动 `displayArticles`
-   */
   function setSearch(q: string) {
     search.value = q
   }
@@ -236,13 +212,7 @@ export const useArticlesStore = defineStore('articles', () => {
    * 后续页追加到末尾，这样滚动加载不会打断用户当前位置。
    * 参数 `feedId` 用 camelCase 传给后端（Rust 侧为 `feed_id`）；
    * 传 null 时后端省略 WHERE 子句，返回全库文章的统一时间线（仿 Folo 的 Articles 视图）。
-   * 排序方式取当前 `sortMode`，由后端在**全库范围**内排序。
-   *
-   * @param feedId - 订阅源 ID；null 表示全部订阅源（对应 Rust 端 `Option<i64>`）
-   * @param limit - 每页数量，默认 {@link ARTICLE_PAGE_SIZE}
-   * @param offset - 偏移量，默认 0；传 0 表示重置列表
-   * @returns 无返回值；结果写入 `articles`，并更新 `hasMore`
-   * @throws 不向外抛出：异常被捕获后写入 `error` 并打印日志，`loading` 在 finally 中复位
+   * 排序方式取当前 `sortMode`，由后端在全库范围内排序。
    */
   async function loadArticles(
     feedId: number | null,
@@ -293,9 +263,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 以"当前已加载条数"作为 offset，与 `loadArticles` 的追加语义配合即可翻页；
    * 正在加载或已无更多时直接返回，防止用户连点造成重复请求。
-   *
-   * @param feedId - 当前选中的订阅源 ID；null 表示全部订阅源
-   * @returns 无返回值；新一页追加到 `articles` 末尾
    */
   async function loadMoreArticles(feedId: number | null) {
     if (loading.value || !hasMore.value) return
@@ -307,9 +274,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 只写状态不发起请求：调用方（列表栏）需要在切排序时按当前订阅源重新加载，
    * 只有它知道"当前选中的是哪个源 / 是否处于搜索态"。
-   *
-   * @param mode - 目标排序方式
-   * @returns 无返回值；副作用为更新 `sortMode`
    */
   function setSortMode(mode: ArticleSortKey) {
     sortMode.value = mode
@@ -320,12 +284,8 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * # 两类调用方
    * 1. `selectArticle` 内部：当前列表里找不到该文时，用它补全详情再写入选中态；
-   * 2. ArticleColumn 的仪表盘跳转编排：需要**先知道文章属于哪个订阅源**才能切源定位，
+   * 2. ArticleColumn 的仪表盘跳转编排：需要先知道文章属于哪个订阅源才能切源定位，
    *    而这层信息只有完整文章对象才带（预览结构无 `feed_id`），故对外暴露本函数。
-   *
-   * @param id - 文章 ID（对应 Rust 端同名 `id`，单名词无需 camelCase 转换）
-   * @returns 文章对象（含 `feed_id`）；找不到或调用失败时返回 null
-   * @throws 不向外抛出：异常被捕获后打印日志并返回 null
    */
   async function loadArticle(id: number): Promise<Article | null> {
     try {
@@ -342,13 +302,9 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 把"选中"和"已读"合并成一个动作，是因为业务上打开文章即视为已读，
    * 分开调用容易漏掉已读标记，导致未读数与后端不一致。
-   *
-   * @param id - 文章 ID
-   * @returns 无返回值；成功时写入 `selectedArticle`，同时落库已读状态
-   * @throws 不向外抛出：`markAsRead` 内部已吞掉异常，只记录日志
    */
   async function selectArticle(id: number) {
-    // 乐观更新：**先**用列表里已有的那份数据把选中态写上去，再去取详情。
+    // 乐观更新：先用列表里已有的那份数据把选中态写上去，再去取详情。
     //
     // 为什么必须先写：`loadArticle` 走一次 IPC，返回前 selectedArticle 还是旧值。
     // 若等详情回来再写，列表的高亮就会滞后一次点击——用户点A、高亮却还在 B，
@@ -369,10 +325,6 @@ export const useArticlesStore = defineStore('articles', () => {
 
   /**
    * 标记文章为已读（持久化到后端）
-   *
-   * @param id - 文章 ID
-   * @returns 无返回值；副作用为后端落库，并同步 `selectedArticle.is_read`
-   * @throws 不向外抛出：失败仅打印日志（已读失败不应阻塞阅读）
    */
   async function markAsRead(id: number) {
     // 先取旧态与所属源：用于判断是否真的发生「未读 → 已读」，
@@ -416,10 +368,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 由后端返回最终的布尔值（而非前端自行取反），是为了以数据库结果为准，
    * 避免并发操作下前端状态与持久层不一致。
-   *
-   * @param id - 文章 ID
-   * @returns 收藏后的状态：true 表示已收藏；失败时返回 false
-   * @throws 不向外抛出：异常被捕获后打印日志并返回 false
    */
   async function toggleBookmark(id: number): Promise<boolean> {
     try {
@@ -440,9 +388,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 用户点击文章列表中的 👍/👎 按钮时触发。
    * 乐观更新本地状态，避免闪烁；失败时静默忽略（不影响列表展示）。
-   *
-   * @param id - 文章 ID
-   * @param preference - 'like' | 'skip' | null（null 表示取消标记）
    */
   async function setPreference(id: number, preference: 'like' | 'skip' | null): Promise<void> {
     try {
@@ -470,10 +415,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 成功后从列表移除并清空选中项：文章已经不存在，继续展示正文只会让后续操作
    * 全部失败。订阅源未读数由后端重算，这里同步减去本地计数，避免角标短暂不一致。
-   *
-   * @param id - 文章 ID
-   * @returns 删除成功返回 true；失败返回 false 并打印日志
-   * @throws 不向外抛出：异常被捕获后打印日志
    */
   async function removeArticle(id: number): Promise<boolean> {
     try {
@@ -503,11 +444,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 由后端 `article_set_read` 持久化，并同步所属源的未读数（见 Rust 端 `Article::set_read`）。
    * 用于正文工具条的"标记为已读/未读"双向切换；乐观地把结果写回内存，界面无需重载即可反映。
-   *
-   * @param id - 文章 ID
-   * @param isRead - true=已读，false=未读
-   * @returns 无返回值；失败仅打印日志（状态切换不应阻塞阅读）
-   * @throws 不向外抛出：异常被捕获后打印日志
    */
   async function setRead(id: number, isRead: boolean): Promise<void> {
     // 取旧态与所属源（在 invoke 之前）：未读数按「旧态 → 新态」的差量调整，
@@ -547,16 +483,12 @@ export const useArticlesStore = defineStore('articles', () => {
   /**
    * 记录文章的阅读进度（正文滚动比例）
    *
-   * 由正文区滚动时节流调用，**频率约为每秒一次**。因此这里刻意不打印日志：
+   * 由正文区滚动时节流调用，频率约为每秒一次。因此这里刻意不打印日志：
    * 用 `console.error` 会把控制台淹没，而进度既不影响阅读也不影响数据正确性，
    * 失败静默丢弃即可（与 `setRead` 故意不同——那个是用户显式操作，必须可诊断）。
    *
    * 会同步写回内存中的 `read_progress`：否则本次会话内"滚到 60% → 切走 → 切回"
    * 会恢复到切走前的旧位置（内存值仍是加载时的快照），与写库结果不一致。
-   *
-   * @param id - 文章 ID
-   * @param progress - 滚动比例，0.0 = 顶部，1.0 = 底部；越界与非有限值由后端 clamp
-   * @returns 无返回值；失败静默（不抛出、不打印）
    */
   async function setProgress(id: number, progress: number): Promise<void> {
     try {
@@ -581,9 +513,6 @@ export const useArticlesStore = defineStore('articles', () => {
    * 委托后端 `articles_mark_all_read`（按 feedId / 标签范围批量置已读并统一重算未读数）。
    * 前端做乐观更新：把当前列表里属于该范围的未读文章本地置为已读，避免整列表重载打断阅读位置。
    *
-   * @param feedId - 订阅源 ID；null 表示不按源限定
-   * @returns 无返回值
-   * @throws 后端调用失败时向上抛出，由调用方决定如何提示用户（不在此静默吞掉，
    *         否则按钮点击后既无反馈也无数据变化，用户会误判为"功能没实现"）
    */
   async function markAllRead(feedId: number | null): Promise<void> {
@@ -619,11 +548,6 @@ export const useArticlesStore = defineStore('articles', () => {
    * AI 的实际 HTTP 调用发生在 Rust 后端（前端不持有 API Key、不发起外网请求），
    * 这里只传 `articleId` 与 `providerId`，拿到结果后回填到选中项与列表项中，
    * 让"已生成"状态无需重新拉取列表即可呈现。
-   *
-   * @param articleId - 文章 ID（对应 Rust 端 `article_id`）
-   * @param providerId - AI 提供商 ID（对应 Rust 端 `provider_id`），默认 'agnes'
-   * @returns AI 生成的摘要文本
-   * @throws 后端失败（网络 / 额度 / 配置错误）时原样抛出，由界面提示用户
    */
   async function generateSummary(articleId: number, providerId: string = 'agnes'): Promise<string> {
     generating.value = true
@@ -672,12 +596,6 @@ export const useArticlesStore = defineStore('articles', () => {
    * 生成 AI 翻译
    *
    * 与 `generateSummary` 同构：由 Rust 后端完成翻译请求，前端仅传参与回填结果。
-   *
-   * @param articleId - 文章 ID（对应 Rust 端 `article_id`）
-   * @param providerId - AI 提供商 ID（对应 Rust 端 `provider_id`），默认 'agnes'
-   * @param targetLanguage - 目标语言（对应 Rust 端 `target_language`），默认 '中文'
-   * @returns 翻译后的文本
-   * @throws 后端失败时原样抛出
    */
   async function generateTranslation(
     articleId: number,
@@ -729,9 +647,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 与旧版"仅客户端标题过滤"不同，这里把查询交给后端 `articles_search`，
    * 可对正文做子串匹配；结果写入 `searchResults` 供文章列表栏渲染。
-   *
-   * @param query - 搜索词（空串时清空结果）
-   * @returns 无返回值；结果写入 `searchResults`，`searching` 指示状态
    */
   async function searchArticles(query: string): Promise<void> {
     searching.value = true
@@ -775,12 +690,6 @@ export const useArticlesStore = defineStore('articles', () => {
    */
   const focusHighlightId = ref<number | null>(null)
 
-  /**
-   * 加载"有批注的文章"
-   *
-   * @param limit - 最多多少篇（左栏窄，缺省 200）
-   * @returns 无返回值；结果写入 `annotatedArticles`
-   */
   async function loadAnnotatedArticles(limit = 200): Promise<void> {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
@@ -801,9 +710,6 @@ export const useArticlesStore = defineStore('articles', () => {
    *
    * 顺序不能反：先把 mainView 切到阅读空间，再选文章——反过来的话
    * selectArticle 会在资料库空间里跑一遍，用户看到的是列表闪一下。
-   *
-   * @param articleId - 文章 ID
-   * @param highlightId - 要高亮并滚动到的那条批注
    */
   function jumpToHighlight(articleId: number, highlightId: number): void {
     focusHighlightId.value = highlightId
@@ -811,12 +717,6 @@ export const useArticlesStore = defineStore('articles', () => {
     void selectArticle(articleId)
   }
 
-  /**
-   * 加载某文章的全部高亮
-   *
-   * @param articleId - 文章 ID
-   * @returns 无返回值；结果写入 `highlights`
-   */
   async function loadHighlights(articleId: number): Promise<void> {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
@@ -830,13 +730,6 @@ export const useArticlesStore = defineStore('articles', () => {
   /**
    * 新建高亮片段（乐观写入内存）
    *
-   * @param articleId - 文章 ID
-   * @param text - 高亮原文
-   * @param note - 批注（可选）
-   * @param color - 高亮颜色（默认 yellow）
-   * @param startOffset - 文本起点偏移
-   * @param endOffset - 文本终点偏移
-   * @returns 新高亮 ID；失败返回 null（高亮失败不该阻断调用方，
    *          例如「挂到论点」在主流程上还要继续，故不抛错）
    */
   async function createHighlight(
@@ -875,12 +768,6 @@ export const useArticlesStore = defineStore('articles', () => {
     }
   }
 
-  /**
-   * 删除高亮片段
-   *
-   * @param id - 高亮 ID
-   * @returns 无返回值；成功时从 `highlights` 中移除
-   */
   async function deleteHighlight(id: number): Promise<void> {    try {
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke<void>('highlights_delete', { id })
@@ -890,21 +777,11 @@ export const useArticlesStore = defineStore('articles', () => {
     }
   }
 
-  /**
-   * 生成 AI 每日简报
-   * @param days - 回溯天数（默认 1）
-   * @returns 生成的简报文本
-   */
   async function aiDailyBrief(days: number = 1): Promise<string> {
     const { invoke } = await import('@tauri-apps/api/core')
     return await invoke<string>('ai_daily_brief', { days })
   }
 
-  /**
-   * 获取每日阅读统计
-   * @param days - 天数（默认 7）
-   * @returns 每日已读数数组，每项为 [日期字符串, 数量]
-   */
   async function statsDailyRead(days: number = 7): Promise<Array<[string, number]>> {
     const { invoke } = await import('@tauri-apps/api/core')
     return await invoke<Array<[string, number]>>('stats_daily_read', { days })

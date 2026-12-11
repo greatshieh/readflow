@@ -7,7 +7,7 @@
  * 因此渲染时必须把「相对笔记的路径」换成自定义协议 URL，由 Rust 侧读盘返回。
  *
  * # 为什么不用 tauri 的 assetProtocol
- * `assetProtocol` 的 scope 是**静态配置**，而笔记根目录是用户在运行时选的：
+ * `assetProtocol` 的 scope 是静态配置，而笔记根目录是用户在运行时选的：
  * 要么每次切目录都动态增删 scope（漏一步就是一片裂图），要么开一个宽 scope
  * （等于把整块盘交给 WebView）。自定义协议在 Rust 侧一处校验，切目录零维护。
  *
@@ -24,9 +24,6 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'])
 
 /**
  * 取扩展名（小写，不含点）
- *
- * @param path - 文件路径或 URL
- * @returns 扩展名；没有则空串
  */
 function extOf(path: string): string {
   const clean = path.split(/[?#]/)[0]
@@ -35,12 +32,6 @@ function extOf(path: string): string {
   return dot > slash ? clean.slice(dot + 1).toLowerCase() : ''
 }
 
-/**
- * 是否是可显示的图片
- *
- * @param path - 文件路径
- * @returns 扩展名在白名单内
- */
 export function isImagePath(path: string): boolean {
   return IMAGE_EXTS.has(extOf(path))
 }
@@ -48,12 +39,8 @@ export function isImagePath(path: string): boolean {
 /**
  * 把 `base` 与 `rel` 拼起来并消掉 `.` / `..`
  *
- * 越出根目录（`..` 多于已有层级）时返回 null。**这一步不能省**：即便 Rust 侧
+ * 越出根目录（`..` 多于已有层级）时返回 null。这一步不能省：即便 Rust 侧
  * 还会再校验一次，前端也不该把 `../../../etc/passwd` 这种 URL 发出去。
- *
- * @param base - 当前笔记所在目录（相对笔记根目录，`/` 分隔，根目录为空串）
- * @param rel - 图片引用里的路径
- * @returns 归一化后的相对路径；越界返回 null
  */
 function joinRelative(base: string, rel: string): string | null {
   const segs: string[] = []
@@ -74,9 +61,6 @@ function joinRelative(base: string, rel: string): string | null {
  *
  * 不能用 `encodeURI`：它不转义 `#` 与 `?`，文件名里带这两个字符就会被截断。
  * 逐段 `encodeURIComponent` 后再用 `/` 拼回去，斜杠作为分隔符保留。
- *
- * @param rel - `/` 分隔的相对路径
- * @returns 编码后的路径
  */
 function encodePath(rel: string): string {
   return rel.split('/').map(encodeURIComponent).join('/')
@@ -90,9 +74,6 @@ function encodePath(rel: string): string {
  * 不先解回来就再编码一次，中文路径会变成 `%25E9%2599...` 的双重转义。
  *
  * 解不开（用户手写了非法的 `%` 序列）就按原样用，不抛错。
- *
- * @param s - 可能已被编码的路径
- * @returns 解码后的路径
  */
 function decodeOnce(s: string): string {
   try {
@@ -104,10 +85,6 @@ function decodeOnce(s: string): string {
 
 /**
  * 图片 `src` → 可直接放进 `<img>` 的 URL
- *
- * @param src - Markdown 里的原始 `src`
- * @param baseDir - 当前笔记所在目录（相对笔记根目录）
- * @returns 可用 URL；不允许时返回 null（调用方降级为纯文本）
  */
 export function resolveImageSrc(src: string, baseDir: string): string | null {
   const raw = src.trim()

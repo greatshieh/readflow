@@ -19,7 +19,6 @@
  * `app`，否则一按"生成报告"就报错——等于把开箱即用的功能变成不可用。
  */
 
-/** 报告的输出通道 */
 export type ReportChannel = 'app' | 'obsidian' | 'both'
 
 /** 通道偏好的设置键（与 Rust 侧 settings 表的 key 一致） */
@@ -30,21 +29,11 @@ export const VAULT_PATH_KEY = 'obsidian_vault_path'
 
 /**
  * 判断取值是否为合法的通道枚举
- *
- * @param value - 待判断的值（可能来自未设置或历史遗留的设置项）
- * @returns 是合法通道时返回 true，并收窄类型
  */
 export function isReportChannel(value: string | undefined): value is ReportChannel {
   return value === 'app' || value === 'obsidian' || value === 'both'
 }
 
-/**
- * 推导应当使用的报告通道
- *
- * @param stored - 持久化的通道偏好（可能未设置或为非法值）
- * @param vaultPath - 「设置 → Obsidian」中的 Vault 路径
- * @returns 合法偏好优先；否则按 Vault 是否配置决定是 Obsidian 还是应用内
- */
 export function resolveReportChannel(
   stored: string | undefined,
   vaultPath: string | undefined
@@ -59,9 +48,6 @@ export function resolveReportChannel(
  * 设置页的自动化面板与报告生成弹窗都要回答同一个问题（"这份报告往哪写"），
  * 此前各自写了一份「取两个键 → 交给 resolveReportChannel」的三行包装，
  * 一旦键名或兜底规则变化就得改两处。收成一处，调用方只传 getter。
- *
- * @param getSetting - 设置读取器（通常直接传 `settingsStore.getSetting`）
- * @returns 合法偏好优先；否则按 Vault 是否配置决定
  */
 export function readReportChannel(
   getSetting: (key: string) => string | undefined

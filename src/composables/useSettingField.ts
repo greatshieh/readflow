@@ -8,9 +8,9 @@
  *
  * # 为什么值得单独抽一层
  * 旧模型（本地 ref + 一次性 save）有三个结构性问题：
- * 1. **切 tab 静默丢改动**：各 tab 用 v-if 挂载，切走即销毁，未保存的修改蒸发；
- * 2. **回填逻辑重复五遍**：每个字段都要在 `watch(open)` 里写一遍"从 store 读、缺省给什么"；
- * 3. **保存是"全量覆盖"**：一次 save 会把所有字段重写一遍，某个字段被别处改过也会被覆盖回去。
+ * 1. 切 tab 静默丢改动：各 tab 用 v-if 挂载，切走即销毁，未保存的修改蒸发；
+ * 2. 回填逻辑重复五遍：每个字段都要在 `watch(open)` 里写一遍"从 store 读、缺省给什么"；
+ * 3. 保存是"全量覆盖"：一次 save 会把所有字段重写一遍，某个字段被别处改过也会被覆盖回去。
  * 即改即存 + 单键写入同时消掉这三点：真值只有一份（后端），控件只是它的视图。
  *
  * # 失败如何处理
@@ -30,10 +30,6 @@ import { useSettingsStore } from '@/stores/settings'
  *
  * 读取：store 缓存值，缺省回落 `fallback`。
  * 写入：立即落库；同一值不重复写（避免连点产生无意义的 IPC）。
- *
- * @param key - settings 表主键
- * @param fallback - 键缺失时的缺省值（与 Rust 侧判据保持一致）
- * @returns 可直接 v-model 的只读计算属性
  */
 export function useSettingChoice(key: string, fallback = '') {
   const store = useSettingsStore()
@@ -53,10 +49,6 @@ export function useSettingChoice(key: string, fallback = '') {
  * 落库格式固定为 "1" / "0"。缺省方向由 `defaultOn` 决定：
  * - 通知类开关缺省开启（Rust 侧判据是"只认显式的 0"）→ `defaultOn = true`
  * - 译文导出缺省关闭 → `defaultOn = false`
- *
- * @param key - settings 表主键
- * @param defaultOn - 键缺失时视为开还是关
- * @returns 可直接 v-model 的布尔计算属性
  */
 export function useSettingFlag(key: string, defaultOn = true) {
   const store = useSettingsStore()
@@ -71,7 +63,6 @@ export function useSettingFlag(key: string, defaultOn = true) {
   })
 }
 
-/** 文本字段的可选行为 */
 interface TextFieldOptions {
   /**
    * 停止输入多久后写库（毫秒）
@@ -101,7 +92,7 @@ interface TextFieldOptions {
 /**
  * 文本字段句柄
  *
- * `value` 是**字符串本身**，不是 Ref——模板里直接写 `v-model="field.value"`。
+ * `value` 是字符串本身，不是 Ref——模板里直接写 `v-model="field.value"`。
  * 读走 getter、写走 setter，两侧都代理到内部那只 ref 上。
  */
 export interface SettingTextField {
@@ -122,14 +113,9 @@ export interface SettingTextField {
  *
  * # 为什么返回访问器对象而不是 `{ value: ref }`
  * 调用方在模板里写的是 `v-model="field.value"`。若直接返回装载 ref 的普通对象，
- * 模板读到的是**Ref 对象本身**（`<script setup>` 只对顶层 ref 做自动解包，普通对象
+ * 模板读到的是Ref 对象本身（`<script setup>` 只对顶层 ref 做自动解包，普通对象
  * 的属性不在此列），于是 `<input>` 被赋成 `[object Object]`，输入也不会经 ref 的
  * watch 落库。访问器把 `.value` 的读写都转给内部 ref，这一层差异对模板完全透明。
- *
- * @param key - settings 表主键
- * @param fallback - 键缺失时的缺省值
- * @param options - debounce 时长与归一化函数
- * @returns `value` 为可 v-model 的本地副本；`flush` 供 blur / 显式提交调用
  */
 export function useSettingText(
   key: string,
@@ -146,14 +132,8 @@ export function useSettingText(
   let lastWritten = normalize(value.value)
   /** 最近一次用户输入的时间戳（决定能否安全回填归一化结果） */
   let lastInputAt = 0
-  /** 在途 debounce 句柄 */
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  /**
-   * 立即写库
-   *
-   * @returns 无返回值；失败由 store 记录
-   */
   async function write(): Promise<void> {
     const next = normalize(value.value)
     if (next === lastWritten) return
@@ -172,8 +152,6 @@ export function useSettingText(
 
   /**
    * 取消防抖并立即写库（blur / 卸载 / 显式提交时调用）
-   *
-   * @returns 无返回值
    */
   function flush(): void {
     if (timer) {

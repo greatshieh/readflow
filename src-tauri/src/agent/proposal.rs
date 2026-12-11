@@ -4,7 +4,7 @@
 //! 论点台账的价值在于"谁在什么时候因为什么改了这个判断"。模型直接写表会让
 //! 三个问题同时消失：人写的还是模型写的分不清、写错了没法回退到上一版、
 //! 提案被拒绝这件事本身（一条有价值的负反馈）无处记录。所以写操作拆成两段：
-//! 段一模型只能 `propose_*`（本模块），段二用户在前端点确认，前端调**已有**业务命令落库。
+//! 段一模型只能 `propose_*`（本模块），段二用户在前端点确认，前端调已有业务命令落库。
 //!
 //! # 为什么不挂起等确认
 //! `runner::run` 是一次性纯循环，没有 checkpoint。若在循环中途等用户点确认，
@@ -46,7 +46,7 @@ pub const KINDS: [&str; 7] = [
 /// 提案过期天数：14 天
 ///
 /// 依据是"研究节奏"：一周内没处理的提案，多半是当时的临时兴趣；留一个月会让
-/// 待确认列表变成没人看的收件箱。过期只改状态，**绝不代用户落库**。
+/// 待确认列表变成没人看的收件箱。过期只改状态，绝不代用户落库。
 pub const EXPIRE_DAYS: i64 = 14;
 
 /// 一条提案（列表出参）
@@ -265,7 +265,7 @@ pub async fn decide(pool: &SqlitePool, id: i64, accept: bool) -> Result<Decision
 
 /// 按提案类型分派到既有业务命令
 ///
-/// 刻意调用 `research::*` 而不是自己写 SQL：提案被采纳后必须与人手写入走**同一条**
+/// 刻意调用 `research::*` 而不是自己写 SQL：提案被采纳后必须与人手写入走同一条
 /// 路径，才能自动获得 `verify` 数字校验与 `audit` 哈希链留痕。两条路径分叉，
 /// 审计记录就会有两种格式。
 async fn apply(pool: &SqlitePool, kind: &str, payload: Value) -> Result<i64, String> {
@@ -323,7 +323,7 @@ async fn apply(pool: &SqlitePool, kind: &str, payload: Value) -> Result<i64, Str
         "entity_alias" => {
             let parsed: AliasPayload =
                 serde_json::from_value(payload).map_err(|e| format!("别名参数不合法：{e}"))?;
-            // add_aliases 是**追加**语义且会剔除被别的实体占用的键，
+            // add_aliases 是追加语义且会剔除被别的实体占用的键，
             // 与被补别名走同一条路径，不会覆盖已有别名
             crate::db::Entity::add_aliases(pool, parsed.entity_id, &parsed.aliases).await?;
             Ok(parsed.entity_id)
@@ -413,7 +413,7 @@ fn message_for(kind: &str) -> &'static str {
     }
 }
 
-// ─── 工具：propose_thesis ─────────────────────────────────────────────────────
+// ─── 工具：propose_thesis
 
 /// 提交"新建论点"提案
 struct ProposeThesis;
@@ -511,7 +511,7 @@ impl Tool for ProposeThesis {
     }
 }
 
-// ─── 工具：propose_evidence ───────────────────────────────────────────────────
+// ─── 工具：propose_evidence
 
 /// 提交"挂载证据"提案
 struct ProposeEvidence;
@@ -619,7 +619,7 @@ impl Tool for ProposeEvidence {
     }
 }
 
-// ─── 工具：propose_coverage ───────────────────────────────────────────────────
+// ─── 工具：propose_coverage
 
 /// 提交"纳入覆盖清单"提案
 struct ProposeCoverage;
@@ -713,7 +713,7 @@ impl Tool for ProposeCoverage {
     }
 }
 
-// ─── 工具：propose_thesis_patch ───────────────────────────────────────────────
+// ─── 工具：propose_thesis_patch
 
 /// 提交"修改论点"提案
 struct ProposeThesisPatch;
@@ -821,7 +821,7 @@ impl Tool for ProposeThesisPatch {
     }
 }
 
-// ─── 工具：propose_event_fix ─────────────────────────────────────────────────
+// ─── 工具：propose_event_fix
 
 /// 提交"修正抽取结果"提案
 struct ProposeEventFix;
@@ -986,7 +986,7 @@ impl Tool for ProposeEventFix {
     }
 }
 
-// ─── 工具：propose_entity_alias ──────────────────────────────────────────────
+// ─── 工具：propose_entity_alias
 
 /// 提交"补实体别名"提案
 struct ProposeEntityAlias;
@@ -1102,7 +1102,7 @@ impl Tool for ProposeEntityAlias {
     }
 }
 
-// ─── 工具：propose_topic ──────────────────────────────────────────────────────
+// ─── 工具：propose_topic
 
 /// 提交"新建研究主题"提案
 struct ProposeTopic;
@@ -1203,7 +1203,7 @@ impl Tool for ProposeTopic {
 
 /// 提案写入成功后的统一回执
 ///
-/// `note` 里那句"不要说已经创建"是**给模型看的硬约束**：不写这句，模型十次里有
+/// `note` 里那句"不要说已经创建"是给模型看的硬约束：不写这句，模型十次里有
 /// 三次会回"已帮你创建论点"，而用户很可能直接相信。这是本模块最隐蔽的幻觉，
 /// 比编造数字更容易漏过人工检查。
 fn proposed(id: i64, kind: &str) -> ToolOutput {

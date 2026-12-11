@@ -59,17 +59,17 @@
  * （"现在要做什么"）分工不同，不要合并。
  *
  * # 这版删掉了什么，为什么
- * - **问候语**（早上好 / 下午好）：界面上的问候语是"这是一个网站"的信号，
+ * - 问候语（早上好 / 下午好）：界面上的问候语是"这是一个网站"的信号，
  *   而不是"这是一个应用"。标题位置应该放事实，不是寒暄。
- * - **conic 进度环**：30px 的环里塞 9px 的数字，既是图表又不承担可读性，
+ * - conic 进度环：30px 的环里塞 9px 的数字，既是图表又不承担可读性，
  *   属于"仪表盘装饰"。进度本来就是一维的，用一条 2px 横条更贴切。
- * - **身份渐变顶线**：1px 的跨色相渐变，只让这条看起来"有归属感"，
+ * - 身份渐变顶线：1px 的跨色相渐变，只让这条看起来"有归属感"，
  *   代价是在一个安静界面上多一道彩色边。
  * 现在整条只有两种材料：字形与一条横线。
  *
  * # 数据（全部为真实数据，不做估算）
  * - `unreadTotal`：订阅源 `unread_count` 之和（与侧栏同源，不另建口径）；
- * - `todayNew`：`displayArticles` 中发布时间落在**本地今日**的条数；
+ * - `todayNew`：`displayArticles` 中发布时间落在本地今日的条数；
  * - `pendingTotal`：`workbenchStore` 的可见待办总数。
  * 今日新文只统计已加载到内存的文章（首屏 + 加载更多），这是刻意的：
  * 它回答"列表里有多少是今天的"，不是"库里有多少"。
@@ -101,7 +101,6 @@ const props = defineProps<{
   stats?: TodayStats
   /** 库级文章快照（旧路径）；不传则回退 displayArticles */
   source?: Article[]
-  /** 全零时是否仍渲染 */
   zeroState?: boolean
 }>()
 
@@ -115,7 +114,6 @@ const workbenchStore = useWorkbenchStore()
 /** 是否收起：默认收起（只占一行，不抢列表空间） */
 const isCollapsed = ref(sessionStorage.getItem(COLLAPSED_KEY) !== '1')
 
-/** 收起 / 展开并落 sessionStorage */
 function toggle() {
   isCollapsed.value = !isCollapsed.value
   sessionStorage.setItem(COLLAPSED_KEY, isCollapsed.value ? '0' : '1')
@@ -133,7 +131,7 @@ const todaySource = computed<Article[]>(() => props.source ?? articlesStore.disp
 /**
  * 今日新文数
  *
- * `stats` 命中时直接取后端结果（SQL 本地日切窗）；旧路径按**本地日**切窗：
+ * `stats` 命中时直接取后端结果（SQL 本地日切窗）；旧路径按本地日切窗：
  * 文章时间戳是 UTC 字符串，直接比字符串前缀会因时区在凌晨 0–8 点错判一天，
  * 所以换算成 Date 后比较年月日。
  */
@@ -170,7 +168,6 @@ const unreadToday = computed(() => {
   }).length
 })
 
-/** 今日已读 = 今日新文 − 今日未读 */
 const readToday = computed(() => Math.max(0, todayNew.value - unreadToday.value))
 
 /** 今日阅读进度百分比（整数）。今日无新文时不渲染进度条，故不做除零兜底。 */

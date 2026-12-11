@@ -6,8 +6,8 @@
  * 新建/更新/删除、证据挂接与摘除。
  *
  * # 为什么单独一个 store 而不是塞进 research.ts
- * `research.ts` 承载的是**系统产出**（事件/报告/实体），本 store 承载的是
- * **人的判断**。两者生命周期完全不同：事件随文章增长、自动过期；
+ * `research.ts` 承载的是系统产出（事件/报告/实体），本 store 承载的是
+ * 人的判断。两者生命周期完全不同：事件随文章增长、自动过期；
  * 论点一旦建立就应该长期存在，且"最近动过"决定列表顺序。
  *
  * # 边界
@@ -20,7 +20,6 @@ import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useEntitiesStore } from './entities'
 
-/** 论点状态 */
 export type ThesisStatus = 'active' | 'confirmed' | 'refuted' | 'archived'
 
 /**
@@ -38,7 +37,6 @@ export const CONFIDENCE_HINT: Record<number, string> = {
   5: '很确定',
 }
 
-/** 证据来源类型 */
 type EvidenceKind = 'event' | 'highlight' | 'article'
 
 /** 证据立场：支持 / 反驳 / 存疑 */
@@ -59,7 +57,6 @@ interface Thesis {
   updatedAt: string
 }
 
-/** 一条证据 */
 interface Evidence {
   id: number
   kind: EvidenceKind
@@ -74,7 +71,6 @@ interface Evidence {
   articleTitle: string
 }
 
-/** 一次变更留痕 */
 export interface Revision {
   id: number
   field: 'confidence' | 'status' | 'statement'
@@ -84,7 +80,6 @@ export interface Revision {
   createdAt: string
 }
 
-/** 论点详情 */
 export interface ThesisDetail {
   thesis: Thesis
   evidence: Evidence[]
@@ -98,17 +93,13 @@ export interface ThesisDetail {
  */
 export interface Divergence {
   thesisId: number
-  /** 支持证据来自几家不同来源 */
   supportSources: number
-  /** 反对证据来自几家不同来源 */
   opposeSources: number
-  /** 去重后的来源名 */
   sources: string[]
   /** 没有来源记录的证据条数（TASK-00 之前挂的老证据） */
   unrecorded: number
 }
 
-/** 新建论点的入参 */
 interface NewThesisInput {
   statement: string
   entityId: number
@@ -123,7 +114,6 @@ interface ThesisPatchInput {
   reason?: string
 }
 
-/** 挂证据的入参 */
 interface NewEvidenceInput {
   thesisId: number
   kind: EvidenceKind
@@ -140,7 +130,6 @@ export const STATUS_META: Record<ThesisStatus, { label: string; tone: string }> 
   archived: { label: '已归档', tone: 'muted' },
 }
 
-/** 证据来源类型 → 中文 */
 export const KIND_LABEL: Record<EvidenceKind, string> = {
   event: '研究事件',
   highlight: '高亮',
@@ -156,11 +145,9 @@ export const useThesesStore = defineStore('theses', () => {
   const filterStatus = ref<ThesisStatus | 'all' | 'activeOnly'>('activeOnly')
   /** 列表筛选：实体（null = 全部） */
   const filterEntityId = ref<number | null>(null)
-  /** 是否正在加载列表 */
   const loading = ref(false)
   /** 当前打开的论点详情（null = 停在列表） */
   const detail = ref<ThesisDetail | null>(null)
-  /** 详情加载中 */
   const detailLoading = ref(false)
   /** 最近一次错误（供界面提示） */
   const error = ref('')
@@ -213,11 +200,6 @@ export const useThesesStore = defineStore('theses', () => {
     }
   }
 
-  /**
-   * 打开某个论点的详情
-   *
-   * @param id - 论点 ID
-   */
   async function openThesis(id: number) {
     detailLoading.value = true
     error.value = ''
@@ -231,7 +213,6 @@ export const useThesesStore = defineStore('theses', () => {
     }
   }
 
-  /** 关闭详情，回到列表 */
   function closeThesis() {
     detail.value = null
   }
@@ -254,12 +235,6 @@ export const useThesesStore = defineStore('theses', () => {
     await loadList()
   }
 
-  /**
-   * 新建论点
-   *
-   * @param input - 判断文本 + 标的实体 + 可选初始置信
-   * @returns 新论点 ID
-   */
   async function create(input: NewThesisInput): Promise<number> {
     // 后端按 entity_id 查标的，前端传 entityId（Tauri 会自动映射驼峰 → 下划线）
     const id = await invoke<number>('thesis_create', {
@@ -275,12 +250,6 @@ export const useThesesStore = defineStore('theses', () => {
     return id
   }
 
-  /**
-   * 更新论点
-   *
-   * @param id - 论点 ID
-   * @param patch - 只传要改的字段；`reason` 会写进变更记录
-   */
   async function update(id: number, patch: ThesisPatchInput) {
     await invoke<void>('thesis_update', {
       id,
@@ -298,23 +267,15 @@ export const useThesesStore = defineStore('theses', () => {
    * 把一条论点组装成一页 markdown（「组装」预览的取数）
    *
    * # 为什么不在前端拼
-   * 章节顺序、引用写法、日期截断是**内容格式**，不是渲染。拼接在同族的
+   * 章节顺序、引用写法、日期截断是内容格式，不是渲染。拼接在同族的
    * `coverage::dossier` 里也在 Rust——搬一份到前端，同一套格式就会两头各长一个，
    * 改一处漏一处，两个出口的产出物迟早互相不认识。
    * 前端只做两件事：把原文交给 `renderMarkdown` 显示、把原文写进剪贴板。
-   *
-   * @param id - 论点 ID
-   * @returns markdown 原文
    */
   async function composeMarkdown(id: number): Promise<string> {
     return invoke<string>('thesis_compose', { id })
   }
 
-  /**
-   * 删除论点
-   *
-   * @param id - 论点 ID
-   */
   async function remove(id: number) {
     await invoke<void>('thesis_delete', { id })
     if (detail.value?.thesis.id === id) detail.value = null
@@ -325,8 +286,6 @@ export const useThesesStore = defineStore('theses', () => {
    * 挂一条证据
    *
    * 同一来源重复挂载时后端会就地改立场（用户改主意是正常行为）。
-   *
-   * @param input - 论点 + 来源 + 立场 + 可选备注
    */
   async function addEvidence(input: NewEvidenceInput) {
     await invoke<number>('thesis_add_evidence', {
@@ -341,11 +300,6 @@ export const useThesesStore = defineStore('theses', () => {
     await refreshCurrent()
   }
 
-  /**
-   * 摘掉一条证据
-   *
-   * @param evidenceId - 证据行 ID
-   */
   async function removeEvidence(evidenceId: number) {
     await invoke<void>('thesis_remove_evidence', { evidenceId })
     await refreshCurrent()
@@ -355,10 +309,6 @@ export const useThesesStore = defineStore('theses', () => {
    * 反查：某条来源被挂到了哪些论点
    *
    * 阅读文章时用来显示"这条我评过没有"，避免重复挂载。
-   *
-   * @param kind - 来源类型
-   * @param refId - 来源行 ID
-   * @returns `[{ thesisId, stance }]`
    */
   async function evidenceOf(kind: EvidenceKind, refId: number) {
     return invoke<Array<[number, EvidenceStance]>>('thesis_evidence_of', { kind, refId })
@@ -371,9 +321,6 @@ export const useThesesStore = defineStore('theses', () => {
    * 这个数只在详情页顶部显示一行，但详情页打开、加证据、摘证据都会变。
    * 缓存成 map 而不是单个值，是为了切回上一条判断时不用重新请求——
    * 那是最常见的动作（对比两条判断的证据强度）。
-   *
-   * @param thesisId - 论点 ID
-   * @returns 分歧度（失败时返回 null，界面不显示这一行即可，不打断阅读）
    */
   async function loadDivergence(thesisId: number): Promise<Divergence | null> {
     try {

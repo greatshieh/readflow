@@ -2,7 +2,7 @@
  * 本机资料 → 研究时间线
  *
  * 笔记与 PDF 不是「源」，标题、正文、发布时间都不在 `articles` 里。把它们纳入
- * 时间线的做法是物化出一篇**影子文章**，让抽取、入库、主题归属、报告、Agent 检索
+ * 时间线的做法是物化出一篇影子文章，让抽取、入库、主题归属、报告、Agent 检索
  * 全都不必知道来源是 RSS 还是一个本地文件。
  *
  * 这一层只负责把四个动作串起来：查状态、纳入 / 解绑、分段抽取预览、确认入库。
@@ -12,24 +12,18 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
-/** 一篇本机资料纳入时间线后的状态 */
 export interface LocalStatus {
-  /** 影子文章 id */
   articleId: number
-  /** 'note' | 'document' */
   kind: string
   /** 源文件标识（笔记为相对路径，文档为 id 字符串） */
   refKey: string
   syncedAt: string
   /** 源文件内容与纳入时不一致（仅单项查询会真的比对文件） */
   stale: boolean
-  /** 这篇影子文章下已入库的事件数 */
   eventCount: number
 }
 
-/** 预览里的一条事件 */
 export interface PreviewEvent {
-  /** 从 1 起，用于显示序号 */
   index: number
   canonicalName: string
   aliases: string[]
@@ -40,11 +34,9 @@ export interface PreviewEvent {
   sentiment: string
   /** 页码标签（「第 12–15 页」或「第 3/8 段」） */
   pages: string
-  /** 这一条合并掉了几条重复 */
   merged: number
 }
 
-/** 一次分段抽取的总览 */
 export interface LocalPreview {
   token: string
   articleId: number
@@ -111,7 +103,6 @@ export const useLocalStore = defineStore('local', () => {
     })
   }
 
-  /** 把预览里保留的事件写进时间线，返回实际写入条数 */
   function commit(token: string, keep: number[], providerId?: string): Promise<number> {
     return invoke<number>('local_commit', {
       token,

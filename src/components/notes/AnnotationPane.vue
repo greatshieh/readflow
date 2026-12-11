@@ -93,7 +93,6 @@ import { formatDateUtc } from '@/utils/format'
 import type { Highlight } from '@/types'
 
 const emit = defineEmits<{
-  /** 批注增删后通知左栏重算分组与计数 */
   (e: 'changed'): void
 }>()
 

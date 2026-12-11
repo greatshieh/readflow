@@ -197,11 +197,9 @@ import type { Article, TodayHighlight } from '@/types'
 import { formatDistance, formatFullDate } from '@/utils/format'
 
 const props = defineProps<{
-  /** 是否打开 */
   open: boolean
   /** 首页要闻（已排序） */
   items: TodayHighlight[]
-  /** 当前条目下标 */
   index: number
 }>()
 
@@ -274,7 +272,6 @@ const streamText = computed(() =>
  */
 let loadToken = 0
 
-/** 把 HTML 转成纯文本段落 */
 function toParagraphs(html: string): string[] {
   if (!html) return []
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -390,7 +387,6 @@ async function copyLink() {
   }
 }
 
-/** 去「设置 → AI」开启摘要 */
 function gotoAiSettings() {
   window.dispatchEvent(new CustomEvent('open-settings'))
 }

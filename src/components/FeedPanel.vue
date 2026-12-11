@@ -452,7 +452,7 @@ const feedListRef = ref<HTMLElement | null>(null)
 /** 选中胶囊组件实例：负责把胶囊滑到当前选中的订阅源 */
 const feedCapsule = ref<InstanceType<typeof SelectCapsule> | null>(null)
 
-// ─── 批量管理（多选删除 / 批量换文件夹）────────────────────────────────────
+// ─── 批量管理（多选删除 / 批量换文件夹）
 
 /**
  * 是否处于批量选择模式
@@ -470,7 +470,6 @@ const selectMode = ref(false)
  */
 const selectedIds = ref<Set<number>>(new Set())
 
-/** 移动目标浮层是否展开 */
 const showMoveMenu = ref(false)
 /** 移动按钮容器（定位基准） */
 const moveMenuRef = ref<HTMLElement | null>(null)
@@ -504,8 +503,6 @@ function exitSelectMode() {
  *
  * "全选"只覆盖这部分：搜索过滤与折叠分组都会让一部分行看不见，
  * 把它们一起勾上等于让用户在看不见的地方做删除决定。
- *
- * @returns 未折叠分组内的订阅源列表
  */
 const visibleFeeds = computed<Feed[]>(() =>
   groupedFeeds.value
@@ -523,11 +520,6 @@ const someVisibleSelected = computed(() =>
   visibleFeeds.value.some((f) => selectedIds.value.has(f.id)),
 )
 
-/**
- * 勾选 / 取消勾选单个订阅源
- *
- * @param id - 订阅源 ID
- */
 function toggleSelect(id: number) {
   const next = new Set(selectedIds.value)
   if (next.has(id)) next.delete(id)
@@ -559,11 +551,6 @@ async function toggleMoveMenu() {
   moveMenuStyle.value = { left: `${r.left}px`, top: `${r.top}px` }
 }
 
-/**
- * 批量移动到文件夹
- *
- * @param folderId - 目标文件夹 ID（0 = 未分类）
- */
 async function applyBatchMove(folderId: number) {
   const ids = [...selectedIds.value]
   showMoveMenu.value = false
@@ -582,7 +569,7 @@ async function applyBatchMove(folderId: number) {
 /**
  * 批量删除所选订阅源
  *
- * 与单条删除不同，这里**必须有确认框**：多选删除没有撤销窗口（见
+ * 与单条删除不同，这里必须有确认框：多选删除没有撤销窗口（见
  * feedsStore.batchUnsubscribeFeeds 的说明），确认是唯一的拦截点。
  * 文案要写清连带清除的范围——订阅源删除会级联删掉其全部文章与阅读记录。
  */
@@ -613,8 +600,6 @@ async function batchDeleteSelected() {
  *
  * 弹窗打开时让行：用户按 Esc 的意图多半是关确认框，若同时退出模式，
  * 「取消删除」会连带把勾选也清掉。
- *
- * @param e - 键盘事件
  */
 function onDocKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
@@ -634,9 +619,6 @@ function onDocKeydown(e: KeyboardEvent) {
  * 折叠是本组件唯一使用水滴动效的地方：点击时从按钮中分裂两枚小珠坠落淡出，
  * 与折叠/展开的高度动画同步发生。刻意保持"全文只此一处"——水滴用在多处会变成噱头，
  * 抢走内容注意力。
- *
- * @param e - 点击事件的 MouseEvent，用于取被点击的具体按钮（多分组共用同一个 ref 数组）
- * @returns 无返回值
  */
 function playDropSplit(e: MouseEvent) {
   const caret = e.currentTarget as HTMLElement | null
@@ -661,17 +643,12 @@ function playDropSplit(e: MouseEvent) {
  *
  * 查询同时涵盖 `.feed-item.active` 与 `.tag-row.active`：标签视图与订阅源视图
  * 是互斥范围，但两者共用这一个面板，胶囊必须跟着当前生效的那类走。
- *
- * @param noTransition - 是否跳过过渡直接落位
- * @returns 无返回值
  */
 /**
  * 把选中胶囊同步到当前选中的订阅源
  *
- * @param sliding - true 表示这是一次用户主动点击，胶囊**滑动**过去（0.26s）。
  *   默认 false：布局变化远比点击频繁（折叠、换范围、搜索都会触发），
  *   那些场景下若带过渡，会看到胶囊从旧位置慢慢飞过来，像卡顿。
- * @returns 无返回值
  */
 function syncCapsule(sliding = false) {
   const list = feedListRef.value
@@ -686,9 +663,6 @@ function syncCapsule(sliding = false) {
  *
  * 用事件委托而非逐条绑定：条目列表会随折叠 / 筛选重排，逐条绑定需要反复解绑重绑。
  * 捕获 `mouseover`（会冒泡）而非 `mouseenter`（不冒泡，无法委托）。
- *
- * @param e - 鼠标事件
- * @returns 无返回值
  */
 function onListMouseOver(e: MouseEvent) {
   const list = feedListRef.value
@@ -706,9 +680,6 @@ function onListMouseOver(e: MouseEvent) {
  *
  * 必须处理：若只在 mouseover 里维护，指针从列表移到面板空白处后，胶囊会
  * 停在最后一项上不消失。
- *
- * @param e - 鼠标事件；用 relatedTarget 判断是真的离开，还是在列表内部移动
- * @returns 无返回值
  */
 function onListMouseOut(e: MouseEvent) {
   const list = feedListRef.value
@@ -726,10 +697,6 @@ function onListMouseOut(e: MouseEvent) {
  * 从「v-show 隐藏条目」改为「grid-template-rows 1fr→0fr 的高度动画」，故不再需要
  * 整体替换 collapsed 集合来触发渲染——但 Set 的原地 mutate 不会被 Vue 追踪到，
  * 仍必须整体替换一次才能让折叠态与高度动画生效。展开 / 折叠互为逆过程，复用同一条声明。
- *
- * @param group - 被切换的分组
- * @param e - 点击事件（用于播放水滴）
- * @returns 无返回值；副作用为翻转该分组的折叠态并重算胶囊位置
  */
 function toggleFolder(group: { key: string }, e: MouseEvent) {
   playDropSplit(e)
@@ -745,9 +712,6 @@ function toggleFolder(group: { key: string }, e: MouseEvent) {
  * 折叠 / 展开标签分区
  *
  * 与文件夹分组同一套结构与动效，只是持久化位置不同（本地 state 而非 collapsed 集合）。
- *
- * @param e - 点击事件（用于播放水滴）
- * @returns 无返回值
  */
 function toggleTagSection(e: MouseEvent) {
   playDropSplit(e)
@@ -772,8 +736,6 @@ const progressText = computed(() => {
  *
  * 大小写不敏感匹配 `feed.name`；无关键字时直接返回 store 中的原始数组引用，
  * 这样零输入场景不会产生额外拷贝，且 store 更新后能立即反映到视图。
- *
- * @returns 过滤后的 Feed 数组；无关键字时为 feedsStore.feeds 本身
  */
 const filteredFeeds = computed(() => {
   // 「手动收录」是伪源：文章归属它，但它不是一条订阅。出现在订阅树里会有两个后果——
@@ -799,8 +761,6 @@ const collapsed = ref<Set<string>>(new Set())
  *
  * 在 `filteredFeeds`（已按名称过滤）之上做分组：每个文件夹一组，无文件夹的归入"未分类"组；
  * 同时计算每个分组的未读总数，供分组头角标显示。分组顺序跟随 `feedsStore.folders`。
- *
- * @returns 分组数组，每项含唯一 key、文件夹对象（未分类为 null）、该组订阅源列表与未读总数
  */
 const groupedFeeds = computed(() => {
   const feeds = filteredFeeds.value
@@ -832,9 +792,6 @@ const groupedFeeds = computed(() => {
  *
  * 分组头里既要渲染文本、又要作为 `title`（悬浮显示全称）的取值，两处若各写一遍
  * 三元表达式，改文案时极易漏改其中一处，故收敛成单一来源。
- *
- * @param group - 分组对象；`folder` 为 null 表示"未分类"组
- * @returns 文件夹名，未分类时返回"未分类"
  */
 function folderLabel(group: { folder: Folder | null }): string {
   return group.folder ? group.folder.name : '未分类'
@@ -849,7 +806,6 @@ function folderLabel(group: { folder: Folder | null }): string {
  * 失败原因由 store 写入 `refreshError`，这里显式弹一次——后端会拒掉与定时刷新
  * 重叠的请求（"已有刷新任务在进行中"），不提示的话用户只会觉得"点了没反应"。
  *
- * @returns 无返回值（Promise 在完成时 resolve）
  * @副作用 置位 refreshing 驱动动画；store 刷新成功后 feeds 列表与各源未读数会被更新
  */
 async function refreshFeeds() {
@@ -874,8 +830,6 @@ async function refreshFeeds() {
  * （内部 5 分钟节流、全量刷新进行中跳过，见 feedsStore.autoRefreshOnSelect），
  * 让"点开一个源就看到它的最新文章"成为默认行为。
  *
- * @param feed - 被点击的订阅源对象
- * @returns 无返回值
  * @副作用 修改 feedsStore.selectedFeed；可能触发一次后台单源刷新；翻转 isOpen
  */
 function selectFeed(feed: Feed) {
@@ -898,12 +852,12 @@ function selectFeed(feed: Feed) {
 }
 
 /**
- * 点击后短期为真：**只用于决定动效，不用于跳过同步**
+ * 点击后短期为真：只用于决定动效，不用于跳过同步
  *
  * 用户点击要"滑过去"，而折叠、命令面板跳转等变化只需瞬时落位。
  * watch 消费后立即复位，故不会把后续的真实变化误判为点击。
  *
- * 曾经的坑：早先用它让 watch **直接 return 跳过**，而点击回调里又自行同步——
+ * 曾经的坑：早先用它让 watch 直接 return 跳过，而点击回调里又自行同步——
  * 两边正好互换（点击回调早于 store 的 await、读到旧值），导致高亮滞后一次。
  * 现改为「只有 watch 一条路径 + 标记只决定动效」，选中态与胶囊永远同源。
  */
@@ -914,9 +868,6 @@ let clickedRecently = false
  *
  * 再次点击当前标签即退出（回到"全部文章"），与「仅未读 / 书签」的开关式交互一致，
  * 避免用户只能靠顶部的 × 才能退出。
- *
- * @param tagId - 标签 ID
- * @returns 无返回值；副作用为清空源选择并更新 articlesStore.tagFilterId
  */
 function selectTag(tagId: number) {
   if (articlesStore.tagFilterId === tagId) {
@@ -939,8 +890,6 @@ function selectTag(tagId: number) {
  *
  * 批量模式下不切换标签视图：模式内的操作对象是订阅源，点标签会跳去另一套
  * 文章范围，勾好的选择还在但列表已经换了一批内容，看起来像"选择丢了"。
- *
- * @param tagId - 标签 ID
  */
 function onTagClick(tagId: number) {
   if (selectMode.value) return
@@ -967,8 +916,6 @@ const showCollect = ref(false)
  *
  * 用全局 prompt modal 收集名称后交给 feedsStore.createFolder()（内部 `invoke('folders_create')`
  * 并 reload 文件夹列表）。名称缺省时不创建，直接返回。
- *
- * @returns 无返回值；可能新增一个文件夹并刷新侧边栏分组
  */
 async function createFolder() {
   const name = await modalStore.showPrompt({
@@ -984,11 +931,8 @@ async function createFolder() {
  * 从智能摘要里打开一篇文章
  *
  * 直接委托 `articlesStore.selectArticle`（按 id 取回详情并标记已读），
- * 刻意**不**顺带切换订阅源：文章可能来自任意源，而切源会连带重置文章列表与排序，
+ * 刻意不顺带切换订阅源：文章可能来自任意源，而切源会连带重置文章列表与排序，
  * 用户只是想读这一篇，不该看到中间那栏被换掉。
- *
- * @param article - 智能摘要中被点击的文章
- * @returns 无返回值；副作用为更新选中态，正文栏随即渲染该文章
  */
 async function openArticleFromDigest(article: Article) {
   await articlesStore.selectArticle(article.id)
@@ -1015,7 +959,7 @@ function closeManage() {
   managingFeed.value = null
 }
 
-// ─── 订阅源配置右键菜单 ─────────────────────────────────────────────────────
+// ─── 订阅源配置右键菜单
 
 /**
  * 右键菜单中央 store
@@ -1028,11 +972,8 @@ const ctxMenuStore = useContextMenuStore()
 /**
  * 构造某个订阅源的菜单项
  *
- * 「移动到文件夹」的子项按当前文件夹列表动态生成，并把该源**当前所在**的那一项
+ * 「移动到文件夹」的子项按当前文件夹列表动态生成，并把该源当前所在的那一项
  * 置灰——列出来是为了看得见归属，而不是给一个点了没反应的选项。
- *
- * @param feed - 被右键的订阅源
- * @returns 菜单项数组
  */
 function feedMenuItems(feed: Feed): ContextMenuItem[] {
   const currentFolder = feed.folder_id || 0
@@ -1069,9 +1010,6 @@ function feedMenuItems(feed: Feed): ContextMenuItem[] {
  *
  * 动作与菜单项一一对应（key 相同）。失败由中央 store 统一弹「操作失败」，
  * 这里不再各自 try/catch——六个区域各写一遍错误提示，最终会长出六种措辞。
- *
- * @param feed - 被右键的订阅源
- * @returns key → 动作
  */
 function feedMenuActions(feed: Feed): Record<string, () => void | Promise<void>> {
   const actions: Record<string, () => void | Promise<void>> = {
@@ -1105,10 +1043,6 @@ function feedMenuActions(feed: Feed): Record<string, () => void | Promise<void>>
  *
  * 鼠标路径直接用事件坐标；键盘路径（Shift+F10 / 菜单键）没有坐标，
  * 退化锚到该行的左下角——菜单仍贴着用户正在操作的那一行。
- *
- * @param feed - 被右键的订阅源
- * @param e - 触发事件（鼠标或键盘）
- * @returns 无返回值
  */
 function onFeedContextMenu(feed: Feed, e: MouseEvent | KeyboardEvent) {
   // 两个浮层互斥：底部「更多」菜单留着的话，会与本菜单同屏出现两个浮层面板
@@ -1142,7 +1076,6 @@ function onFeedContextMenu(feed: Feed, e: MouseEvent | KeyboardEvent) {
  * 作为 `toggle-feed-panel` 事件的处理器：面板开合是纯展示态，
  * 放到 store 里会成为无业务含义的全局状态，故留在组件内。
  *
- * @returns 无返回值
  * @副作用 翻转 isOpen
  */
 function handleToggleFeedPanel() {
@@ -1160,7 +1093,6 @@ function handleToggleFeedPanel() {
  * 弹窗一旦打开，`dialogStack` 计数立刻 +1，`App.vue` 的全局快捷键守卫
  * 会因此整体让路——重复按 `o` 不会叠出第二个弹窗。
  *
- * @returns 无返回值
  * @副作用 置位 showAdd
  */
 function handleOpenAddFeed() {
@@ -1173,7 +1105,6 @@ function handleOpenAddFeed() {
  * 与 `open-add-feed` 同一套机制：弹窗是本组件的局部状态，派发方够不着。
  * 防重同样由 `App.vue` 的弹窗守卫负责，不必在这里判。
  *
- * @returns 无返回值
  * @副作用 置位 showCollect
  */
 function handleOpenCollect() {
@@ -1187,12 +1118,10 @@ function handleOpenCollect() {
  * 1. 先重载订阅源：未读数与"手动收录"源都由后端重算，本地猜不出来；
  * 2. 再重载当前列表（按用户此刻选中的源，不是"全部"）：强行切到全部会把
  *    用户从正在看的源里拽走，而收录本身不该改变他的位置。新条目在单源视图下
- *    不出现是**正确**的——它不属于那个源；
+ *    不出现是正确的——它不属于那个源；
  * 3. 最后给一条带「查看」的提示：收录是"先存下、稍后再看"的动作，多数人不想
  *    立刻被弹进阅读页，但需要一个直达入口。
  *
- * @param id - 新文章 ID
- * @returns 无返回值
  * @副作用 重载 feeds / articles，并弹出含「查看」动作的提示
  */
 async function onCollected(id: number) {
@@ -1207,14 +1136,11 @@ async function onCollected(id: number) {
  * 响应 `reveal-in-list`：把目标订阅源滚进视野、把胶囊滑过去、播一次定位脉冲
  *
  * 派发方是 `utils/navigateToArticle`（研究工作台 / 实体仪表盘 / 命令面板共用）。
- * 目标源可能落在**已折叠**的分组里，故必须先展开那一组再测位置——否则量到的
+ * 目标源可能落在已折叠的分组里，故必须先展开那一组再测位置——否则量到的
  * 是 0 高度，滚动与胶囊都会落到列表顶部。
  *
  * 用 `block: 'nearest'` 而非居中：订阅栏多数时候一屏装得下，定位不该为了一次
  * 跳转把整栏推到别处；只有目标真的被遮住时才补上那一点。
- *
- * @param e - `reveal-in-list` 事件，detail 含 feedId
- * @returns 无返回值
  */
 async function onRevealInList(e: Event) {
   const feedId = (e as CustomEvent<{ feedId: number }>).detail?.feedId
@@ -1258,7 +1184,6 @@ async function onRevealInList(e: Event) {
  * 监听挂在 window 上（而非常规的模板事件），是因为派发方（标题栏菜单按钮）是互不关联的兄弟组件。
  * 选择在 onMounted 注册而非模块顶层执行，可确保组件销毁前能成对移除。
  *
- * @returns 无返回值
  * @副作用 在 window 上注册 `toggle-feed-panel` / `reveal-in-list` / `open-add-feed` 监听
  */
 
@@ -1294,18 +1219,15 @@ onMounted(() => {
  * 必须与 onMounted 中注册的监听成对移除，否则组件卸载后处理器仍持有组件闭包，
  * 既会造成内存泄漏，也会在重复挂载时让一次点击触发多次翻转。
  *
- * @returns 无返回值
  * @副作用 从 window 上移除 `toggle-feed-panel` 监听
  */
 /**
  * 处理文档级点击：点击更多菜单外部时关闭下拉
- *
- * @param e - 鼠标事件
  */
 /**
  * 打开更多菜单：先算好定位再显示
  *
- * 必须等菜单**已渲染**才能拿到它的高度，故nextTick 后再写样式；
+ * 必须等菜单已渲染才能拿到它的高度，故nextTick 后再写样式；
  * 否则只能按估算高度定位，菜单会偏。
  */
 async function toggleMoreMenu() {
@@ -1497,7 +1419,7 @@ onUnmounted(() => {
   gap: var(--sp-05);
 }
 
-/* ─── 文件夹分组 ─────────────────────────────────────────── */
+/* ─── 文件夹分组  */
 .folder-group { margin-bottom: var(--sp-025); }
 /* 折叠容器：用 grid-template-rows: 1fr→0fr 做高度动画，
    无需测量真实内容高度（groupedFeeds 每次都会产出新数组，测高度既贵又易错）。
@@ -1600,7 +1522,7 @@ onUnmounted(() => {
 /* 选中态未读点取品牌色，与订阅源条目的选中文字同源 */
 .tag-row.active .tag-row-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 28%, transparent); }
 
-/* ─── 底部工具条（单行图标） ─────────────────────────────────────────────────
+/* ─── 底部工具条（单行图标）
    替代原先 4 个整行按钮（~170px）：一行 ~46px，列表区多出约 130px 纵向空间。
    图标按钮全部带 title 悬浮提示弥补去掉的文字标签。 */
 .feed-toolbar {
@@ -1662,7 +1584,7 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ─── 批量操作条 ─────────────────────────────────────────── */
+/* ─── 批量操作条  */
 /* 已选计数：等宽数字，勾选增减时宽度不抖 */
 .sel-count {
   font-size: var(--fs-xs);
@@ -1701,7 +1623,7 @@ onUnmounted(() => {
   opacity: 0.5;
 }
 
-/* ─── 「更多」下拉菜单 ─────────────────────────────────────────────────────── */
+/* ─── 「更多」下拉菜单  */
 .more-menu-wrap {
   position: relative;
 }

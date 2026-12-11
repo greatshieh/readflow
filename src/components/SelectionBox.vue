@@ -49,13 +49,10 @@
 
 const props = withDefaults(
   defineProps<{
-    /** 是否选中 */
     checked: boolean
     /** 部分选中（全选按钮在半选时使用） */
     indeterminate?: boolean
-    /** 无障碍名称 */
     label: string
-    /** 是否禁用 */
     disabled?: boolean
   }>(),
   { indeterminate: false, disabled: false },
@@ -65,11 +62,6 @@ const emit = defineEmits<{
   (e: 'change', value: boolean): void
 }>()
 
-/**
- * 点击切换
- *
- * @returns 无返回值；副作用为抛出目标状态（取反）
- */
 function toggle(): void {
   if (props.disabled) return
   emit('change', !props.checked)

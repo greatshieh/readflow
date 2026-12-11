@@ -73,7 +73,6 @@ import AppSelect from '@/components/AppSelect.vue'
 import { useTopicsStore } from '@/stores/topics'
 
 const props = defineProps<{
-  /** 是否打开 */
   open: boolean
   /** 编辑的主题 id；null = 新建 */
   topicId: number | null

@@ -10,19 +10,18 @@
  * 的元数据收在这里，两处消费同一份数据。
  *
  * # 边界
- * 本表**只描述键位本身，不含动作实现**——动作要访问 store 实例，留在 `App.vue`。
+ * 本表只描述键位本身，不含动作实现——动作要访问 store 实例，留在 `App.vue`。
  * 因此一张表的双向都不是强约束：新增元数据而没写动作只是"按了没反应"（可见），
  * 反之在 `App.vue` 里加了动作却漏登记则永不可触发。改动时两侧一起改即可。
  *
  * # Esc 为什么不在表内
- * Esc 退出专注模式必须在「弹窗已打开」「焦点在输入框」这些守卫**之前**判定，
+ * Esc 退出专注模式必须在「弹窗已打开」「焦点在输入框」这些守卫之前判定，
  * 走不了统一查表的路径，故单独处理，只在帮助面板的底注里写明。
  */
 
 /** 快捷键分组：帮助面板按此分区展示 */
 type ShortcutGroup = '订阅' | '文章' | '视图' | '应用'
 
-/** 单条快捷键定义 */
 interface ShortcutDef {
   /**
    * 触发键列表：每项与 `KeyboardEvent.key.toLowerCase()` 逐字比较。
@@ -35,7 +34,6 @@ interface ShortcutDef {
   display: string
   /** 动作说明（用户视角的短句，不用技术名词） */
   label: string
-  /** 所属分组 */
   group: ShortcutGroup
 }
 
@@ -90,12 +88,6 @@ export const SHORTCUT_KEYS: ReadonlySet<string> = new Set(
 /** 帮助面板的分组标题顺序 */
 export const SHORTCUT_GROUPS: ShortcutGroup[] = ['订阅', '文章', '视图', '应用']
 
-/**
- * 按分组取快捷键列表
- *
- * @param group - 目标分组
- * @returns 该分组下的定义数组（保持 SHORTCUTS 内的相对顺序）
- */
 export function shortcutsOfGroup(group: ShortcutGroup): ShortcutDef[] {
   return SHORTCUTS.filter((s) => s.group === group)
 }

@@ -173,7 +173,7 @@
  *
  * # 与外部的边界
  * - 任务数据在 `researchStore`，本组件挂载时拉取一次（等价于拆分前"切到本 tab 时加载"）。
- * - 「去配置 →」要跳到 AI / Obsidian tab 属于**跨 tab 动作**，本组件只 emit
+ * - 「去配置 →」要跳到 AI / Obsidian tab 属于跨 tab 动作，本组件只 emit
  *   `switch-tab`，由 SettingsModal 决定怎么切。
  * - 本 tab 没有底部保存按钮：任务的增删改都是即点即提交。
  */
@@ -192,7 +192,6 @@ import type { AutomationTask } from '@/types'
 
 /** 研究 store 实例：自动化任务的读写与立即运行走其后端命令 */
 const researchStore = useResearchStore()
-/** 全局弹窗 store 实例 */
 const modalStore = useModalStore()
 /** 设置 store 实例：读取报告通道偏好与 Vault 路径 */
 const settingsStore = useSettingsStore()
@@ -202,15 +201,12 @@ const emit = defineEmits<{
   (e: 'switch-tab', tab: 'ai' | 'obsidian'): void
 }>()
 
-// ─── 自动化任务管理 ───────────────────────────────────────────────────────────
+// ─── 自动化任务管理
 
-/** 任务表单展开态 */
 const showTaskForm = ref(false)
 /** 正在编辑的任务 ID（null = 新建模式） */
 const editingTaskId = ref<number | null>(null)
-/** 任务表单保存中 */
 const savingTask = ref(false)
-/** 任务表单校验/保存错误 */
 const taskFormError = ref('')
 
 /** 表单字段：任务名称与类型 */
@@ -230,7 +226,6 @@ const formDays = ref(1)
 /** 周期报告类配置：汇总粒度（日 / 周 / 月） */
 const formKind = ref<'daily' | 'weekly' | 'monthly'>('daily')
 
-/** 任务类型选项 */
 const taskTypeOptions: SelectOption[] = [
   { value: 'batch_extract', label: '智能提取（批量）' },
   { value: 'period_report', label: '周期报告（按时间汇总）' },
@@ -240,13 +235,11 @@ const taskTypeOptions: SelectOption[] = [
   // 所以这一项是"老用户也能建出复盘任务"的唯一入口，不是可选项
   { value: 'thesis_review', label: '论点复盘（周）' },
 ]
-/** 周期报告的汇总粒度选项 */
 const periodKindOptions: SelectOption[] = [
   { value: 'daily', label: '日报' },
   { value: 'weekly', label: '周报' },
   { value: 'monthly', label: '月报' },
 ]
-/** 报告输出通道选项 */
 const channelOptions: SelectOption[] = [
   { value: 'app', label: '应用内（报告查看器）' },
   { value: 'obsidian', label: 'Obsidian Vault' },
@@ -254,12 +247,6 @@ const channelOptions: SelectOption[] = [
 ]
 
 
-/**
- * 任务类型的中文徽标文案
- *
- * @param type - 任务类型枚举值
- * @returns 中文标签；未知类型原样返回
- */
 function taskTypeLabel(type: string): string {
   const labels: Record<string, string> = {
     batch_extract: '提取',
@@ -277,9 +264,6 @@ function taskTypeLabel(type: string): string {
  *
  * 只做常见模式的友好化（每日 / 每周几 / 每小时），解析不了时原样展示
  * 表达式——宁可不翻译也不给错翻译。
- *
- * @param expr - 六位 cron（秒 分 时 日 月 周）
- * @returns 如 "每天 02:30"；无法识别时返回原表达式
  */
 function cronDesc(expr: string): string {
   const parts = expr.trim().split(/\s+/)
@@ -300,9 +284,6 @@ function cronDesc(expr: string): string {
 
 /**
  * 任务健康度文案（状态 + 时间 + 结果消息）
- *
- * @param t - 任务行
- * @returns 如 "✓ 成功 · 09-28 08:00 · 日报已生成：…"
  */
 function statusText(t: AutomationTask): string {
   const icons: Record<string, string> = {
@@ -320,9 +301,6 @@ function statusText(t: AutomationTask): string {
  *
  * 提取类缺 AI 配置 → "ai" tab；报告类缺 Vault → "obsidian" tab；
  * 无法判断时返回 null（模板据此不渲染链接）。
- *
- * @param t - 任务行
- * @returns 目标 tab；无引导目标时为 null
  */
 function guideTab(t: AutomationTask): 'ai' | 'obsidian' | null {
   // 周期报告只入库、不落盘（决策⑭），缺的一定是 AI 提供商，不是 Vault
@@ -340,8 +318,6 @@ function guideTab(t: AutomationTask): 'ai' | 'obsidian' | null {
 
 /**
  * 点击「去配置 →」：把切 tab 的意图抛给父组件
- *
- * @param t - 任务行
  */
 function goConfigure(t: AutomationTask) {
   const target = guideTab(t)
@@ -353,8 +329,6 @@ function goConfigure(t: AutomationTask) {
  *
  * 结果以全局弹窗反馈：成功展示统计消息，失败展示原因，
  * 便于用户在关闭设置页前就知道跑成了没有。
- *
- * @param t - 任务行
  */
 async function handleRunNow(t: AutomationTask) {
   try {
@@ -368,11 +342,6 @@ async function handleRunNow(t: AutomationTask) {
   }
 }
 
-/**
- * 切换任务启停
- *
- * @param t - 任务行
- */
 async function handleToggleTask(t: AutomationTask) {
   try {
     await researchStore.setTaskEnabled(t.id, !t.enabled)
@@ -383,8 +352,6 @@ async function handleToggleTask(t: AutomationTask) {
 
 /**
  * 删除任务（破坏性操作，先经全局确认弹窗）
- *
- * @param t - 任务行
  */
 async function handleDeleteTask(t: AutomationTask) {
   const ok = await modalStore.showConfirm({
@@ -403,8 +370,6 @@ async function handleDeleteTask(t: AutomationTask) {
  * 进入编辑模式：用任务当前值回填表单并展开
  *
  * config 的 JSON 结构按任务类型拆到具体输入框，解析失败回退默认值。
- *
- * @param t - 任务行
  */
 function startEdit(t: AutomationTask) {
   editingTaskId.value = t.id
@@ -414,7 +379,7 @@ function startEdit(t: AutomationTask) {
     t.task_type === 'period_report' ||
     t.task_type === 'daily_report' ||
     t.task_type === 'weekly_report' ||
-    // 漏这一处：编辑复盘任务时 formType 不重置，表单停在**上一个任务的类型**上，
+    // 漏这一处：编辑复盘任务时 formType 不重置，表单停在上一个任务的类型上，
     // 保存即改写类型与 config。与上面 buildTaskConfig 的漏法同一个失效模式
     t.task_type === 'thesis_review'
   ) {
@@ -464,12 +429,10 @@ function resetForm() {
 /**
  * 按当前表单拼装任务 config（JSON 字符串）
  *
- * 三种任务类型的 config 结构互不相同，**必须分三支**：
+ * 三种任务类型的 config 结构互不相同，必须分三支：
  * 早期只有二分支（提取 / 报告），`period_report` 混进报告分支会被写成
  * `{channel, days}`，而后端 `run_period_task` 只认 `kind` —— 任务会静默按日报跑，
  * 用户设的粒度与通道全被忽略。
- *
- * @returns config JSON 字符串
  */
 function buildTaskConfig(): string {
   if (formType.value === 'batch_extract') {
@@ -487,7 +450,7 @@ function buildTaskConfig(): string {
       window_mode: 'natural'
     })
   }
-  // 复盘没有配置，必须**在 else 之前**拦截。落到 else 会被写成 `{channel,days}`：
+  // 复盘没有配置，必须在 else 之前拦截。落到 else 会被写成 `{channel,days}`：
   // 后端 `run_review_task` 不读 config，所以当场不会报错，但用户下次「编辑 → 保存」时
   // `startEdit` 会把 channel/days 回填进报告表单，再保存就彻底变成一条报告任务。
   // 这就是"编辑再保存静默改错类型"的完整路径。
@@ -555,7 +518,7 @@ onMounted(() => {
    这里保留本 tab 独有的任务卡片族与任务表单布局——任务表单是"填完再提交"的
    一次性输入，与设置页的行式布局（改一个值即落库）不是同一类交互，故仍用纵排表单。 */
 
-/* ─── 自动化任务卡片 ───
+/* ─── 自动化任务卡片
    任务卡与设置卡片同一套材质（1px 面板边 + r-lg + 实体底），
    因为它也是"设置页里的一个对象"，不该看起来像另一种东西。 */
 .empty-tasks {

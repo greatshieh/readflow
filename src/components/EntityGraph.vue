@@ -100,13 +100,13 @@
  * 悬停高亮邻接、点击节点直接打开完整仪表盘弹窗。
  *
  * # 设计意图
- * - **零依赖**：不引 d3/echarts。节点规模是"关注实体数"级别（实测 34 个），
+ * - 零依赖：不引 d3/echarts。节点规模是"关注实体数"级别（实测 34 个），
  *   O(n²) 斥力每帧不到两千次运算，自写 40 行远比引库划算。
- * - **确定性初始布局**：用黄金角螺旋而非 `Math.random()` 播种，同一份数据
+ * - 确定性初始布局：用黄金角螺旋而非 `Math.random()` 播种，同一份数据
  *   每次打开得到同一张图，便于对照与复现问题。
- * - **数据不可变**：组件不修改传入的 `nodes/edges`，而是在内部克隆出带
+ * - 数据不可变：组件不修改传入的 `nodes/edges`，而是在内部克隆出带
  *   坐标与速度的仿真副本（`props` 是后端返回的只读载荷）。
- * - **尊重减弱动效**：`prefers-reduced-motion` 下不做逐帧动画，直接同步
+ * - 尊重减弱动效：`prefers-reduced-motion` 下不做逐帧动画，直接同步
  *   迭代到收敛再一次性渲染，避免眩晕。
  *
  * # 与父组件的关系
@@ -127,7 +127,7 @@ const props = defineProps<{
   edges: GraphEdge[]
 }>()
 
-// ─── 常量（布局与视觉参数集中在此，便于调参）────────────────────────────────
+// ─── 常量（布局与视觉参数集中在此，便于调参）
 
 /** 初始播种角度：黄金角，保证任意节点数下都均匀铺开而不重叠 */
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
@@ -147,7 +147,7 @@ const ENERGY_EPS = 0.35
 
 
 
-// ─── 选中状态 ────────────────────────────────────────────────────────────────
+// ─── 选中状态
 
 /** 悬停的节点 ID（用于高亮邻接元素；点击节点直接开仪表盘弹窗，不再有"选中"态） */
 const hoverId = ref<number | null>(null)
@@ -189,7 +189,7 @@ const { wrapRef, size, view, fitView, zoomBy, onWheel, onCanvasDown } = useGraph
 /** 是否显示操作提示（有节点时才提示） */
 const showHint = computed(() => nodes.value.length > 0)
 
-// ─── 高亮维度（节点着色模式）────────────────────────────────────────────────────
+// ─── 高亮维度（节点着色模式）
 
 /**
  * 节点配色维度：'type' 按实体类型（默认），'sentiment' 按聚合情感。
@@ -206,9 +206,6 @@ const SENTIMENT_LEGEND = [
 
 /**
  * 节点圆的配色类：按当前高亮维度返回 `eg-type-*` 或 `eg-sent-*`
- *
- * @param n - 仿真节点
- * @returns CSS 类名（供 `<circle>` 的 `:class` 使用）
  */
 function nodeColorClass(n: SimNode): string {
   if (highlightMode.value === 'sentiment') {
@@ -217,7 +214,7 @@ function nodeColorClass(n: SimNode): string {
   return `eg-type-${n.typeClass}`
 }
 
-// ─── 打开实体仪表盘 ────────────────────────────────────────────────────────
+// ─── 打开实体仪表盘
 
 /**
  * 从关系图节点打开「实体仪表盘」弹窗
@@ -225,8 +222,6 @@ function nodeColorClass(n: SimNode): string {
  * 由节点点击（pointerup 判定为点击、非拖拽）直接调用。走 window 事件
  * `open-entity-dashboard`（与 open-settings 同构），由 App.vue 监听后调
  * uiStore.openEntityDashboard 弹出完整仪表盘弹窗——不再经过中间的节点详情卡。
- *
- * @param entityId - 实体 ID
  */
 function openEntityDashboard(entityId: number): void {
   window.dispatchEvent(
@@ -234,11 +229,10 @@ function openEntityDashboard(entityId: number): void {
   )
 }
 
-// ─── 视觉映射 ────────────────────────────────────────────────────────────────
+// ─── 视觉映射
 
 /** 节点最大命中文章数（用于把半径归一化到可读区间） */
 const maxCount = computed(() => Math.max(1, ...props.nodes.map((n) => n.article_count)))
-/** 边最大共现数 */
 const maxWeight = computed(() => Math.max(1, ...props.edges.map((e) => e.weight)))
 
 /**
@@ -246,9 +240,6 @@ const maxWeight = computed(() => Math.max(1, ...props.edges.map((e) => e.weight)
  *
  * 用开方而非线性，是因为命中数分布长尾（实测 119 与 1 相差百倍），
  * 线性映射会让主体节点全挤在下限、只剩一个巨球。
- *
- * @param count - 命中文章数
- * @returns 半径（px）
  */
 function nodeRadius(count: number): number {
   const r = Math.sqrt(count / maxCount.value)
@@ -257,32 +248,26 @@ function nodeRadius(count: number): number {
 
 /**
  * 边粗细：按共现数开方缩放到 0.7–3.2px（同样为避免长尾压扁）
- *
- * @param weight - 共现文章数
- * @returns 描边宽度（px）
  */
 function edgeWidth(weight: number): number {
   return 0.7 + 2.5 * Math.sqrt(weight / maxWeight.value)
 }
 
 
-// ─── 布局仿真 ────────────────────────────────────────────────────────────────
+// ─── 布局仿真
 
 /** rAF 句柄（0 = 未在跑） */
 let rafId = 0
 /**
  * 下一次收敛后是否把视图自动适配到内容
  *
- * 只在首次布局完成时需要。拖拽节点引发的重收敛**不**重新适配，
+ * 只在首次布局完成时需要。拖拽节点引发的重收敛不重新适配，
  * 否则用户刚摆好的位置会被一次自动缩放重置掉。
  */
 let autoFit = true
 
 /**
  * 播种：用黄金角螺旋给每个节点一个确定的初始位置
- *
- * @param source - 后端返回的节点
- * @returns 带坐标与速度的仿真节点
  */
 function seed(source: GraphNode[]): SimNode[] {
   const radiusStep = 26
@@ -318,8 +303,6 @@ function seed(source: GraphNode[]): SimNode[] {
  * 3. 向心：所有节点朝原点轻微收拢，防止多个连通分量飘出视野。
  * 最后乘阻尼、限幅，得到本帧位移。被钉住的节点照常参与受力计算
  * （否则它周围的节点会失去支撑而塌陷），但不会移动自己。
- *
- * @returns 本帧所有可移动节点的位移总和（用于判断是否收敛）
  */
 function tick(): number {
   const ns = nodes.value
@@ -475,13 +458,10 @@ function rebuild(): void {
   }
 }
 
-// ─── 交互 ────────────────────────────────────────────────────────────────────
+// ─── 交互
 
 /**
  * 该边是否处于"高亮"状态（任一端点是关注节点）
- *
- * @param l - 仿真边
- * @returns 高亮时为 true
  */
 function isEdgeActive(l: { a: number; b: number }): boolean {
   const id = focusId.value
@@ -489,12 +469,6 @@ function isEdgeActive(l: { a: number; b: number }): boolean {
   return nodes.value[l.a]?.id === id || nodes.value[l.b]?.id === id
 }
 
-/**
- * 指定节点是否为关注节点的邻居
- *
- * @param id - 节点 ID
- * @returns 是邻居时为 true
- */
 function isNeighbor(id: number): boolean {
   const focus = focusId.value
   if (focus === null) return false
@@ -505,15 +479,12 @@ function isNeighbor(id: number): boolean {
 /**
  * 按下节点：进入「点击 / 拖拽」判定
  *
- * - 指针位移 ≤ 4px → 视为**点击**：松手时打开该实体的完整仪表盘弹窗；
- * - 位移超过阈值 → 视为**拖拽**：节点被**钉住**（`pinned = true`），松手后不被
+ * - 指针位移 ≤ 4px → 视为点击：松手时打开该实体的完整仪表盘弹窗；
+ * - 位移超过阈值 → 视为拖拽：节点被钉住（`pinned = true`），松手后不被
  *   物理力弹回原位，并作为锚点支撑邻接节点重新收敛（想恢复自动布局用「重排」）。
  *
  * 钉住只发生在"真的拖动过"时——单纯点开弹窗不再把节点钉死。
  * 起点坐标不取按下瞬间的指针位置，而是等第一次 pointermove 再赋值。
- *
- * @param index - 仿真节点下标
- * @param ev - 触发按下事件的指针事件（记录起始坐标，用于区分点击与拖拽）
  */
 function onNodeDown(index: number, ev: PointerEvent): void {
   const start = nodes.value[index]
@@ -555,7 +526,7 @@ function onNodeDown(index: number, ev: PointerEvent): void {
 
 
 
-// ─── 生命周期 ────────────────────────────────────────────────────────────────
+// ─── 生命周期
 
 // 容器尺寸观察（画布随弹窗宽度自适应）由 useGraphView 内部维护；
 // 这里只在挂载时启动首次布局、卸载时停掉仿真循环。
@@ -570,14 +541,14 @@ onBeforeUnmount(() => {
 // 数据变化（切时间窗 / 改最小共现数 / 增删实体后刷新）都重建布局
 watch(() => [props.nodes, props.edges], rebuild)
 
-// ─── 导出 PNG ────────────────────────────────────────────────────────────────
+// ─── 导出 PNG
 
 /**
  * 把当前关系图导出为 PNG 并触发下载
  *
  * SVG 用的颜色来自 CSS 变量（`var(--eg-c)` 等），而 `canvas` 绘制时不解析 CSS 变量，
  * 直接序列化会因 `fill: var(...)` 失效而得到透明/黑块。故导出前遍历所有元素，
- * 用 `getComputedStyle` 取**已解析**的实际色值内联为样式，规避该坑。
+ * 用 `getComputedStyle` 取已解析的实际色值内联为样式，规避该坑。
  *
  * 流程：克隆 svg → 内联计算样式 → 注入 `--surface` 背景 → 序列化 → Image 载入 canvas
  * （按 `devicePixelRatio` 放大保高清）→ `toDataURL('image/png')` → `<a download>` 触发下载。

@@ -16,15 +16,15 @@
 //!   `fs::write`——同名笔记里可能有用户的批注，重新导出只替换标记块内的机器内容。
 //!
 //! # 设计意图
-//! - **正文格式**：RSS 正文是 HTML 片段，Obsidian 虽能渲染 HTML，但原生 Markdown 才是 Vault 的
+//! - 正文格式：RSS 正文是 HTML 片段，Obsidian 虽能渲染 HTML，但原生 Markdown 才是 Vault 的
 //!   一等公民（标题层级、列表、代码块、链接都能被图谱与搜索识别），故导出时转为 Markdown。
-//! - **区分"机器的"与"用户的"**：正文按语义段包进 `<!-- readflow:begin:<name> -->` 标记块，
+//! - 区分"机器的"与"用户的"：正文按语义段包进 `<!-- readflow:begin:<name> -->` 标记块，
 //!   块之间与文件末尾的空隙是用户的书写区，重导出永不触碰。frontmatter 里
 //!   `readflow_id: article:<id>` 是身份锚点（不靠文件名，用户改名不影响）。
-//! - **原文 + 译文同文件（可选）**：原文始终导出（`content` 优先，回退 `summary`）；当用户开启
+//! - 原文 + 译文同文件（可选）：原文始终导出（`content` 优先，回退 `summary`）；当用户开启
 //!   `obsidian_use_translation` 且文章已有 AI 译文时，译文以独立的「译文」节一并写入同一篇笔记，
 //!   便于对照阅读。译文缺失时只导出原文，保证笔记不为空。
-//! - **图片本地化（本期未做）**：计划 6.2 标注图片本地化为可选，本期保留原文 http(s) 链接，
+//! - 图片本地化（本期未做）：计划 6.2 标注图片本地化为可选，本期保留原文 http(s) 链接，
 //!   不下载图片到 Vault——避免大文件 IO 与网络依赖，后续可加开关开启。
 
 use std::collections::HashMap;
@@ -124,7 +124,7 @@ pub async fn export_to_vault(pool: &SqlitePool, article_id: i64) -> Result<Strin
 /// 两篇文章第二次导出覆盖第一篇"的问题——覆盖范围被限制在块内了。
 ///
 /// # 一块都没有时的行为
-/// `summary` / `translation` 缺失时**连标记一起省略**，而不是留一个空块：空块在
+/// `summary` / `translation` 缺失时连标记一起省略，而不是留一个空块：空块在
 /// Obsidian 里表现为一段突兀的空白，且会让"这个块有没有内容"变成两处状态（标记
 /// 存在性 + 内容是否为空），将来判断"要不要写"就容易读错一边。省略后如果用户后来
 /// 有了摘要，投影会把 `summary` 块追加到文件末尾——顺序上排在 `translation` 之后，
@@ -143,7 +143,7 @@ fn build_markdown(article: &Article, source: &str, orig_md: &str, trans_md: Opti
 ///
 /// 值统一用双引号包裹，规避标题/链接里的冒号、井号被误判为 YAML 语法。
 /// `readflow_id` 放首位：它是"这篇笔记对应数据库哪一行"的唯一锚点，投影与将来可能的
-/// 反向查找都靠它，**不靠文件名**（用户改名是日常操作）。
+/// 反向查找都靠它，不靠文件名（用户改名是日常操作）。
 fn build_frontmatter(article: &Article, source: &str) -> String {
     let mut fm = String::new();
     fm.push_str(&format!("readflow_id: article:{}\n", article.id));
@@ -257,7 +257,7 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    /// 从 `pos` 起查找字节 `b` 的**绝对**下标
+    /// 从 `pos` 起查找字节 `b` 的绝对下标
     fn find(&self, b: u8) -> Option<usize> {
         self.bytes[self.pos..]
             .iter()

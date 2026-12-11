@@ -16,7 +16,7 @@
  * - `classContract.ts` 把输出对齐到既有 CSS 类名契约
  * - `wikilink.ts` / `readflowRef.ts` / `callout.ts` / `taskList.ts` / `image.ts` 各管一类语法
  * - `quote.ts` 让引用块内部结构回到 `<br>` 连接
- * 本文件只保留两件**预处理**：剥 YAML frontmatter、剥整行 HTML 注释。
+ * 本文件只保留两件预处理：剥 YAML frontmatter、剥整行 HTML 注释。
  *
  * # 为什么预处理留在库外
  * `projection.rs` 用 `<!-- readflow:begin:summary -->` 这类注释把文章导出件分成
@@ -27,7 +27,6 @@
 import { render } from './md'
 import { stripFrontmatter } from './reportMarkdown'
 
-/** 渲染选项 */
 export interface RenderOptions {
   /**
    * 当前文本所属的笔记目录（相对笔记根目录，`/` 分隔，根目录为空串）
@@ -44,9 +43,6 @@ export interface RenderOptions {
  * 一次性做全文正则替换，会把代码块里合法的 `<!-- ... -->` 也吃掉（写前端的笔记里
  * 出现 HTML 注释很正常）。按行处理 + 围栏状态可以精确到"只有独立成行的注释才算标记"。
  * 代价是同一行里注释后面的文字会一并丢弃——那种写法在导出件里不存在，用户手写也罕见。
- *
- * @param lines - 按行切分的正文
- * @returns 去掉注释行后的正文行
  */
 function stripCommentLines(lines: string[]): string[] {
   const out: string[] = []
@@ -76,13 +72,6 @@ function stripCommentLines(lines: string[]): string[] {
   return out
 }
 
-/**
- * 把 Markdown 文本渲染为安全 HTML
- *
- * @param src - 完整 Markdown 文本（可含 frontmatter）
- * @param opts - 渲染选项（图片路径解析需要 `baseDir`）
- * @returns 可直接 `v-html` 的 HTML 字符串
- */
 export function renderMarkdown(src: string, opts?: RenderOptions): string {
   const body = stripFrontmatter(src).trim()
   const lines = stripCommentLines(body.split('\n'))

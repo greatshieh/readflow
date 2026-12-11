@@ -55,9 +55,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { PeriodSource } from '@/stores/reportPeriod'
 
 const props = defineProps<{
-  /** 引用源快照 */
   source: PeriodSource
-  /** 触发按钮的视口坐标 */
   anchor: { x: number; y: number }
 }>()
 
@@ -120,12 +118,10 @@ async function loadSnippet() {
 }
 
 /**
- * Esc 关闭浮岛（**只关浮岛，不关弹窗**）
+ * Esc 关闭浮岛（只关浮岛，不关弹窗）
  *
  * 挂在 `window` 捕获阶段：`BaseModal` 在 `document` 捕获阶段监听 Esc，
  * 而捕获顺序是 window → document，故这里先拿到事件并 `stopPropagation`。
- *
- * @param e - 键盘事件
  */
 function onWindowKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
@@ -140,8 +136,6 @@ function onWindowKeydown(e: KeyboardEvent) {
  * 非模态浮岛不能靠遮罩承接"点外部"，只能自己判。用 `mousedown` 与
  * `BaseModal` 的遮罩判定同源（避免"在里面按下、拖到外面松开"被误判）。
  * 浮岛是"点谁看谁"的临时视图，不主动关掉就会一直挡着正文。
- *
- * @param e - 鼠标事件
  */
 function onDocMouseDown(e: MouseEvent) {
   const el = islandRef.value

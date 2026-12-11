@@ -2,13 +2,13 @@
  * 视频内嵌播放的 URL 工具（YouTube）
  *
  * # 职责
- * 从文章链接中识别 YouTube 视频，并构造**唯一被信任**的嵌入播放地址
+ * 从文章链接中识别 YouTube 视频，并构造唯一被信任的嵌入播放地址
  * （`https://www.youtube-nocookie.com/embed/{id}`），供正文栏渲染内嵌播放器。
  *
  * # 为什么从 link 提取，而不是信正文 content
  * 文章正文入库前要过 Rust 侧 ammonia 白名单（`src-tauri/src/rss.rs` 的
  * `sanitize_html`），`iframe` 不在白名单——RSSHub YouTube 源 description 里的
- * 嵌入代码在**入库时**就被剥掉，且数据库无原始 HTML 备份列，渲染层再也拿不回来。
+ * 嵌入代码在入库时就被剥掉，且数据库无原始 HTML 备份列，渲染层再也拿不回来。
  * 而 `article.link` 字段全程不经净化（rss.rs 解析原样透传 → db.rs batch_insert
  * 直存），RSSHub YouTube 源保留完整的 `watch?v={id}` 形态。因此视频识别的
  * 唯一可靠信息源是 link，不是 content。
@@ -54,12 +54,6 @@ const YOUTUBE_PATTERNS: readonly RegExp[] = [
   ),
 ]
 
-/**
- * 从文章链接提取 YouTube 视频 ID
- *
- * @param url - 文章链接（RSS `link` 字段原样值，未经任何净化）
- * @returns 11 位视频 ID；不属受信形态时返回 `null`
- */
 function extractYouTubeId(url: string): string | null {
   const trimmed = url.trim()
   if (!trimmed) return null
@@ -76,9 +70,6 @@ function extractYouTubeId(url: string): string | null {
  * 固定走 `youtube-nocookie.com`（隐私增强模式：播放前不落跟踪 cookie），
  * 不附加任何来自原始 URL 的参数——原始 URL 的 query 一律丢弃，
  * 播放地址的成分只有协议、主机与提取出的 ID。
- *
- * @param url - 文章链接（RSS `link` 字段原样值，未经任何净化）
- * @returns `https://www.youtube-nocookie.com/embed/{id}`；非 YouTube 链接返回 `null`
  */
 export function youtubeEmbedUrl(url: string): string | null {
   const videoId = extractYouTubeId(url)

@@ -79,7 +79,7 @@
  *
  * # 口径不在这里定
  * 对错由后端 `calibration::resolve_outcome` 算好（`verified` = 判据成立 = 原判断错）。
- * 本组件**不自己判**"什么算对"——前端再写一遍 `status === 'confirmed'`
+ * 本组件不自己判"什么算对"——前端再写一遍 `status === 'confirmed'`
  * 就等于造了第二份定义，而两处定义不会同时改。
  *
  * # 为什么默认只显示前若干条
@@ -98,7 +98,6 @@ const props = defineProps<{
 
 /** 默认显示的条数 */
 const LIMIT = 12
-/** 少于这么多条判定就不给准确率式的解读 */
 const MIN_JUDGED = 20
 
 const store = useCoverageStore()

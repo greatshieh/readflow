@@ -40,10 +40,10 @@
  * 所有状态与后端调用都在 `stores/articleChat.ts`。
  *
  * # 设计意图
- * - **非模态浮层**：刻意不用 `BaseModal`——它是"停下手上的一切先处理这件事"的模态语义，
+ * - 非模态浮层：刻意不用 `BaseModal`——它是"停下手上的一切先处理这件事"的模态语义，
  *   而追问是伴随阅读的旁路动作，用户应当能一边看着正文一边提问。因此这里沿用阅读区
  *   「研究事件」面板的同一套交互：右下角 FAB 触发、点面板外或 Esc 关闭、不锁滚动。
- * - **外点关闭自己管**：不把 DOM ref 交给父组件维护白名单，避免每加一个浮层就要改
+ * - 外点关闭自己管：不把 DOM ref 交给父组件维护白名单，避免每加一个浮层就要改
  *   `ContentColumn` 的 contains 判断；父组件只需挂载一行。面板根元素经
  *   `defineExpose({ rootEl })` 暴露，本组件据此判断"点在不在面板内"。
  *
@@ -75,7 +75,6 @@ const props = withDefaults(
 
 const chatStore = useArticleChatStore()
 
-/** 面板是否展开 */
 const panelOpen = ref(false)
 
 const fabRef = ref<HTMLElement | null>(null)
@@ -90,7 +89,6 @@ const messages = computed<ChatMessage[]>(() =>
   articleId.value === null ? [] : chatStore.messages(articleId.value)
 )
 
-/** FAB 悬浮提示 */
 const fabTitle = computed(() => {
   if (chatStore.busy) return '正在回答…'
   return messages.value.length > 0 ? `继续追问（已有 ${messages.value.length} 条对话）` : '就这篇文章向 AI 提问'
@@ -105,8 +103,6 @@ function togglePanel(): void {
  * 点到面板与 FAB 之外时收起面板
  *
  * 用 pointerdown 而非 click：与阅读区其它浮层一致，避免"面板内按下、外部松开"被误判为外点。
- *
- * @param e - 文档级指针事件
  */
 function onDocPointerDown(e: Event): void {
   if (!panelOpen.value) return
@@ -120,8 +116,6 @@ function onDocPointerDown(e: Event): void {
  * Esc 收起面板
  *
  * 只在面板展开时拦截：收起状态下不干预全局快捷键（如聚焦模式退出）。
- *
- * @param e - 文档级键盘事件
  */
 function onDocKeydown(e: KeyboardEvent): void {
   if (!panelOpen.value || e.key !== 'Escape') return
@@ -142,7 +136,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* ─── 定位：与研究 FAB 同处右下角，叠放在其上方（其 bottom 为 18px、高 38px） ─── */
+/* ─── 定位：与研究 FAB 同处右下角，叠放在其上方（其 bottom 为 18px、高 38px）  */
 .chat-fab-wrap {
   position: absolute;
   right: 18px;

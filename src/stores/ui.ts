@@ -49,7 +49,7 @@ export type MainView =
  * 导航一级：空间
  *
  * # 为什么在 MainView 之上再加一层
- * MainView 各取值本质上是**内容分类**，但一次点击会改变整个空间骨架：
+ * MainView 各取值本质上是内容分类，但一次点击会改变整个空间骨架：
  * 三栏 / 两栏 / 整幅。导航栏回答"我要进入哪种空间"才成立，回答"我要看哪类内容"
  * 就变成了七个并列的按钮——其中推荐与复盘在结构上和阅读完全同构（列表 + 正文），
  * 却各自换了一套骨架，等于把同一件事造三遍。
@@ -73,12 +73,6 @@ export const NOTE_VIEWS: readonly MainView[] = ['notes']
 /** 工作台空间的子视图（结构同构：整幅页面）；今日已上提为独立空间 */
 export const WORK_VIEWS: readonly MainView[] = ['research', 'market']
 
-/**
- * 从 MainView 推导所属空间
- *
- * @param view - 任一主屏视图
- * @returns 该视图所属空间；graph 是独立的单视图空间
- */
 function spaceOf(view: MainView): Space {
   if (HOME_VIEWS.includes(view)) return 'home'
   if (READ_VIEWS.includes(view)) return 'read'
@@ -87,7 +81,7 @@ function spaceOf(view: MainView): Space {
   return 'graph'
 }
 
-/* ─── 三栏列宽默认值 ────────────────────────────────────────────────────────
+/* ─── 三栏列宽默认值
    导出而非内联：App.vue 的「双击分隔条复位」需要与初始化用同一个数，
    两处各写一遍 260 / 360 的话，改默认值时必漏一处。 */
 /** 订阅栏默认宽度（px） */
@@ -95,7 +89,7 @@ export const FEED_W_DEFAULT = 260
 /** 文章列表栏默认宽度（px） */
 export const ARTICLE_W_DEFAULT = 360
 
-/* ─── 两栏的拖拽上下限 ──────────────────────────────────────────────────────
+/* ─── 两栏的拖拽上下限
    2026-12-01 收紧：原先是 200–460 / 280–620，上限明显过宽——460 的订阅栏会把
    正文挤到 600 以下，620 的列表栏在 1280 窗口下直接吃掉一半屏。定在
    220–340 / 320–560 之后，两栏同时拉到上限也只有 900，1280 窗口仍留给正文 380 以上。
@@ -109,7 +103,7 @@ export const ARTICLE_W_MIN = 320
 /** 文章列表栏最大宽度（px） */
 export const ARTICLE_W_MAX = 560
 
-/* ─── 阅读参考栏宽度（正文右侧：目录 / 笔记 / 追问）──────────────────────────
+/* ─── 阅读参考栏宽度（正文右侧：目录 / 笔记 / 追问）
    此前写死在 styles.css 的 `--read-rail-w: 300px`：300 是按"默认列宽下正文正好
    600"倒推出来的常量，与正文行宽绑定得过于死——目录只有三行时它白占面积，
    追问面板想并排看两段回答时又太窄。改成可拖拽后 300 仍是默认值，视觉无跳变。
@@ -177,9 +171,6 @@ export const useUiStore = defineStore('ui', () => {
    * 由关系图的入口（侧栏「更多」菜单、全局 `D` 键）、推荐流入口
    * （侧栏「更多」菜单、全局 `T` 键）、复盘页入口（同上二者，快捷键 `W`）
    * 与主屏各视图的「返回文章」按钮调用。
-   *
-   * @param view - 目标视图
-   * @returns 无返回值；副作用为覆盖 mainView，App.vue 据此切换渲染的栏组件
    */
   function setMainView(view: MainView) {
     mainView.value = view
@@ -212,8 +203,6 @@ export const useUiStore = defineStore('ui', () => {
   /**
    * 切换导航一级空间
    *
-   * @param target - 目标空间
-   * @returns 无返回值；副作用为把 mainView 置为该空间最近停留的子视图。
    *          再次点击当前空间回到该空间的默认子视图（订阅 / 今日），
    *          与原先"点当前图标即回文章"的 toggle 语义保持一致。
    */
@@ -236,7 +225,7 @@ export const useUiStore = defineStore('ui', () => {
     else mainView.value = 'graph'
   }
 
-  /* ─── 启动落点 ────────────────────────────────────────────────────────────
+  /* ─── 启动落点
      规则（定稿 2026-12-02）：跨天首次启动进首页，同一天回来恢复上次视图。
      判定用本地日历日而非固定小时窗——首页的价值是"每天重新规划一次"，
      日历日边界正好对应这个节律；8 小时窗会让午休、晚上回来都跳首页，打断连续阅读。
@@ -254,12 +243,6 @@ export const useUiStore = defineStore('ui', () => {
   /** 视图合法性：localStorage 里可能留有已删除视图的旧值 */
   const ALL_VIEWS: readonly MainView[] = ['articles', 'graph', 'recommend', 'review', 'today', 'research', 'market', 'notes']
 
-  /**
-   * 按启动偏好决定首屏视图
-   *
-   * @param startupPage - 'auto'（跨天进首页）/ 'home'（每次进首页）/ 'last'（每次恢复上次）
-   * @returns 无返回值；副作用为覆盖 mainView 并写入本次会话日期
-   */
   function applyStartup(startupPage: string) {
     const today = localDateKey()
     const lastDate = localStorage.getItem(LAST_SESSION_KEY)
@@ -279,12 +262,10 @@ export const useUiStore = defineStore('ui', () => {
     mainView.value = lastView
   }
 
-  /** 每次视图变化落盘，供「同日恢复上次」使用 */
   watch(mainView, (v) => localStorage.setItem(LAST_VIEW_KEY, v))
 
   /** 实体仪表盘弹窗当前展示的实体 ID（null = 未指定；弹窗关闭时一并清空） */
   const entityDashboardId = ref<number | null>(null)
-  /** 实体仪表盘弹窗是否打开 */
   const entityDashboardOpen = ref(false)
 
   /**
@@ -293,20 +274,12 @@ export const useUiStore = defineStore('ui', () => {
    * 由点实体的三处入口（实体列表项 / 时间线分组头 / 关系图节点）经
    * `open-entity-dashboard` 事件触发：设置目标实体 ID 并打开弹窗。
    * 仪表盘以弹窗形态呈现（区别于关系图的全屏视图），不占用主屏、不隐藏订阅栏。
-   *
-   * @param id - 目标实体 ID
-   * @returns 无返回值；副作用为设置 entityDashboardId 并置 entityDashboardOpen
    */
   function openEntityDashboard(id: number) {
     entityDashboardId.value = id
     entityDashboardOpen.value = true
   }
 
-  /**
-   * 关闭实体仪表盘弹窗
-   *
-   * @returns 无返回值；副作用为置 entityDashboardOpen 为 false 并清空 entityDashboardId
-   */
   function closeEntityDashboard() {
     entityDashboardOpen.value = false
     entityDashboardId.value = null
@@ -317,8 +290,6 @@ export const useUiStore = defineStore('ui', () => {
    *
    * 关系图的两个入口（「···更多」菜单、`D` 键）共用本方法，避免两处
    * 各写一遍三元判断而漂移；语义与快捷键一致。
-   *
-   * @returns 无返回值；副作用为翻转 mainView
    */
   function toggleGraphView() {
     mainView.value = mainView.value === 'graph' ? 'articles' : 'graph'
@@ -329,8 +300,6 @@ export const useUiStore = defineStore('ui', () => {
    *
    * 推荐流的两个入口（「···更多」菜单、`T` 键）共用本方法，与 `toggleGraphView`
    * 对称，避免两处各写一遍三元判断而漂移；语义与快捷键一致。
-   *
-   * @returns 无返回值；副作用为翻转 mainView（仅在 articles/recommend 之间）
    */
   function toggleRecommendView() {
     mainView.value = mainView.value === 'recommend' ? 'articles' : 'recommend'
@@ -342,12 +311,10 @@ export const useUiStore = defineStore('ui', () => {
    * # 为什么不复用上面两个的写法
    * `toggleGraphView` / `toggleRecommendView` 是"二元 toggle"：不在自己那一支时
    * 一律落到 `articles`。对它们没问题（图/推荐都是"看一眼就走"），但复盘页有会话状态，
-   * 从关系图或推荐流按 `W` 应当**直接进复盘**，而不是先绕回文章栏再进——
+   * 从关系图或推荐流按 `W` 应当直接进复盘，而不是先绕回文章栏再进——
    * 绕一下会让用户看到一次多余的画面闪动，且"我明明在图上按的 W"这个预期落空。
    *
    * 所以这里写"真 toggle"：在复盘就回文章，不在复盘就进复盘。
-   *
-   * @returns 无返回值；副作用为翻转 mainView（review ↔ articles，其余情况进 review）
    */
   function toggleReviewView() {
     mainView.value = mainView.value === 'review' ? 'articles' : 'review'
@@ -357,8 +324,6 @@ export const useUiStore = defineStore('ui', () => {
    * 切换专注模式
    *
    * 用于正文区域的专注按钮点击：在"正常 / 专注"两种布局间来回切换。
-   *
-   * @returns 无返回值；副作用为翻转 focusMode
    */
   function toggleFocusMode() {
     focusMode.value = !focusMode.value
@@ -368,15 +333,12 @@ export const useUiStore = defineStore('ui', () => {
    * 强制设置专注模式
    *
    * 用于全局快捷键（如 Esc 退出专注模式）等需要明确置位的场景。
-   *
-   * @param value - 目标状态：true 进入专注，false 退出专注
-   * @returns 无返回值；副作用为覆盖 focusMode
    */
   function setFocusMode(value: boolean) {
     focusMode.value = value
   }
 
-  /* ─── 三栏列宽（持久化到 localStorage，对齐 Folo 的 feedColWidth / entryColWidth）───
+  /* ─── 三栏列宽（持久化到 localStorage，对齐 Folo 的 feedColWidth / entryColWidth）
      订阅栏与文章列表栏的宽度可由分隔条拖拽调整，会话间保持；正文栏始终 flex:1 自适应。
      阅读参考栏（正文右侧）的宽度同样可拖，但它不参与三栏的宽度分配（浮在正文之上、
      正文用 padding 让位），因此单独一个键，上下限见本文件顶部的 RAIL_W_*。
@@ -391,12 +353,6 @@ export const useUiStore = defineStore('ui', () => {
    * localStorage 里可能存着旧版本写入的越界值（上限从 460/620 收紧到 340/560 之前
    * 用户拖过 500 的订阅栏）。夹紧后不回写：用户没再拖就不该悄悄改动他的存储，
    * 下次拖拽自然落盘。
-   *
-   * @param key - localStorage 键
-   * @param fallback - 缺失或非法时的默认值
-   * @param min - 下限
-   * @param max - 上限
-   * @returns 落在 [min, max] 内的宽度
    */
   function readColWidth(key: string, fallback: number, min: number, max: number): number {
     const raw = Number(localStorage.getItem(key))
@@ -413,12 +369,10 @@ export const useUiStore = defineStore('ui', () => {
   /** 阅读参考栏宽度，默认 300px */
   const railWidth = ref(readColWidth(RAIL_W_KEY, RAIL_W_DEFAULT, RAIL_W_MIN, RAIL_W_MAX))
 
-  /** 设置并持久化订阅栏宽度，拖拽分隔条时实时调用 */
   function setFeedColWidth(w: number) {
     feedColWidth.value = w
     localStorage.setItem(FEED_W_KEY, String(w))
   }
-  /** 设置并持久化文章列表栏宽度，拖拽分隔条时实时调用 */
   function setArticleColWidth(w: number) {
     articleColWidth.value = w
     localStorage.setItem(ARTICLE_W_KEY, String(w))

@@ -7,14 +7,14 @@
  * `components/FeedPanel.vue`、`components/ArticleColumn.vue`、`components/ContentColumn.vue` 消费。
  *
  * # 设计意图（核心架构规则：前端只做展示 + 必要数据处理）
- * - **RSS 抓取在 Rust 后端**：刷新订阅源时前端只发一个 `feeds_refresh` 命令，
+ * - RSS 抓取在 Rust 后端：刷新订阅源时前端只发一个 `feeds_refresh` 命令，
  *   真正的 HTTP 抓取、解析、入库都在后端完成，前端不接触网络与数据库。
- * - **写操作后整体重载**：新增 / 删除 / 刷新成功后统一调用 `loadFeeds()` 重新拉取，
+ * - 写操作后整体重载：新增 / 删除 / 刷新成功后统一调用 `loadFeeds()` 重新拉取，
  *   而不是在本地数组里手工增删。订阅源数量很小，全量重载的代价远低于
  *   维护本地增量同步逻辑，且能与后端的 `unread_count` 重算结果保持一致。
  *   （例外：刷新过程中后端会逐源广播 `refresh-progress` 事件，未读数与进度
  *   由事件监听器就地增量更新，让用户不必等整轮刷新结束才看到变化。）
- * - **失败可感知**：写操作（add / delete）重新抛出异常交由界面提示，
+ * - 失败可感知：写操作（add / delete）重新抛出异常交由界面提示，
  *   避免用户误以为操作成功；读操作（loadFeeds）则收敛为 `error` 状态。
  *
  * # 运行环境
@@ -22,7 +22,7 @@
  * 前端不持有业务数据副本（无浏览器预览态的 mock 回退）。
  *
  * # Tauri invoke 参数约定（改动前必读）
- * 前端传参一律使用 **camelCase**，Rust 端以 snake_case 接收，Tauri 自动转换。
+ * 前端传参一律使用 camelCase，Rust 端以 snake_case 接收，Tauri 自动转换。
  * 本文件中 `name` / `url` / `id` 均为单词名无需转换；
  * 若后续新增多词参数（如 `feedId`），切勿写成 snake_case。
  */
@@ -34,17 +34,12 @@ import { useToastStore } from '@/stores/toast'
 
 /** 刷新进度事件载荷（与 Rust 端 `RefreshProgress` 对应，Tauri 事件键为 camelCase） */
 interface RefreshProgressPayload {
-  /** 刚完成刷新的订阅源 ID */
   feedId: number
-  /** 订阅源名称 */
   feedName: string
-  /** 本次刷新该源新增的文章数 */
   newCount: number
-  /** 重算后该源的未读文章数 */
   unreadCount: number
   /** 已完成的源序号（从 1 起） */
   done: number
-  /** 本轮待刷新的源总数 */
   total: number
   /**
    * 本次抓取该源失败的原因（成功时为 null）
@@ -67,15 +62,12 @@ interface RefreshProgressPayload {
  * 服务两个场景：新增订阅的首次抓取、修改链接后的重抓。两者都先落库再异步回填。
  */
 interface FeedUpdatedPayload {
-  /** 订阅源 ID */
   feedId: number
   /** 回填后的最终名称（抓不到标题时为域名兜底名） */
   name: string
   /** 回填后的图标地址（可能为 null） */
   icon: string | null
-  /** 首屏文章入库后的未读数 */
   unreadCount: number
-  /** 首屏入库的新增文章数 */
   newCount: number
   /**
    * 后台抓取失败原因（成功时为 null）
@@ -90,7 +82,6 @@ interface FeedUpdatedPayload {
 interface AutoGroupResult {
   /** 本次新建的分组数量（复用已有分组不计入） */
   created_folders: number
-  /** 本次被归入分组的订阅源数量 */
   moved_feeds: number
   /** 涉及的分组名（新建 + 复用），已排序去重 */
   group_names: string[]
@@ -122,7 +113,6 @@ interface PendingDelete {
   index: number
   /** 移除前是否处于选中态，撤销时一并恢复，避免"撤回了但列表是空的" */
   wasSelected: boolean
-  /** 撤销窗口的定时器句柄，撤销或提前提交时清掉 */
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -224,9 +214,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 整体覆盖而非增量合并：订阅源数量少，且后端会在刷新流程中重算
    * `unread_count`，全量拉取才能拿到最新的未读数。
-   *
-   * @returns 无返回值；结果写入 `feeds`
-   * @throws 不向外抛出：异常被捕获后写入 `error` 并打印日志，`loading` 在 finally 中复位
    */
   async function loadFeeds() {
     loading.value = true
@@ -253,9 +240,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    * 刷新过程中后端会逐源广播 `refresh-progress` 事件（未读数已在上面的监听器里
    * 原地更新），结束后仍整表 `loadFeeds()` 兜底，保证与后端最终一致；
    * finally 复位 `refreshProgress`，避免进度文案残留在界面上。
-   *
-   * @returns 本次新增的文章数量
-   * @throws 不向外抛出：异常被捕获后打印日志并返回 0，`refreshing` 在 finally 中复位
    */
   async function refreshFeeds(): Promise<number> {
     refreshing.value = true
@@ -284,10 +268,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 与 `refreshFeeds`（全量刷新）不同，只抓取传入的这一个源，适合局部重试而不必等待全部源。
    * 同样在完成后 `loadFeeds()` 重载未读数 / 图标，与后端保持一致。
-   *
-   * @param feedId - 订阅源 ID（对应 Rust 端 `feed_id`）
-   * @returns 本次新增的文章数量；失败时返回 0
-   * @throws 不向外抛出：异常被捕获后打印日志并返回 0
    */
   async function refreshOneFeed(feedId: number): Promise<number> {
     refreshing.value = true
@@ -312,14 +292,8 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 名称缺省时传空串：后端会先用"域名兜底名"立即落库并返回 ID，真实标题、
    * 图标与首屏文章由后台任务抓取后经 `feed-updated` 事件回填——
-   * 因此新源**立即出现在侧边栏**，名称随后自动变为真实标题，无需手动刷新。
+   * 因此新源立即出现在侧边栏，名称随后自动变为真实标题，无需手动刷新。
    * （旧实现会让后端同步抓取标题后再插入，最坏阻塞 30 秒，期间列表毫无变化。）
-   *
-   * @param url - RSS/Atom URL（后端据此抓取，表级 UNIQUE，重复订阅会被拒绝）
-   * @param name - 订阅源名称（可选，默认使用 URL）
-   * @param folderId - 归属文件夹 ID，默认 0（未分类；后端会尝试按来源自动归组）
-   * @returns 新订阅源的 ID（自增主键）
-   * @throws 后端失败时原样抛出，由界面提示用户（失败时不触发重载）
    */
   async function addFeed(url: string, name?: string, folderId: number = 0) {
     try {
@@ -351,14 +325,12 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * # 与确认框的分工
    * 确认框管"手滑"，撤销管"反悔"——点完确认三秒后想起「等等我还要」时，只有撤销能救。
-   * 两者叠加等于每次删除都被打断一次，故这里**不再弹确认框**。
+   * 两者叠加等于每次删除都被打断一次，故这里不再弹确认框。
    *
    * # 边界（已知且接受）
    * - 撤销窗口内退出应用 = 删除未生效（定时器随之消失，源还在）。覆盖绝大多数用法。
    * - 窗口内若有 `loadFeeds()`（刷新、事件回填），结果会过滤掉待删项，防止"复活"。
    * - 待删超过 3 个时，最旧的一条立即落库——屏幕上不会同时挂着四条撤销机会。
-   *
-   * @param id - 订阅源 ID；不在列表中时静默返回（重复调用是合法场景）
    */
   async function unsubscribeFeed(id: number): Promise<void> {
     const idx = feeds.value.findIndex((f) => f.id === id)
@@ -392,8 +364,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    * 撤销一次取消订阅：按原位置插回并恢复选中
    *
    * 只改前端状态——撤销窗口内 DB 从未被删过，无需任何后端调用。
-   *
-   * @param id - 订阅源 ID；不在待删表里时静默返回（已被提交删除或重复点撤销）
    */
   function undoUnsubscribe(id: number): void {
     const pending = pendingDeletes.get(id)
@@ -414,8 +384,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 失败必须把源原样插回并提示：否则界面停在"已删除"，用户重启应用后发现源又冒出来，
    * 比直接报错更令人困惑。
-   *
-   * @param id - 订阅源 ID；不在待删表里时静默返回
    */
   async function commitDelete(id: number): Promise<void> {
     const pending = pendingDeletes.get(id)
@@ -447,13 +415,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 链接是否触发重抓由后端比对后决定：变更才发网络请求，未变则纯落库。
    * 已抓取的历史文章保留在原源下，书签与已读状态不受影响。
-   *
-   * @param id - 订阅源 ID
-   * @param url - 订阅源链接（支持裸 RSSHub 路由，由后端补实例前缀）
-   * @param name - 新的订阅源名称；留空表示保持原名
-   * @param folderId - 归属文件夹 ID，默认 0（未分类）
-   * @returns 无返回值；副作用为后端更新 + 重载列表（名称/分组即时反映到侧边栏与选中态）
-   * @throws 后端失败时原样抛出（如「该链接已被其它订阅源占用」），由界面内联提示
    */
   async function updateFeed(
     id: number,
@@ -476,8 +437,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    * 清空待提示的订阅源抓取错误
    *
    * 由界面层在弹出提示后调用，避免同一条错误在下次事件到达前被反复提示。
-   *
-   * @returns 无返回值；副作用为把 `feedError` 复位为 null
    */
   function clearFeedError() {
     feedError.value = null
@@ -488,9 +447,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 文件的选择与读取都在后端：Rust 弹系统「打开文件」对话框并直接解析入库，
    * 前端不参与任何文件操作（与 `exportOpml` 对称）。
-   *
-   * @returns 新导入订阅源的 ID 列表；用户在对话框中取消时为 `null`（不是错误）
-   * @throws 读取文件、解析或写入失败时原样抛出
    */
   async function importOpml(): Promise<number[] | null> {
     try {
@@ -511,9 +467,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 保存路径由后端弹出系统「另存为」对话框让用户选择，选好后由 Rust 直接写盘；
    * 前端不做任何文件操作，只负责展示结果。
-   *
-   * @returns 已写入文件的绝对路径；用户在对话框中取消时为 `null`（不是错误）
-   * @throws 后端读库或写盘失败时原样抛出
    */
   async function exportOpml(): Promise<string | null> {
     try {
@@ -530,15 +483,12 @@ export const useFeedsStore = defineStore('feeds', () => {
    *
    * 设计为同步函数，因为它只改变视图筛选条件，没有任何持久化语义；
    * 文章列表的联动加载由调用方（如 ArticleColumn.vue）监听选中态后再触发。
-   *
-   * @param feed - 订阅源对象（直接持有引用，故界面可即时读取其 name 等字段）
-   * @returns 无返回值；副作用为更新 `selectedFeed`
    */
   function selectFeed(feed: Feed) {
     selectedFeed.value = feed
   }
 
-  /* ─── 选中即刷新（带节流）────────────────────────────────────────────────
+  /* ─── 选中即刷新（带节流）
      点击订阅源时后台静默刷一次该源，让"我刚点开就有新文章"成为常态；
      但刷新是网络动作，不节流的话快速切源会形成刷新风暴，故同一源
      5 分钟内只刷一次。全量刷新进行中（refreshing 已被 refreshFeeds 持有）
@@ -553,14 +503,11 @@ export const useFeedsStore = defineStore('feeds', () => {
   /**
    * 选中订阅源后的静默自动刷新（fire-and-forget）
    *
-   * 由 FeedPanel 的选中处理器调用，**不 await**——刷新结果经 loadFeeds 重载
+   * 由 FeedPanel 的选中处理器调用，不 await——刷新结果经 loadFeeds 重载
    * 未读数、经 ArticleColumn 的既有 watch 反映到列表，调用方不该被网络阻塞。
    *
    * 节流规则：同一源 5 分钟内只刷一次（无论结果成败，时间戳都推进——
    * 失败重试应走列表顶部的「刷新当前源」按钮，而不是每次点击都重试）。
-   *
-   * @param feedId - 被选中的订阅源 ID
-   * @returns 无返回值；失败已由 refreshOneFeed 内部吞掉（返回 0）
    */
   async function autoRefreshOnSelect(feedId: number): Promise<void> {
     if (refreshing.value) return
@@ -574,10 +521,8 @@ export const useFeedsStore = defineStore('feeds', () => {
   /**
    * 取消选中订阅源（回到"全部文章"范围）
    *
-   * 供标签视图切换时使用：标签与订阅源是**互斥的范围**，选中标签必须先退出源选择，
+   * 供标签视图切换时使用：标签与订阅源是互斥的范围，选中标签必须先退出源选择，
    * 否则两个范围同时生效，列表会陷入"看着是标签、实际被源过滤掉一半"的混乱。
-   *
-   * @returns 无返回值；副作用为把 `selectedFeed` 置空
    */
   function clearSelectedFeed() {
     selectedFeed.value = null
@@ -597,13 +542,6 @@ export const useFeedsStore = defineStore('feeds', () => {
     }
   }
 
-  /**
-   * 新建文件夹
-   *
-   * @param name - 文件夹名称
-   * @returns 无返回值；副作用为后端创建 + 重载列表
-   * @throws 后端失败时原样抛出
-   */
   async function createFolder(name: string) {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
@@ -617,11 +555,6 @@ export const useFeedsStore = defineStore('feeds', () => {
 
   /**
    * 重命名 / 调整文件夹顺序
-   *
-   * @param id - 文件夹 ID
-   * @param name - 新名称
-   * @param position - 新顺序
-   * @throws 后端失败时原样抛出
    */
   async function updateFolder(id: number, name: string, position: number) {
     try {
@@ -636,9 +569,6 @@ export const useFeedsStore = defineStore('feeds', () => {
 
   /**
    * 删除文件夹（其下订阅源自动移回"未分类"）
-   *
-   * @param id - 文件夹 ID
-   * @throws 后端失败时原样抛出
    */
   async function deleteFolder(id: number) {
     try {
@@ -653,10 +583,6 @@ export const useFeedsStore = defineStore('feeds', () => {
 
   /**
    * 把订阅源移动到指定文件夹（folderId=0 表示移出、归入"未分类"）
-   *
-   * @param feedId - 订阅源 ID
-   * @param folderId - 目标文件夹 ID
-   * @throws 后端失败时原样抛出
    */
   async function moveFeedToFolder(feedId: number, folderId: number) {
     try {
@@ -681,10 +607,6 @@ export const useFeedsStore = defineStore('feeds', () => {
    * # 与待删队列的关系
    * 勾选只在当前列表里进行，而待删项已从列表移除，正常不会重叠；仍然清理同 ID
    * 条目，是因为那个定时器到期会再删一次（幂等），失败路径却会把旧对象插回列表。
-   *
-   * @param ids - 订阅源 ID 列表
-   * @returns 后端实际删除的条数
-   * @throws 后端失败时原样抛出（整体回滚，界面保持原样，由调用方提示）
    */
   async function batchUnsubscribeFeeds(ids: number[]): Promise<number> {
     if (ids.length === 0) return 0
@@ -714,11 +636,6 @@ export const useFeedsStore = defineStore('feeds', () => {
 
   /**
    * 批量把订阅源移动到指定文件夹（订阅栏多选模式）
-   *
-   * @param ids - 订阅源 ID 列表
-   * @param folderId - 目标文件夹 ID（0 表示移出、归入"未分类"）
-   * @returns 后端实际更新的条数
-   * @throws 后端失败时原样抛出
    */
   async function batchMoveFeeds(ids: number[], folderId: number): Promise<number> {
     if (ids.length === 0) return 0
@@ -743,14 +660,11 @@ export const useFeedsStore = defineStore('feeds', () => {
    * 按来源自动分组（一键整理存量订阅源）
    *
    * 由后端扫描全部订阅源，把 URL 指向同一来源（普通站点取域名、RSSHub 源取路由
-   * 第一段平台名）且数量达到 2 个的**未分类**源归入同名分组。
+   * 第一段平台名）且数量达到 2 个的未分类源归入同名分组。
    * 已被手工归入文件夹的源不受影响，因此可以放心重复点击。
    *
    * 副作用不仅限于 feeds：后端可能新建文件夹，所以两者都要重载，
    * 否则侧边栏会出现"订阅源已归组但分组头不存在"的错乱。
-   *
-   * @returns 后端返回的整理结果（新建分组数 / 归入源数 / 分组名列表）
-   * @throws 后端失败时原样抛出，由界面提示
    */
   async function autoGroupBySource(): Promise<AutoGroupResult> {
     try {

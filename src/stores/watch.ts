@@ -5,13 +5,13 @@
  * 「我接下来要等什么」这一层的前端状态：列表、新建、改、落幕、重开、升级成论点。
  *
  * # 为什么单独一个 store，而不是塞进 theses.ts
- * 备忘录**还没有方向**——它既不是判断（`theses` 会进准确率分母），
+ * 备忘录还没有方向——它既不是判断（`theses` 会进准确率分母），
  * 也不是判据（绑在论点上、一对一）。把两种成熟度的东西塞进同一个 store，
  * 迟早会有人顺手给它加个"置信度"字段，那一刻它就悄悄变成了判断。
  *
  * # 序列化约定
  * 出参是 Rust 的 camelCase（`entityId` / `dueAt` / `overdueDays`），
- * 入参是**内层 snake_case**（`entity_id` / `due_at` / `resolved_note`），
+ * 入参是内层 snake_case（`entity_id` / `due_at` / `resolved_note`），
  * 与 `CoverageInput` / `FalsifierInput` 同一约定。写错会硬失败
  * `invalid args for command`，不会静默写空值。
  */
@@ -34,9 +34,7 @@ export interface WatchNote {
   /** `YYYY-MM-DD`；null = 不定期 */
   dueAt: string | null
   status: WatchStatus
-  /** 跟出结论后升级成的论点 */
   thesisId: number | null
-  /** 跟完时的一句话结论 */
   resolvedNote: string
   createdAt: string
   updatedAt: string
@@ -66,10 +64,8 @@ export interface WatchPatch {
   due_at?: string
 }
 
-/** 落幕入参 */
 export interface CloseWatchInput {
   id: number
-  /** done / dropped */
   status: 'done' | 'dropped'
   /** done 必须写一句结论（后端会拒空的） */
   resolved_note?: string
@@ -91,7 +87,6 @@ export interface WatchItem {
   resolvedNote: string
   /** 什么时候看的；null = 还没看 */
   resolvedAt: string | null
-  /** 这一条升级成的论点 */
   thesisId: number | null
   createdAt: string
   updatedAt: string
@@ -124,11 +119,6 @@ export const useWatchStore = defineStore('watch', () => {
   const loading = ref(false)
   const error = ref('')
 
-  /**
-   * 拉列表
-   *
-   * @param entityId - 只看某个标的；不传 = 全部
-   */
   async function load(entityId?: number) {
     loading.value = true
     error.value = ''
@@ -144,12 +134,6 @@ export const useWatchStore = defineStore('watch', () => {
     }
   }
 
-  /**
-   * 新建一条
-   *
-   * @param input - 内容（实体必填：没有归属的条目进不了任何编年史）
-   * @returns 新行 ID
-   */
   async function create(input: NewWatchNote): Promise<number> {
     const id = await invoke<number>('watch_note_create', { input })
     await load()
@@ -186,18 +170,16 @@ export const useWatchStore = defineStore('watch', () => {
     await load()
   }
 
-  /** 删除一条 */
   async function remove(id: number) {
     await invoke('watch_note_delete', { id })
     await load()
   }
 
-  // ─── 跟踪点 ───────────────────────────────────────────────────────────────
+  // ─── 跟踪点
   //
   // 点级「已看」不等于备忘落幕：部分看完继续跟是常态。
   // 点级 thesisId 独立于备忘级——三个点成熟一个升一个。
 
-  /** 给一轮跟踪加一个点 */
   async function addItem(input: NewWatchItem): Promise<number> {
     const id = await invoke<number>('watch_item_add', { input })
     await load()

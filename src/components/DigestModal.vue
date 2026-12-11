@@ -100,7 +100,6 @@ import type { Article, EntityArticleGroup } from '@/types'
  * 否则运行时会以 "open is not defined" 直接抛错。
  */
 const props = defineProps<{
-  /** 弹窗是否打开 */
   open: boolean
 }>()
 
@@ -114,15 +113,8 @@ const feedsStore = useFeedsStore()
 
 /** 按实体分组的高分文章（后端返回，直接渲染） */
 const groups = ref<EntityArticleGroup[]>([])
-/** 加载状态 */
 const loading = ref(false)
 
-/**
- * 获取订阅源名称
- *
- * @param feedId - 订阅源 ID
- * @returns 订阅源名称，不存在时返回 '未知源'
- */
 function getFeedName(feedId: number): string {
   const feed = feedsStore.feeds.find(f => f.id === feedId)
   return feed?.name || '未知源'
@@ -130,9 +122,6 @@ function getFeedName(feedId: number): string {
 
 /**
  * 格式化时间显示
- *
- * @param time - ISO 时间字符串
- * @returns 格式化后的时间字符串（如 "3小时前"）
  */
 function formatTime(time: string): string {
   const date = new Date(time)
@@ -147,23 +136,12 @@ function formatTime(time: string): string {
   return date.toLocaleDateString('zh-CN')
 }
 
-/**
- * 根据分数返回对应的样式类名
- *
- * @param score - 文章评分（0-100）
- * @returns CSS 类名
- */
 function scoreClass(score: number): string {
   if (score >= 80) return 'score-high'
   if (score >= 60) return 'score-medium'
   return 'score-low'
 }
 
-/**
- * 加载按实体分组的高分文章
- *
- * @returns 无返回值；结果写入 `groups`
- */
 async function loadHighScore() {
   loading.value = true
   try {
@@ -179,12 +157,6 @@ async function loadHighScore() {
   }
 }
 
-/**
- * 选中文章并跳转至阅读模式
- *
- * @param article - 目标文章
- * @returns 无返回值；父组件负责切换选中态，本组件随后关闭
- */
 function handleSelectArticle(article: Article) {
   emit('selectArticle', article)
   emit('close')
@@ -195,11 +167,6 @@ function close() {
   emit('close')
 }
 
-/**
- * 触发全库文章评分
- *
- * @returns 无返回值；评分完成后重新加载分组
- */
 async function handleScoreAll() {
   try {
     await entitiesStore.scoreArticles()
@@ -210,7 +177,6 @@ async function handleScoreAll() {
   }
 }
 
-/** 监听 open 变化，打开时加载数据 */
 watch(() => props.open, async (val) => {
   if (!val) return
   // 实体列表可能尚未加载（用户没进过研究工作台），而"全库评分"按钮要在

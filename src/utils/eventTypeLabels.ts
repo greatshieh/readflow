@@ -16,11 +16,9 @@
  *   其 label 即用户写的值（为空则回退为 value 原样展示）。
  */
 
-/** 单个事件类型项 */
 export interface EventTypeItem {
   /** 枚举值（与后端 PRESET_DOMAINS / custom_event_types.value 对齐） */
   value: string
-  /** 中文标签 */
   label: string
 }
 
@@ -92,10 +90,6 @@ export const PRESET_DOMAIN_LABELS: Record<string, string> = {
 
 /**
  * 合并「生效事件类型枚举」：启用预设领域的类型并集 + 自定义类型
- *
- * @param enabledDomains - 设置页启用的预设领域 key 列表（可为空）
- * @param customTypes - 自定义事件类型列表（来自 custom_event_types 表）
- * @returns 去重后的事件类型项（用于筛选下拉 / 标签渲染）
  */
 export function mergeEffectiveEventTypes(
   enabledDomains: string[],

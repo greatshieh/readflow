@@ -5,22 +5,22 @@
 //! （例如 7 个 wired.com 频道归入「WIRED」），让侧边栏在订阅数增长后依然可读。
 //!
 //! # 为什么"来源"不能直接取域名
-//! RSSHub 是**中转实例**：`https://rsshub.app/anthropic/research` 与
+//! RSSHub 是中转实例：`https://rsshub.app/anthropic/research` 与
 //! `https://rsshub.app/eastmoney/report/industry` 的域名完全相同，真实来源却毫无关系。
 //! 若按域名分组，这些源会被错误地并成一组「rsshub.app」。
 //! 因此 RSSHub 形态的 URL 必须剥掉实例前缀、取路由第一段（平台名）作为来源标识。
 //!
 //! # 设计意图
-//! - **阈值保护**：只有同一来源存在 [`MIN_FEEDS_PER_GROUP`] 个及以上订阅源时才建组。
+//! - 阈值保护：只有同一来源存在 [`MIN_FEEDS_PER_GROUP`] 个及以上订阅源时才建组。
 //!   否则 20 个不同站点会产出 20 个单源分组，视觉上等于"未分类"却多出 20 个折叠头。
-//! - **不覆盖用户意图**：自动分组只处理 `folder_id = 0`（未分类）的源；
+//! - 不覆盖用户意图：自动分组只处理 `folder_id = 0`（未分类）的源；
 //!   新增订阅时若调用方已显式指定文件夹，则完全跳过自动分组。
-//! - **与实例无关**：RSSHub 源换了实例（官方实例不可用时自动切到备选实例）只是前缀变了，
+//! - 与实例无关：RSSHub 源换了实例（官方实例不可用时自动切到备选实例）只是前缀变了，
 //!   真实来源并未改变，因此判定按"主机名是不是 RSSHub 实例"来做，
 //!   而不是死认某个固定的实例前缀。
-//! - **命名可读**：分组名优先取组内源名的公共前缀（`WIRED - AI` / `WIRED - Gear`
+//! - 命名可读：分组名优先取组内源名的公共前缀（`WIRED - AI` / `WIRED - Gear`
 //!   → `WIRED`），取不到公共前缀再退回来源 key（域名或 RSSHub 平台名）。
-//! - **失败不阻塞主流程**：调用方（[`crate::feeds_add`]）对本模块的错误只记日志，
+//! - 失败不阻塞主流程：调用方（[`crate::feeds_add`]）对本模块的错误只记日志，
 //!   自动分组属于"锦上添花"，不能因为它失败而让添加订阅整体失败。
 
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ pub const MIN_FEEDS_PER_GROUP: usize = 2;
 /// 自动分组结果（返回给前端做结果提示）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupResult {
-    /// 本次**新建**的分组数量（复用已有分组不计入）
+    /// 本次新建的分组数量（复用已有分组不计入）
     pub created_folders: i64,
     /// 本次被归入分组的订阅源数量
     pub moved_feeds: i64,
@@ -250,7 +250,7 @@ pub async fn assign_source_group(
 /// 一键整理存量订阅源：把同来源且尚未分组的源归入自动分组
 ///
 /// # 行为约定
-/// - 只处理 `folder_id = 0`（未分类）的源，**不动**用户已手工归类到任何文件夹的源；
+/// - 只处理 `folder_id = 0`（未分类）的源，不动用户已手工归类到任何文件夹的源；
 /// - 分组名已存在时复用，不重复创建；
 /// - 组内若没有任何"未分类"的源，则连分组都不创建，避免留下空分组。
 pub async fn auto_group(pool: &SqlitePool) -> Result<GroupResult, String> {

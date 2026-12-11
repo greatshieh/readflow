@@ -4,19 +4,19 @@
 //! 按 config 中的 channel 写入目标位置（应用内数据目录 / Obsidian Vault / 两者）。
 //!
 //! 设计要点：
-//! - 报告内容是**事件列表**而非摘要：每条事件含日期、类型、事实、证据引用与来源链接，
+//! - 报告内容是事件列表而非摘要：每条事件含日期、类型、事实、证据引用与来源链接，
 //!   保持与事件库一致的可溯源语义；
-//! - 正文按 **Obsidian 惯例**渲染（YAML frontmatter + callout + 实体双链）：
+//! - 正文按 Obsidian 惯例渲染（YAML frontmatter + callout + 实体双链）：
 //!   报告最终与用户既有笔记共存于同一个 Vault，frontmatter 供 dataview 按类型建视图，
 //!   双链供实体笔记的反链面板自动聚合。应用内查看器是等宽纯文本展示，由前端
-//!   `reportMarkdown.ts::stripFrontmatter` 在**展示时**剥掉头部——
+//!   `reportMarkdown.ts::stripFrontmatter` 在展示时剥掉头部——
 //!   磁盘上的文件始终保留完整格式，只有界面呈现会被裁剪；
 //! - 输出通道由任务 config 决定（channel 字段：`app` / `obsidian` / `both`），
 //!   缺配置时报 Unconfigured 引导用户，而不是静默失败；
 //! - 报告文件统一落盘到应用数据目录 `reports/`（app/file/both 通道），
 //!   Phase C 的应用内报告查看器从这里读取；obsidian 与 both 通道额外写入用户 Vault；
 //! - `both` 是"应用内 + Vault"双写：既保留可被查看器读取的那份，又同步进 Vault。
-//!   它**先校验 Vault 配置再写任何文件**，避免留下"应用内已更新、Vault 没有"的不一致状态。
+//!   它先校验 Vault 配置再写任何文件，避免留下"应用内已更新、Vault 没有"的不一致状态。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -126,7 +126,7 @@ struct ReportConfig {
     /// 导出瞬间的界面主题快照（亮/暗 + 强调色十六进制值）。
     ///
     /// # 为什么报告需要它
-    /// 报告是**离线单文件 HTML**，脱离 App 独立打开，无法读取运行时的
+    /// 报告是离线单文件 HTML，脱离 App 独立打开，无法读取运行时的
     /// `data-theme` / `data-accent` 属性。此前只能靠 `@media (prefers-color-scheme)`
     /// 猜测系统主题，于是「应用里选了亮色、系统是暗色」这类组合会渲染成另一套配色，
     /// 与用户导出时看到的界面不一致。把此刻的主题与主色写进 HTML 的 `:root`，
@@ -248,11 +248,11 @@ fn parse_report_config(config_json: &str, kind: ReportKind) -> ReportConfig {
 /// 生成一份报告并落盘（cron 任务与手动生成共用的核心实现）
 ///
 /// 流程：解析 config → 聚合事件 → 渲染 Markdown → 按 channel 落盘。
-/// 与 [`run_report_task`] 的区别在于**不涉及任务行**：既不从 `automation_tasks`
+/// 与 [`run_report_task`] 的区别在于不涉及任务行：既不从 `automation_tasks`
 /// 取配置，也不回写运行状态，因此"手动生成报告"无需先创建任何任务。
 ///
 /// 文件名由 [`report_filename`] 按类型与日期确定，因此同一时间窗口重复生成会落到
-/// 同一个文件上（日报按日期、周报按 ISO 周号）。**但它不会覆盖用户写的内容**：
+/// 同一个文件上（日报按日期、周报按 ISO 周号）。但它不会覆盖用户写的内容：
 /// Markdown 走 [`projection::project_document`] 做块级合并（只替换标记块内的机器
 /// 内容，块外与 frontmatter 里用户自己的键原样保留），HTML 作为一次性渲染产物整篇
 /// 覆盖（理由见 [`write_report_to`] 的注释）。
@@ -535,8 +535,8 @@ fn parse_narration(raw: &str) -> Option<Narration> {
 /// # 为什么需要
 /// 叙述是本报告里唯一由模型自由书写的段落。提示词里写了"可用 `[事件#id]` 引用"
 /// 和"不得编造数据"，但提示词只是要求，判定必须由代码做：
-/// - **引用**：模型会写出不存在的 id（幻觉 id 或从别的报告里带过来），点过去是死链
-/// - **数字**：`[事件#3]` 只能证明"有个事件 3"，不能证明"营收增长 40%"这句话里的
+/// - 引用：模型会写出不存在的 id（幻觉 id 或从别的报告里带过来），点过去是死链
+/// - 数字：`[事件#3]` 只能证明"有个事件 3"，不能证明"营收增长 40%"这句话里的
 ///   40% 出自事件 3。数字必须能在本次全部事件的 fact / 实体名里找到出处
 ///
 /// 与 `period.rs` 的 `refs` 校验行为对齐：越界编号直接丢弃，不静默保留。
@@ -870,7 +870,7 @@ fn render_report_html(
     ));
     s.push_str("<style>\n");
     s.push_str(HTML_STYLE);
-    // 主题快照注入：放在 HTML_STYLE **之后**，用 `:root` 同优先级覆盖其默认取值，
+    // 主题快照注入：放在 HTML_STYLE 之后，用 `:root` 同优先级覆盖其默认取值，
     // 于是界面配色（而非系统配色）胜出；未注入时不写任何声明，兜底分支自然生效。
     if let Some(theme) = theme {
         let vars = theme.to_css_vars();
@@ -1081,7 +1081,7 @@ fn render_report(kind: ReportKind, days: i64, rows: &[EventWithContext]) -> Stri
     let period = format!("近 {} 天", days);
 
     // readflow_id 的周期段与文件名（[`report_basename`]）取自同一个函数
-    // [`report_identity_key`]，二者因此**不可能**对不上。这不是洁癖：投影会比对
+    // [`report_identity_key`]，二者因此不可能对不上。这不是洁癖：投影会比对
     // 文件里的 `readflow_id` 与本次要写的 ID，不一致就拒绝合并（防止两篇同名笔记
     // 互相覆盖）。周报的键必须是 ISO 周号而不是"今天"——否则周一生成、周五重跑
     // 会被判成"另一条记录"，同一周内再也更新不了。
@@ -1134,11 +1134,11 @@ fn render_report_summary(period: &str, rows: &[EventWithContext]) -> String {
 
 /// `body` 块：按实体分组的事件列表
 ///
-/// 无事件时返回提示 callout，**仍然产出一个 `body` 块**，不做成"条件产出"。
+/// 无事件时返回提示 callout，仍然产出一个 `body` 块，不做成"条件产出"。
 ///
-/// 这跟 `obsidian.rs` 里 `summary` / `translation` 的条件产出是**故意不同**的，别统一：
+/// 这跟 `obsidian.rs` 里 `summary` / `translation` 的条件产出是故意不同的，别统一：
 /// 那两块是"有才有意义"的可选内容，没有就该从文件里消失（投影会删掉不再产出的块）；
-/// 而"本期无动态"是这个报告的一种**正常状态**，不是内容缺失——写一句提示比让正文
+/// 而"本期无动态"是这个报告的一种正常状态，不是内容缺失——写一句提示比让正文
 /// 区域凭空少一块更诚实，也让跨期归档对比时骨架稳定。
 fn render_report_body(rows: &[EventWithContext]) -> String {
     if rows.is_empty() {
@@ -1216,7 +1216,7 @@ fn truncate_title(title: &str) -> String {
     }
 }
 
-/// 报告的**周期身份键**：日报用日期，周报用 ISO 周号
+/// 报告的周期身份键：日报用日期，周报用 ISO 周号
 ///
 /// 文件名（[`report_basename`]）与 frontmatter 的 `readflow_id` 都从这里取，
 /// 保证"文件叫什么"与"文件里写着我是谁"永远一致。这条一致性不是文案问题：
@@ -1261,7 +1261,7 @@ fn deliver_to_app_dir(kind: ReportKind, markdown: &str, html: &str) -> Result<St
 /// 目录优先级：config 的 `vault_subpath`（显式指定最高）→「设置 → Obsidian」的
 /// 导出目录（与文章导出共用，使报告与文章笔记落在同一处）→ 兜底 `ReadFlow`。
 ///
-/// 本函数同时承担**配置校验**：Vault 路径未配置时即以"未配置"开头报错，
+/// 本函数同时承担配置校验：Vault 路径未配置时即以"未配置"开头报错，
 /// 因此 `both` 通道可以在写任何文件之前先调用它，避免产出半成品。
 async fn resolve_vault_dir(pool: &SqlitePool, subpath: Option<&str>) -> Result<PathBuf, String> {
     let vault_path = Setting::get(pool, KEY_VAULT_PATH)
@@ -1284,25 +1284,25 @@ async fn resolve_vault_dir(pool: &SqlitePool, subpath: Option<&str>) -> Result<P
 
 /// 把报告写入指定目录（必要时创建目录）
 ///
-/// **这是全应用唯一一处写报告文件的地方**：`app` / `file` / `obsidian` / `both`
+/// 这是全应用唯一一处写报告文件的地方：`app` / `file` / `obsidian` / `both`
 /// 四个通道最终都走到这里，因此"重新生成会不会覆盖用户批注"只需要在这一个函数里
 /// 保证一次。
 ///
 /// # 为什么 Markdown 合并、HTML 整篇覆盖（有意的非对称，别顺手统一）
 /// 报告文件按「类型 + 周期」命名，同一周期重跑落在同一个文件上。对这两份文件，
-/// 用户的参与方式是**根本不同**的：
+/// 用户的参与方式是根本不同的：
 ///
-/// - `.md` 是**工作面**。它进用户的 Obsidian Vault，和既有笔记并列，用户会在里面
+/// - `.md` 是工作面。它进用户的 Obsidian Vault，和既有笔记并列，用户会在里面
 ///   写批注、画箭头、加自己的结论。所以它必须走
 ///   [`crate::projection::project_document`]——只替换标记块内的机器内容，块外一个字
 ///   都不动。
-/// - `.html` 是**一次性渲染产物**。它存在的意义是"给人看 / 打印 / 发出去"，样式全
+/// - `.html` 是一次性渲染产物。它存在的意义是"给人看 / 打印 / 发出去"，样式全
 ///   内联、无外部依赖（见 [`render_report_html`] 的模块头）。没人会在 HTML 源码里
-///   写批注——真要批注也是在浏览器里不落盘。所以它整篇覆盖是**对的**，合并反而
+///   写批注——真要批注也是在浏览器里不落盘。所以它整篇覆盖是对的，合并反而
 ///   会让样式更新不彻底：旧 HTML 的 `<style>` 块留在文件里，新样式混进去，症状是
 ///   "改了样式但看起来没变"。
 ///
-/// 一句话：**md 是用户可以编辑的，html 是产物**。把 html 也改成块合并，等于给一个
+/// 一句话：md 是用户可以编辑的，html 是产物。把 html 也改成块合并，等于给一个
 /// 没人编辑的文件加上"用户区"，只会制造"为什么我的 HTML 没更新"这类新问题。
 fn write_report_to(
     dir: &Path,

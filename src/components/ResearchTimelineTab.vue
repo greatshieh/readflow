@@ -308,7 +308,7 @@
  *
  * # 挂载语义（与外壳的契约）
  * 本页签经 `v-show` 常驻挂载（外壳五个页签共用此模式，为的是筛选参数跨页签
- * 与跨开关持久），因此**不能用"每次切入本页签"当加载信号**：
+ * 与跨开关持久），因此不能用"每次切入本页签"当加载信号：
  * - 进入工作台（本组件 setup，见 {@link initialLoad}）→ 重置临时态并拉取时间线；
  * - 筛选变化 → 重新查询。
  * 事件数据来自 research store（后端 JOIN 好实体名与文章标题，前端零拼装）。
@@ -358,7 +358,7 @@ const toast = useToastStore()
 const ctxMenu = useContextMenuStore()
 
 /**
- * 页签根元素（`.m-body`）：本页签的**滚动容器**
+ * 页签根元素（`.m-body`）：本页签的滚动容器
  *
  * 不是 window——右列自己滚（工作台占满主屏，页面本身不滚）。跳原文前读它的
  * `scrollTop`，返回时再写回去；写成 window 会让"回到原处"永远落在顶部。
@@ -380,7 +380,7 @@ const filterEntityId = ref<number>(0)
 
 /** 实体下拉选项：首项是"全部实体"，其余来自实体表（动态，故用 computed）。
     实体列表的加载由外壳在进入工作台时统一保证（时间线筛选与实体页签共用）。 */
-// 列表现在含**禁用**实体：禁用只让它退出评分口径，它的事件照常入库，
+// 列表现在含禁用实体：禁用只让它退出评分口径，它的事件照常入库，
 // 所以这里必须能筛到它。加后缀是为了让人一眼看出"筛到了却没有新东西"的原因。
 const entityOptions = computed<SelectOption[]>(() => [
   { value: 0, label: '全部实体' },
@@ -435,7 +435,6 @@ const typeOptions: SelectOption[] = [
   ...eventTypesStore.effectiveTypes.map((t) => ({ value: t.value, label: t.label })),
 ]
 
-/** 情感下拉选项 */
 const sentimentOptions: SelectOption[] = [
   { value: '', label: '全部情感' },
   { value: 'positive', label: '利好' },
@@ -443,7 +442,6 @@ const sentimentOptions: SelectOption[] = [
   { value: 'neutral', label: '中性' },
 ]
 
-/** 排序下拉选项 */
 const sortOptions: SelectOption[] = [
   { value: 'entity', label: '按实体' },
   { value: 'date', label: '按时间' },
@@ -455,10 +453,9 @@ const expandedEventId = ref<number>(-1)
 /** 正在删除的事件 ID（-1 = 无删除进行中），用于按钮禁用与串行保护 */
 const deletingId = ref<number>(-1)
 
-/** 批量提取进行中 */
 const extracting = ref(false)
 
-// ─── 挂到论点（P3）────────────────────────────────────────────────────────────
+// ─── 挂到论点（P3）
 /** 立场档位：顺序与论点详情页一致（反驳 → 存疑 → 支持） */
 const STANCE_ACTS: Array<{ value: EvidenceStance; label: string; tone: string }> = [
   { value: 'oppose', label: '反驳', tone: 'bad' },
@@ -482,7 +479,7 @@ const attachedHint = ref<Record<number, string>>({})
 /**
  * 可选论点
  *
- * 只列未归档的；且**优先把该事件所属实体的论点排在最前**——
+ * 只列未归档的；且优先把该事件所属实体的论点排在最前——
  * 时间线按实体分组，用户点某条事件时最可能挂的是这个实体自己的判断。
  */
 const attachOptions = computed<SelectOption[]>(() => {
@@ -496,12 +493,6 @@ const attachOptions = computed<SelectOption[]>(() => {
   }))
 })
 
-/**
- * 打开挂载弹层
- *
- * @param ev - 目标事件
- * @param stance - 由行内按钮决定的立场
- */
 function openAttach(ev: ResearchEventWithContext, stance: EvidenceStance) {
   attachTarget.value = ev
   attachStance.value = stance
@@ -510,7 +501,6 @@ function openAttach(ev: ResearchEventWithContext, stance: EvidenceStance) {
   if (thesesStore.list.length === 0) void thesesStore.loadList()
 }
 
-/** 关闭挂载弹层并清空临时态 */
 function closeAttach() {
   attachTarget.value = null
   attachThesisId.value = ''
@@ -548,10 +538,8 @@ async function submitAttach() {
   }
 }
 
-/** 批量提取结果消息 */
 const extractMsg = ref('')
 
-/** 批量提取是否出错 */
 const extractError = ref(false)
 
 /** 情感枚举 → 中文标签 */
@@ -587,7 +575,7 @@ function getSentimentClass(sentiment?: string): string {
   return `sentiment-${SENTIMENT_CLASSES[sentiment] ?? 'neutral'}`
 }
 
-// ─── 价格反应（附加层，数据缺失时一律显示 —）────────────────────────────────
+// ─── 价格反应（附加层，数据缺失时一律显示 —）
 
 /** 取某事件的反应记录（无则 undefined） */
 function reactionOf(id: number) {
@@ -603,14 +591,13 @@ function hasMarket(id: number): boolean {
 /**
  * 行内价格列文案
  *
- * 无数据显示 `—` 而不是 `0%`：**0% 与"没有数据"是两件事**，
+ * 无数据显示 `—` 而不是 `0%`：0% 与"没有数据"是两件事，
  * 把后者显示成前者会让用户以为"这条新闻市场毫无反应"。
  */
 function marketText(id: number): string {
   return formatPct(reactionOf(id)?.dayChange ?? NaN)
 }
 
-/** 5 日累计文案 */
 function winText(id: number): string {
   const v = reactionOf(id)?.window5d
   if (v === null || v === undefined) return '数据不足 5 天'
@@ -618,7 +605,7 @@ function winText(id: number): string {
 }
 
 /**
- * 涨跌配色：**国内惯例，涨红跌绿**
+ * 涨跌配色：国内惯例，涨红跌绿
  *
  * 与欧美相反，这也是本项目时间线圆点已在用的口径（红=利多/绿=利空）。
  * 用 `--tone-red` / `--tone-green` 语义色而非新增色板。
@@ -657,8 +644,6 @@ function marketTitle(id: number): string {
  *
  * `entity` 模式沿用后端「按实体名 + 时间倒序」的固有顺序（已在 SQL ORDER BY 中保证）；
  * `date` 模式忽略实体边界，按展示日期倒序，便于跨实体看"最近发生的事"。
- *
- * @returns 排序后的事件数组（不改动 store 中的原始顺序）
  */
 const sortedEvents = computed<ResearchEventWithContext[]>(() => {
   if (sortBy.value === 'date') {
@@ -687,7 +672,6 @@ interface EventGroup {
   name: string
   /** 上级实体名（无归属时为空串） */
   parentName: string
-  /** 组内事件 */
   events: ResearchEventWithContext[]
 }
 
@@ -700,8 +684,6 @@ const entityById = computed(() => new Map(entitiesStore.entities.map(e => [e.id,
  * 在 `sortedEvents` 之上聚合（排序模式决定组内/组间顺序），相邻同实体即归为一组。
  * 键用 `entity_id`：名字会在实体改名后与历史事件脱节，同名不同类型的实体也会被
  * 合并成一组——而组头需要精确的 ID 才能跳转。
- *
- * @returns 分组列表（顺序与事件顺序一致）
  */
 const groupedEvents = computed<EventGroup[]>(() => {
   const groups = new Map<string, EventGroup>()
@@ -726,11 +708,6 @@ const groupedEvents = computed<EventGroup[]>(() => {
   return [...groups.values()]
 })
 
-/**
- * 展开 / 收起一条事件
- *
- * @param id - 事件 ID
- */
 function toggleExpand(id: number) {
   expandedEventId.value = expandedEventId.value === id ? -1 : id
 }
@@ -743,17 +720,12 @@ function toggleExpand(id: number) {
  * 避免用户误以为"删了就永久没了"。
  *
  * 失败信息复用操作栏的 extractMsg 通道展示，不额外引入一套提示 UI。
- *
- * @param ev - 待删除的事件
  */
 /**
  * 展开区里来源档的悬停说明
  *
  * 把「谁判的、依据是什么」写进 tooltip 而不是常显，是因为展开区已经有三块内容；
  * 但档位本身必须能在不展开的情况下解释清楚——扫到「未判」的人要知道它不是错误。
- *
- * @param ev - 事件
- * @returns 说明文本
  */
 function gradeTitle(ev: ResearchEventWithContext): string {
   if (!ev.source_grade) {
@@ -767,11 +739,8 @@ function gradeTitle(ev: ResearchEventWithContext): string {
 /**
  * 手动改一篇来源文章的档位
  *
- * 改的是**文章**：后端按 `article_id` 写一行判定，所以同一篇文章下的其它事件
+ * 改的是文章：后端按 `article_id` 写一行判定，所以同一篇文章下的其它事件
  * 同步更新（这里就地刷新，不重拉列表——重拉会让展开态与滚动位置丢掉）。
- *
- * @param ev - 触发改档的事件（提供 article_id 与当前档位）
- * @param grade - 目标档位
  */
 async function setGrade(ev: ResearchEventWithContext, grade: string) {
   if (gradeSavingId.value !== -1) return
@@ -819,12 +788,10 @@ async function handleDeleteEvent(ev: ResearchEventWithContext) {
  * 跳转到来源文章的阅读视图
  *
  * 跳之前先把"从哪来、当时停在哪"记下来（`originTrail`）：正文栏据此出一条上下文栏，
- * 返回时按快照把展开项与滚动位置都还原。**先记再跳**——顺序反过来，一旦
+ * 返回时按快照把展开项与滚动位置都还原。先记再跳——顺序反过来，一旦
  * `selectArticle` 抛错，用户就没有任何回到原处的手段了。
  *
  * 滚动量读的是本页签根元素（`.m-body`），不是 window。
- *
- * @param ev - 被点开的来源事件（整条传进来：文案要用到日期、实体名与事实）
  */
 async function openSourceArticle(ev: ResearchEventWithContext) {
   originTrail.push({
@@ -852,8 +819,6 @@ async function openSourceArticle(ev: ResearchEventWithContext) {
  * 走 window 事件 `open-entity-dashboard`，与实体列表入口同构（App.vue 收到后
  * 切换主屏到实体仪表盘全屏视图）。分组已经按 `entity_id` 聚合，直接带 ID，
  * 不再按名字反查。
- *
- * @param group - 被点击的分组
  */
 function openEntityDashboard(group: EventGroup) {
   if (!group.entityId) return
@@ -867,8 +832,6 @@ function openEntityDashboard(group: EventGroup) {
  *
  * 只派发意图，不自己切页签：页签是外壳的状态，时间线不该知道"实体管理"
  * 在哪个页签、也不需要知道外壳怎么把焦点传下去。
- *
- * @param group - 被点击的分组
  */
 function gotoEntity(group: EventGroup) {
   if (!group.entityId) return
@@ -880,13 +843,9 @@ function gotoEntity(group: EventGroup) {
  *
  * # 四条项的取舍
  * 「打开来源」与「按实体筛选」是这一行最常见的两个去向——前者回答"出处是哪篇"，
- * 后者回答"这家公司还发生了什么"。复制要点给的是**日期 + 事实**而不是整段证据：
+ * 后者回答"这家公司还发生了什么"。复制要点给的是日期 + 事实而不是整段证据：
  * 研究笔记里引用事件时，需要的是可核对的一句话，不是原文一整段。
  * 删除放在最后一段且常态红色——它是这里唯一不可逆的动作。
- *
- * @param ev - 被右键的事件
- * @param e - contextmenu 事件
- * @returns 无返回值
  */
 function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
   ctxMenu.open({
@@ -940,11 +899,8 @@ function onEventContextMenu(ev: ResearchEventWithContext, e: MouseEvent) {
  * 打开 Agent 抽屉并预填「改这条事件」的问题
  *
  * 预填里带 id、实体、类型和事实原文：少了这些，模型得先花一轮查到这条事件，
- * 而它完全可能查到另一条相似事件上去。**不预填具体改法**——用户想怎么改是他的判断，
+ * 而它完全可能查到另一条相似事件上去。不预填具体改法——用户想怎么改是他的判断，
  * 替他猜一个"应该改成财报"反而会引导他接受模型的第一个建议。
- *
- * @param ev - 被右键的事件
- * @returns 无返回值
  */
 function openAgentFix(ev: ResearchEventWithContext): void {
   const parts = [`事件 #${ev.id}`, ev.entity_name || '未知实体', ev.event_type]
@@ -987,9 +943,6 @@ async function handleExtractBatch() {
  * 重新拉取时间线：把当前所有筛选条件（时间窗 / 实体 / 类型 / 情感 / 关键词）
  * 透传给 research store 的 `loadEvents`。所有 watch 与手动触发都走这里，
  * 避免筛选参数散落多处造成同步漂移（单一真源）。
- *
- * @param resetExpanded - 是否收起已展开项（筛选变化 / 重新打开时都应收起，避免错位）
- * @returns 本次拉取完成时 resolve；失败不抛（错误留在 store 里）
  */
 async function reload(resetExpanded = true): Promise<void> {
   const task = runReload(resetExpanded)
@@ -1001,10 +954,7 @@ async function reload(resetExpanded = true): Promise<void> {
  * `reload` 的本体
  *
  * 单独一层是为了让 `restoreFrom` 能拿到"这一轮拉取的 Promise"：返回时的恢复要等
- * **数据到位**才能判断"那条事件还在不在"，直接在恢复里再拉一次会白跑一趟后端。
- *
- * @param resetExpanded - 是否收起已展开项
- * @returns 拉取完成时 resolve
+ * 数据到位才能判断"那条事件还在不在"，直接在恢复里再拉一次会白跑一趟后端。
  */
 async function runReload(resetExpanded: boolean): Promise<void> {
   if (resetExpanded) expandedEventId.value = -1
@@ -1017,7 +967,7 @@ async function runReload(resetExpanded: boolean): Promise<void> {
     topicId: filterTopicId.value || undefined,
     grade: filterGrade.value || undefined,
   })
-  // 价格是附加层，**不 await 阻塞列表渲染**：先让事件出现，价格算完再补上。
+  // 价格是附加层，不 await 阻塞列表渲染：先让事件出现，价格算完再补上。
   // loadPriceReactions 内部吞错，失败只会留在 console。
   void researchStore.loadPriceReactions()
 }
@@ -1033,7 +983,7 @@ let reloading: Promise<void> = Promise.resolve()
  * 从快照恢复页签（外壳在进入工作台、数据就绪后调用）
  *
  * # 为什么要先等 `initialLoad`
- * 进入时 `initialLoad` 会先拉一轮。若不等它，这里看到的是**上一轮**的事件列表——
+ * 进入时 `initialLoad` 会先拉一轮。若不等它，这里看到的是上一轮的事件列表——
  * 返回前刚被删掉的事件还在、刚新增的不在，于是"展开项"会被判成"不存在"，
  * 用户拿到一条失效提示，而他其实什么都没做错。
  * `initialLoad` 是 setup 就发出的 Promise，直接等即可，不需要靠 `nextTick` 猜时序。
@@ -1045,9 +995,6 @@ let reloading: Promise<void> = Promise.resolve()
  * # 恢复顺序
  * 先设展开项（DOM 还得再渲染一次，展开会把下面的内容顶下去），
  * 再 `nextTick` 等渲染、然后才写滚动量；滚动量写早了会被展开造成的布局变化作废。
- *
- * @param restore - 来源快照里的恢复指令
- * @returns `ok` 表示已恢复；`missing` 表示那条事件已经不在了（调用方转失效态）
  */
 async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult> {
   // 等首次加载落地：它可能还在取类型枚举 / 事件列表
@@ -1305,7 +1252,7 @@ watch(
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-/* 类型徽标：与 .event-sentiment 同档（11/500/1.4），但**不做定宽**——
+/* 类型徽标：与 .event-sentiment 同档（11/500/1.4），但不做定宽——
    它的字数是 2～4（财报/业绩预告）且自定义类型可能更长，钉死宽度要么被截断，
    要么把短标签撑成一圈空荡的色块。所以它不参与左侧对齐，
    而是靠"排在正文之后 + flex 自动推到右端"形成右对齐的标签列。
@@ -1473,7 +1420,7 @@ watch(
   color: var(--text-tertiary);
 }
 
-/* ═══ 来源档（展开区）═══ */
+/* ═══ 来源档（展开区） */
 .event-grade-detail {
   display: flex;
   flex-wrap: wrap;
@@ -1513,7 +1460,7 @@ watch(
   color: var(--text-tertiary);
 }
 
-/* ═══ 挂到论点（展开区底部的一行动作）═══ */
+/* ═══ 挂到论点（展开区底部的一行动作） */
 .event-acts {
   display: flex;
   align-items: center;
@@ -1540,7 +1487,7 @@ watch(
   color: var(--success-text);
 }
 
-/* ═══ 选论点弹层内容 ═══ */
+/* ═══ 选论点弹层内容  */
 .at {
   display: flex;
   flex-direction: column;

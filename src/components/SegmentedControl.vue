@@ -55,13 +55,9 @@ interface SegOption {
 
 const props = withDefaults(
   defineProps<{
-    /** 当前选中值 */
     modelValue: string
-    /** 选项表 */
     options: SegOption[]
-    /** 无障碍组名 */
     label: string
-    /** 是否禁用 */
     disabled?: boolean
   }>(),
   { disabled: false }
@@ -76,9 +72,6 @@ const emit = defineEmits<{
  *
  * 点击当前已选项不重复抛值：设置项写入是一次落库，重复写同一个值只会
  * 多一次 IPC，且在"写入中"状态条上闪一下，看起来像出了什么事。
- *
- * @param value - 被点击选项的值
- * @returns 无返回值；值变化时向父组件抛 update:modelValue
  */
 function pick(value: string): void {
   if (props.disabled || value === props.modelValue) return

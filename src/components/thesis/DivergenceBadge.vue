@@ -44,7 +44,6 @@ import { computed, onMounted, watch } from 'vue'
 import { useThesesStore } from '@/stores/theses'
 
 const props = defineProps<{
-  /** 论点 ID */
   thesisId: number
 }>()
 

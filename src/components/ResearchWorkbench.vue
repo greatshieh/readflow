@@ -175,7 +175,7 @@
  * 2. 实体页签的增删/启停/评分会让已加载的关系图过期：实体页签 emit
  *    `entities-changed`，内核据当前主屏视图决定"立即重算"还是"作废待重算"
  *    （见 {@link onEntitiesChanged}）；
- * 3. **返回来源**：消费 `originTrail` 的返回凭据，把页签切到快照记的那一个，
+ * 3. 返回来源：消费 `originTrail` 的返回凭据，把页签切到快照记的那一个，
  *    数据就绪后调该页签的 `restoreFrom`，成功才收掉来源记录（见 {@link settleReturn}）。
  *    之所以由内核做：它是唯一同时看得见"返回意图"与"页签实例"的地方，
  *    而且"页签必须先可见、再谈 scrollTop"这个顺序只有它能保证（见"进入工作台"一节）。
@@ -244,7 +244,7 @@ const thesisSegment = ref<ThesisSegment>('theses')
  */
 const watchAddOpen = ref(false)
 
-/* ── 左列宽度可调（桌面应用的"面板可调"惯例）────────────────────────
+/* ── 左列宽度可调（桌面应用的"面板可调"惯例）
    内核此前从 1000px 弹窗迁来：左列 148px 写死，全屏宿主下多余宽度只会变成
    留白，用户又没有任何调节手段（这正是"工作台太窄还不能调"的直接来源）。
    现在左列与内容区之间加一条可拖拽分隔条，宽度落 localStorage 记忆。
@@ -262,8 +262,6 @@ let navResizeStart: { startX: number; startW: number; zoom: number } | null = nu
  * 与 App.vue 的 col-resizer 同一套约定：preventDefault 阻断 WebView 的原生
  * 文本选择；clientX 除以 `.app` 的 zoom 换算回布局像素（界面字体缩放开着时
  * 视觉像素 ≠ 布局像素，不换算会拖出倍速漂移）。
- *
- * @param e - 鼠标按下事件
  */
 function startNavResize(e: MouseEvent): void {
   e.preventDefault()
@@ -315,8 +313,6 @@ let focusSeq = 0
  * 时间线里点了实体名：切到实体管理并定位到那一行
  *
  * 只切页签 + 传目标，滚动与高亮由实体页签自己做（它才知道行在哪）。
- *
- * @param entityId - 目标实体 ID
  */
 function onGotoEntity(entityId: number) {
   tab.value = 'entities'
@@ -333,7 +329,6 @@ const composeTitle = ref('组装')
 /** 另存为的默认文件名；实体名可能含 `/` `:` 等不能进文件名的字符，落盘前先净化 */
 const composeDefaultName = ref('论点.md')
 
-/** 标题栏显示的页签名称 */
 const tabTitle = computed(() => {
   const titles: Record<string, string> = {
     timeline: '事件时间线',
@@ -347,7 +342,7 @@ const tabTitle = computed(() => {
   return titles[tab.value] ?? '研究工作台'
 })
 
-/* ── 进入工作台 ───────────────────────────────────────────────────────
+/* ── 进入工作台
    本组件随主屏视图挂载（`App.vue` 用 `v-if` 切视图），"进入"就是 setup 与
    `onMounted`，不需要 `active` 这类"我现在可见吗"的 prop。
 
@@ -385,7 +380,7 @@ if (pendingThesis !== null) {
 }
 
 /**
- * 工作台**已经开着**时收到跳转意图
+ * 工作台已经开着时收到跳转意图
  *
  * setup 里的 `consumeThesisOpen()` 只在挂载那一刻跑一次。用户正在工作台里
  * 按 Ctrl/⌘K 点「记一条待跟」，`open-research` 不会让工作台重新挂载，
@@ -417,7 +412,7 @@ onMounted(async () => {
   // 它晚几百毫秒到不该拖住返回时的页签恢复（恢复比这几行更急）。
   if (topicsStore.topics.length === 0) void topicsStore.load()
 
-  // ── ① 报告：真正打开（这里才需要列表与实体就绪）──────────────────────
+  // ── ① 报告：真正打开（这里才需要列表与实体就绪）
   if (pending !== null) {
     try {
       await reportStore.focusReport(pending)
@@ -428,12 +423,12 @@ onMounted(async () => {
       if (returning !== null) originTrail.clear()
     } catch (e) {
       // 位置快照必须就地消费：这条路径上阅读页没被打开（或已被 `closeReport`
-      // 卸载），没有人会去消费它。留在 store 里会被下一次打开**任意**报告的
+      // 卸载），没有人会去消费它。留在 store 里会被下一次打开任意报告的
       // `immediate` 恢复命中 → 用户看到"打开报告 9 却被滚到 480、还闪了第 12 条"。
       reportStore.consumeRestore()
       // 两类失败必须分开处理，不能一律判死：
-      // · 报告**真的**不存在（被删 / 被覆盖重生成）→ 转终态失效，栏留在原地；
-      // · 列表加载失败等临时故障 → **不标 stale**，栏保留，用户还能再点一次重试。
+      // · 报告真的不存在（被删 / 被覆盖重生成）→ 转终态失效，栏留在原地；
+      // · 列表加载失败等临时故障 → 不标 stale，栏保留，用户还能再点一次重试。
       //   `stale` 是终态、只有 ✕ 能收，把"网络抖了"标成终态等于把病根换个形式重演。
       if (isReportMissing(e)) {
         originTrail.markStale('report-missing')
@@ -469,9 +464,6 @@ onMounted(async () => {
  * 页签不知道"这次可见是一次返回"（凭据已被内核消费），也不该知道别的页签怎么恢复。
  * 内核是唯一同时看得见"意图"与"页签实例"的地方，而且它已经在 ① 里把页签切好了，
  * 恢复的 DOM 前提由它保证——这个顺序不该分散到三个组件里各写一遍。
- *
- * @param ticket - 返回凭据（含 `restore` 快照）
- * @returns 无返回值；成功则收掉栏，目标不存在则把栏转失效态，临时故障保留栏并 toast
  */
 async function settleReturn(ticket: OriginReturnTicket): Promise<void> {
   const restore = ticket.restore
@@ -501,7 +493,7 @@ async function settleReturn(ticket: OriginReturnTicket): Promise<void> {
     toast.show(originStaleText(reason))
     return
   }
-  // 临时故障：栏**保留**，用户可以再点一次（标死就等于"失败即失联"）
+  // 临时故障：栏保留，用户可以再点一次（标死就等于"失败即失联"）
   toast.show(result.message ?? '返回失败，请稍后再试')
 }
 
@@ -510,9 +502,6 @@ async function settleReturn(ticket: OriginReturnTicket): Promise<void> {
  *
  * 优先读错误类型上的 `kind`（`FocusReportError` 由 `focusReport` 抛出）——
  * 文案会变、类别不会。字符串比对只作兜底：将来若有别处抛同样的旧文案，行为不变。
- *
- * @param e - `focusReport` 抛出的异常
- * @returns 报告已不存在时 true；列表加载失败等临时故障返回 false
  */
 function isReportMissing(e: unknown): boolean {
   if (e instanceof FocusReportError) return e.kind === 'missing'
@@ -522,17 +511,17 @@ function isReportMissing(e: unknown): boolean {
 /**
  * 请求离开工作台
  *
- * 生成期间**拦下离开**（决策⑬：P0–P2 先阻塞），但必须给一次反馈——
+ * 生成期间拦下离开（决策⑬：P0–P2 先阻塞），但必须给一次反馈——
  * 三条离开路径（Esc / 点 ✕）全被静默吃掉时，用户会以为应用卡死。
  *
- * # 这里**只发 close 意图**，不重置任何内部状态
+ * # 这里只发 close 意图，不重置任何内部状态
  * 不要顺手写 `tab = 'timeline'` 或 `closeReport()`：DESIGN §4.6.2 明确要求
  * 「上次停留处」保留（"刚离开又回来，期望回到同一份；每次都回列表等于每次重新找"），
  * §4.6.4 的退出表里 Esc / 点 ✕ 的副作用只有「焦点归还触发元素」，
  * 不含任何状态清理。
  *
  * 页签与报告面板的状态本来就能跨进出存活（页签 `v-show` 常驻的隐式契约），
- * **清掉才是破坏**。误触的代价因此只剩"重新进入一次"，而不是
+ * 清掉才是破坏。误触的代价因此只剩"重新进入一次"，而不是
  * "页签归零 + 报告正文清空 + 找回原来那份"。
  *
  * 配套改动：报告列表的刷新条件已扩为 `active || open`，
@@ -554,8 +543,6 @@ function close() {
  *   与新实体集合一致的图；
  * - 否则把已加载的图作废（`invalidateGraph`）→ 下次进入主屏图视图时由
  *   `GraphView` 的 onMounted 重算，避免用户没在看图时白跑一次全库扫描。
- *
- * @returns 无返回值；副作用为触发一次重算或作废图数据
  */
 function onEntitiesChanged() {
   if (uiStore.mainView === 'graph') void researchStore.reloadGraph()
@@ -573,9 +560,6 @@ function onEntitiesChanged() {
  * `ThesisPanel` 收到子组件的这个事件后会立刻 `closeThesis()`（详情不能留在内存里
  * 影响下次打开），所以本函数执行时 `detail` 已经是 null。论点快照必须在关闭之前取，
  * 这是 `ThesisDetail` 把它放进事件参数的原因。
- *
- * @param articleId - 文章 ID
- * @param meta - 跳转现场（离开时的滚动量 + 论点快照）
  */
 async function onOpenThesisArticle(
   articleId: number,
@@ -608,8 +592,6 @@ async function onOpenThesisArticle(
  * 用 `setMainView('review')` 而非 `toggleReviewView()`：这里表达的是确定意图，
  * 若用户恰好在复盘页打开研究工作台再点这个按钮，toggle 会把他送回文章列表
  * ——"点了去复盘，结果到了文章列表"是最难解释的一类 bug。
- *
- * @returns 无返回值；副作用为发 close 意图并切到复盘视图（会话状态由 review store 持有，不重置）
  */
 function onGotoReview() {
   emit('close')
@@ -620,15 +602,12 @@ function onGotoReview() {
  * 打开「组装」预览
  *
  * # 为什么不做"先选一条论点"的选择器
- * 组装的对象几乎总是**刚看过的那条**判断。多一层选择弹窗，等于为了低频的
+ * 组装的对象几乎总是刚看过的那条判断。多一层选择弹窗，等于为了低频的
  * "换一条导出"给高频路径加一次点击。这里的目标顺序是：
  * 显式传入的 id（将来论点详情里的按钮） → 最近打开的论点 → 列表第一条
  * （列表已按"观察中优先、最近动作倒序"，第一条就是最该处理的）。
  *
  * 预览是只读的，选错了代价只是关掉重来——这个代价远小于多一层弹窗。
- *
- * @param thesisId - 可选的显式目标；不传时按上面的顺序推导
- * @returns 无返回值；副作用为打开预览并异步取回 markdown
  */
 async function openCompose(thesisId?: number) {
   const target = thesisId ?? thesesStore.detail?.thesis.id ?? thesesStore.list[0]?.id
@@ -656,7 +635,7 @@ async function openCompose(thesisId?: number) {
   try {
     composeMarkdown.value = await thesesStore.composeMarkdown(target)
   } catch (e) {
-    // Tauri 的 reject 是**字符串**不是 Error，两种都要接住
+    // Tauri 的 reject 是字符串不是 Error，两种都要接住
     composeError.value = e instanceof Error ? e.message : String(e)
   } finally {
     composeLoading.value = false
@@ -767,7 +746,7 @@ async function openCompose(thesisId?: number) {
   color: var(--text-tertiary);
 }
 .side-group:first-child { margin-top: 0; }
-/* 跳转项（「复盘」「组装」）：它们不在本容器里，故**没有** active 态。
+/* 跳转项（「复盘」「组装」）：它们不在本容器里，故没有 active 态。
    hover 时给主色，暗示"点了会去别处"而不是"切到本站的另一个视图" */
 .side-tab.action:hover { color: var(--primary); }
 .side-jump {

@@ -65,7 +65,6 @@ import { ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps<{
-  /** 弹窗是否打开 */
   open: boolean
 }>()
 
@@ -86,7 +85,6 @@ const link = ref('')
 const body = ref('')
 /** 提交中状态：防连点产生两条同内容记录（后端去重，但没必要发两次） */
 const saving = ref(false)
-/** 内联错误提示 */
 const msg = ref('')
 
 // 每次打开清空：收录是新动作，不残留上一次粘贴的内容
@@ -106,8 +104,6 @@ watch(
  * 提交收录
  *
  * 成功：把 id 交给调用方并请求关闭；失败：错误留在弹窗里，输入不丢。
- *
- * @returns 无返回值；成功时副作用为库中新增一条文章
  */
 async function submit() {
   if (saving.value) return

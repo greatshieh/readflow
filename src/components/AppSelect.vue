@@ -85,11 +85,11 @@
  * 并保留原生下拉的核心交互（点击展开 / 点选 / 键盘导航 / Esc 关闭 / 点外部关闭）。
  *
  * # 设计意图
- * - **浮层挂到 body**：弹窗主体普遍带 `overflow-y: auto`，若浮层留在原地用
+ * - 浮层挂到 body：弹窗主体普遍带 `overflow-y: auto`，若浮层留在原地用
  *   `absolute` 定位，会被容器裁切或撑出滚动条；`Teleport + fixed` 彻底规避。
- * - **不设全屏遮罩**：遮罩会吞掉滚轮事件，导致浮层打开时背后的弹窗无法滚动，
+ * - 不设全屏遮罩：遮罩会吞掉滚轮事件，导致浮层打开时背后的弹窗无法滚动，
  *   因此用 document 级 mousedown 判断"点击了浮层外"来关闭。
- * - **滚动 / 缩放即关闭**：浮层是 fixed 定位，跟随触发器重定位的收益低于复杂度，
+ * - 滚动 / 缩放即关闭：浮层是 fixed 定位，跟随触发器重定位的收益低于复杂度，
  *   直接关闭更符合"轻量选择"的语义（在浮层内部滚动不会触发关闭）。
  *
  * # 用法
@@ -100,11 +100,9 @@
 
 import { ref, computed, onUnmounted, nextTick } from 'vue'
 
-/** 下拉选项的数据结构 */
 export interface SelectOption {
   /** 选项值（提交给 v-model 的值） */
   value: string | number
-  /** 选项展示文案 */
   label: string
 }
 
@@ -114,7 +112,6 @@ const props = withDefaults(
     modelValue: string | number
     /** 可选项列表；为空时浮层显示"暂无选项" */
     options: SelectOption[]
-    /** 未选中任何值时的占位文案 */
     placeholder?: string
     /** 禁用状态（触发器不可点击、不展开） */
     disabled?: boolean
@@ -146,14 +143,12 @@ const TRIGGER_GAP = 6
 const rootEl = ref<HTMLElement | null>(null)
 /** 浮层元素（teleport 到 body 后仍带本组件的 scope id，scoped 样式生效） */
 const panelEl = ref<HTMLElement | null>(null)
-/** 浮层是否展开 */
 const open = ref(false)
 /** 键盘高亮的选项下标（-1 = 无高亮） */
 const highlightIndex = ref(-1)
 /** 浮层定位（fixed 坐标与宽度） */
 const panelPos = ref({ top: 0, left: 0, width: 0 })
 
-/** 当前选中项对应的展示文案 */
 const currentLabel = computed(
   () => props.options.find((o) => o.value === props.modelValue)?.label ?? '',
 )
@@ -165,8 +160,6 @@ const currentLabel = computed(
  * 弹窗外壳已跟随「界面字体大小」缩放（`BaseModal` 的 `.overlay` 带 `zoom`），
  * 而本组件的下拉面板 `Teleport to="body"`、落在 zoom 容器之外。
  * 不补同一个 zoom，触发器会放大、下拉列表不放大 —— 同一个控件出现两档字号。
- *
- * @returns 缩放比例；变量缺失或非法时回退 1
  */
 function currentZoom(): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')
@@ -174,7 +167,6 @@ function currentZoom(): number {
   return Number.isFinite(z) && z > 0 ? z : 1
 }
 
-/** 浮层的内联定位样式 */
 const panelStyle = computed(() => {
   const z = currentZoom()
   return {
@@ -246,11 +238,6 @@ function positionPanel() {
   panelPos.value = { top, left, width }
 }
 
-/**
- * 选中一个选项
- *
- * @param opt - 被选中的选项
- */
 function select(opt: SelectOption) {
   emit('update:modelValue', opt.value)
   emit('change', opt.value)
@@ -275,11 +262,6 @@ function scrollHighlightIntoView() {
   el?.scrollIntoView({ block: 'nearest' })
 }
 
-/**
- * 键盘上下键移动高亮
- *
- * @param delta - 位移量（+1 向下 / -1 向上）
- */
 function moveHighlight(delta: number) {
   if (props.options.length === 0) return
   const next = highlightIndex.value + delta
@@ -314,8 +296,6 @@ function onTriggerArrowUp() {
  *
  * 浮层内的选项本身不可聚焦，键盘事件统一在这里处理，
  * 避免"点击选项后焦点丢失导致按键失效"的问题。
- *
- * @param e - 键盘事件
  */
 function onDocKeydown(e: KeyboardEvent) {
   if (!open.value) return
@@ -336,8 +316,6 @@ function onDocKeydown(e: KeyboardEvent) {
 
 /**
  * 文档级点击处理：点击浮层与触发器之外的地方则收起
- *
- * @param e - 鼠标事件
  */
 function onDocMouseDown(e: MouseEvent) {
   const target = e.target as Node | null
@@ -350,8 +328,6 @@ function onDocMouseDown(e: MouseEvent) {
  * 页面滚动或窗口尺寸变化时收起浮层
  *
  * 浮层自身内部的滚动要放行，否则长列表滚到底会把自己关掉。
- *
- * @param e - 事件对象
  */
 function onViewportChange(e: Event) {
   const target = e.target as Node | null
@@ -359,7 +335,6 @@ function onViewportChange(e: Event) {
   closePanel()
 }
 
-/** 注册全局监听 */
 function attachListeners() {
   document.addEventListener('mousedown', onDocMouseDown, true)
   document.addEventListener('keydown', onDocKeydown, true)
@@ -368,7 +343,6 @@ function attachListeners() {
   window.addEventListener('resize', onViewportChange)
 }
 
-/** 注销全局监听 */
 function detachListeners() {
   document.removeEventListener('mousedown', onDocMouseDown, true)
   document.removeEventListener('keydown', onDocKeydown, true)
@@ -376,7 +350,6 @@ function detachListeners() {
   window.removeEventListener('resize', onViewportChange)
 }
 
-/** 组件卸载时兜底解绑，避免监听泄漏 */
 onUnmounted(() => {
   detachListeners()
 })

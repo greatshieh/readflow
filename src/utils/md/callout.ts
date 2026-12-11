@@ -16,7 +16,6 @@ import type MarkdownIt from 'markdown-it'
 import type { RendererRule, StateCore, Token } from 'markdown-it'
 import { escapeHtml } from './escape'
 
-/** callout 类型 → 中文徽标文案 */
 const CALLOUT_LABELS: Record<string, string> = {
   summary: '摘要',
   info: '提示',
@@ -37,21 +36,15 @@ const CALLOUT_LABELS: Record<string, string> = {
   todo: '待办',
 }
 
-/** callout_open 上挂的元信息 */
 interface CalloutMeta {
   type: string
   title: string
 }
 
-/** 首行 `[!type] 标题` */
 const HEAD_RE = /^\[!([\w-]+)\]\s*(.*)$/
 
 /**
  * 找出与 `start` 处的 `blockquote_open` 配对的 `blockquote_close` 下标
- *
- * @param tokens - 全部 token
- * @param start - 起始下标
- * @returns 配对的下标；找不到返回 -1
  */
 function matchClose(tokens: Token[], start: number): number {
   let depth = 0
@@ -65,11 +58,6 @@ function matchClose(tokens: Token[], start: number): number {
   return -1
 }
 
-/**
- * 把引用块改写成 callout 容器
- *
- * @param state - core 规则状态
- */
 function calloutCore(state: StateCore): void {
   const tokens = state.tokens
   for (let i = 0; i < tokens.length; i++) {
@@ -118,11 +106,6 @@ function calloutCore(state: StateCore): void {
   }
 }
 
-/**
- * 注册 callout
- *
- * @param md - markdown-it 实例
- */
 export function calloutPlugin(md: MarkdownIt): void {
   md.core.ruler.after('block', 'readflow_callout', calloutCore)
 

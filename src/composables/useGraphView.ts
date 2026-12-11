@@ -7,13 +7,9 @@
  * - 平移 / 缩放（滚轮以画布中心为锚点、空白处拖拽平移、按钮按比例缩放）；
  * - 「适应视图」：从当前节点坐标计算包围盒，把视图调成刚好装下整张图。
  *
- * 与它解耦的是**物理仿真**（seed / tick / run，仍在 EntityGraph 内）——
+ * 与它解耦的是物理仿真（seed / tick / run，仍在 EntityGraph 内）——
  * 仿真只管节点坐标，本模块只管"这些坐标如何被映射到屏幕"，二者通过
  * `positions`（只读坐标来源）与 `radiusOf`（与渲染半径同源的包围盒留白）单向衔接。
- *
- * @param options.positions - 仿真节点数组（只读，取 x / y / article_count）
- * @param options.radiusOf - 节点半径映射；包围盒按"圆 + 下方标签"留白，必须与渲染半径一致
- * @returns 视图状态与交互处理器；`wrapRef` 须绑到画布容器元素上
  */
 
 import { ref, onMounted, onBeforeUnmount, type Ref } from 'vue'
@@ -90,11 +86,6 @@ export function useGraphView(options: {
     }
   }
 
-  /**
-   * 按比例缩放，并让画布中心保持在原位
-   *
-   * @param factor - 缩放倍数
-   */
   function zoomBy(factor: number): void {
     userMoved = true
     const v = view.value
@@ -110,8 +101,6 @@ export function useGraphView(options: {
 
   /**
    * 滚轮缩放（以画布中心为锚点）
-   *
-   * @param e - 滚轮事件
    */
   function onWheel(e: WheelEvent): void {
     userMoved = true
@@ -121,8 +110,6 @@ export function useGraphView(options: {
 
   /**
    * 按下空白：平移画布
-   *
-   * @param e - 指针事件
    */
   function onCanvasDown(e: PointerEvent): void {
     userMoved = true

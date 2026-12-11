@@ -97,7 +97,7 @@
  * - 组件自身只保存"正在编辑的草稿名"这类纯 UI 状态。
  *
  * # 为什么不做成 BaseModal
- * 它是**锚定在工具条按钮下方的浮层**（popover），不是占据屏幕中央的模态框；
+ * 它是锚定在工具条按钮下方的浮层（popover），不是占据屏幕中央的模态框；
  * 但浮层内部不含需要焦点陷阱的复杂结构，Esc 关闭与点击外部关闭由父组件（ContentColumn）处理。
  */
 
@@ -115,11 +115,8 @@ const modalStore = useModalStore()
 
 /** 当前页签：选择（打标）/ 管理（目录维护） */
 const mode = ref<'pick' | 'manage'>('pick')
-/** 新建标签的输入名 */
 const newName = ref('')
-/** 新建标签选中的颜色 */
 const newColor = ref<string>(TAG_COLORS[0])
-/** 操作反馈文案与是否为错误色 */
 const msg = ref('')
 const msgError = ref(false)
 
@@ -138,9 +135,6 @@ const selectedIds = computed<Set<number>>(
  *
  * 每次都提交"最终集合"而非单个增删：后端 `article_tags_set` 是整组覆盖，
  * 只改一个标签时也把完整集合发过去，语义单一、不会出现增量与全量两套路径读写出分歧。
- *
- * @param tagId - 被点击的标签 ID
- * @returns 无返回值；失败时写入 `msg` 提示
  */
 async function toggle(tagId: number) {
   const article = articlesStore.selectedArticle
@@ -178,7 +172,7 @@ async function createTag() {
   }
 }
 
-// ─── 管理页签 ────────────────────────────────────────────────────────────────
+// ─── 管理页签
 
 /**
  * 名称编辑草稿
@@ -191,20 +185,11 @@ const drafts = reactive<Record<number, string>>({})
 
 /**
  * 取某标签的编辑草稿（无草稿时回落到库里的名称）
- *
- * @param t - 标签
- * @returns 输入框应显示的名称
  */
 function draftName(t: Tag): string {
   return drafts[t.id] ?? t.name
 }
 
-/**
- * 记录输入草稿
- *
- * @param id - 标签 ID
- * @param ev - 输入事件（从中取新的名称文本）
- */
 function onDraftInput(id: number, ev: Event) {
   drafts[id] = (ev.target as HTMLInputElement).value
 }
@@ -213,9 +198,6 @@ function onDraftInput(id: number, ev: Event) {
  * 提交重命名（失焦 / 回车触发）
  *
  * 名称没变则不请求后端：失焦是高频动作，无谓的写库会让目录频繁重载。
- *
- * @param t - 被编辑的标签
- * @returns 无返回值；失败时把草稿丢弃并提示，避免输入框停留在一个未落库的名字上
  */
 async function commitRename(t: Tag) {
   const next = (drafts[t.id] ?? t.name).trim()
@@ -240,8 +222,6 @@ async function commitRename(t: Tag) {
  *
  * 用"点一下换下一色"而不是展开色板：管理页签每行已有三个控件（色点/输入框/删除），
  * 再塞一排色板会让行高与横向空间都失控；7 色循环最坏点 7 次即回到原色，成本可接受。
- *
- * @param t - 标签
  */
 async function cycleColor(t: Tag) {
   const idx = TAG_COLORS.indexOf(t.color as (typeof TAG_COLORS)[number])
@@ -258,8 +238,6 @@ async function cycleColor(t: Tag) {
  * 删除标签（二次确认）
  *
  * 删除会一并移除所有文章上的该标签关联，属不可逆操作，必须确认。
- *
- * @param t - 待删除的标签
  */
 async function removeTag(t: Tag) {
   const ok = await modalStore.showConfirm({

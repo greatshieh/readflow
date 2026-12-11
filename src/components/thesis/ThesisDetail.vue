@@ -376,10 +376,10 @@
  * 展示一个论点的全貌：判断本体、证据四分区、变更记录、实体最近事件（供血）。
  *
  * # 三个刻意的设计
- * 1. **反驳置顶**：对抗确认偏误（见模板顶部注释）。首次打开时给一次引导。
- * 2. **证据用快照渲染，不用实时内容**：文章有保留策略、事件是级联删除，
+ * 1. 反驳置顶：对抗确认偏误（见模板顶部注释）。首次打开时给一次引导。
+ * 2. 证据用快照渲染，不用实时内容：文章有保留策略、事件是级联删除，
  *    实时内容会随着时间蒸发。快照是"三个月后还能读"的唯一保证。
- * 3. **状态与置信度改动都留痕**：半年后回看，最重要的是"我什么时候改的主意、为什么"。
+ * 3. 状态与置信度改动都留痕：半年后回看，最重要的是"我什么时候改的主意、为什么"。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -396,7 +396,6 @@ import {
 } from '@/stores/theses'
 
 const props = defineProps<{
-  /** 论点 ID */
   thesisId: number
   /**
    * 打开后直接进入「改判断」态
@@ -414,11 +413,10 @@ const emit = defineEmits<{
    * 请求打开原文（交给外壳跳主屏阅读区）
    *
    * 第二个参数是"跳转现场"：滚动量只有本组件知道（滚动容器 `.td` 在这里），
-   * 论点快照也必须在**关闭详情之前**取——`ThesisPanel` 收到本事件后会立刻
+   * 论点快照也必须在关闭详情之前取——`ThesisPanel` 收到本事件后会立刻
    * `closeThesis()`，届时 `store.detail` 已经空了，外壳再也拼不出栏上那句文案。
    */
   (e: 'open-article', articleId: number, meta: { scrollTop: number; thesis: ThesisLabelInput }): void
-  /** 论点被删除 */
   (e: 'deleted'): void
   /** `autoEdit` 已消费：外壳据此复位，避免下一条论点跟着自动进编辑态 */
   (e: 'edit-consumed'): void
@@ -434,7 +432,7 @@ const revisions = computed(() => detail.value?.revisions ?? [])
 
 const titleRef = ref<HTMLElement | null>(null)
 /**
- * 详情根元素（`.td`）：本页签的**滚动容器**
+ * 详情根元素（`.td`）：本页签的滚动容器
  *
  * 跳原文前读它的 `scrollTop`（返回时由外壳写回），以及供 `ThesisPanel` 取到它做恢复。
  */
@@ -456,7 +454,6 @@ const confirmDelete = ref(false)
  *  它只需要说一次"这是故意的"，不需要长期占位） */
 const guideDismissed = ref(false)
 
-/** 一次对抗审查的一条假设 */
 interface ChallengeHypothesis {
   kind: string
   kindLabel: string
@@ -466,7 +463,6 @@ interface ChallengeHypothesis {
   traced: boolean
 }
 
-/** 对抗审查结果 */
 interface ChallengeReport {
   thesisId: number
   model: string
@@ -482,7 +478,6 @@ interface KeyAssumption {
   ifWrong: string
 }
 
-/** 质疑者对一条假设的攻击 */
 interface DebateAttack {
   assumption: string
   /** broken / stands / insufficient（质疑者的初步判断，不是终审） */
@@ -493,7 +488,6 @@ interface DebateAttack {
   traced: boolean
 }
 
-/** 三席审查结果 */
 interface DebateReport {
   thesisId: number
   model: string
@@ -525,14 +519,12 @@ interface DebateHistoryItem {
   createdAt: string
 }
 
-/** 审查中 */
 const challenging = ref(false)
 /** 审查结果（null = 没跑过或已收起） */
 const challenge = ref<ChallengeReport | null>(null)
 /** 审查失败原因 */
 const challengeError = ref('')
 
-/** 三席审查中 */
 const debating = ref(false)
 /** 三席审查结果（null = 没跑过或已收起） */
 const debate = ref<DebateReport | null>(null)
@@ -614,12 +606,9 @@ async function runDebate(): Promise<void> {
  * 跳原文：把"跳转现场"一起交出去
  *
  * 两样东西只有本组件能给出：
- * 1. **滚动量**——滚动容器 `.td` 在这里，外壳量不到；
- * 2. **论点快照**——`ThesisPanel` 收到事件后会立刻 `closeThesis()` 把 `store.detail`
+ * 1. 滚动量——滚动容器 `.td` 在这里，外壳量不到；
+ * 2. 论点快照——`ThesisPanel` 收到事件后会立刻 `closeThesis()` 把 `store.detail`
  *    置空，晚一步外壳就只能拼出一条没有实体名、没有陈述的栏。
- *
- * @param articleId - 目标文章 ID（来自证据行，`null` 的证据不会渲染这个按钮）
- * @returns 无返回值；副作用为向上抛出一次跳转请求
  */
 function openArticle(articleId: number) {
   emit('open-article', articleId, {
@@ -632,7 +621,6 @@ function openArticle(articleId: number) {
 // 是因为恢复的时机（数据到位之后）只有容器那一层知道
 defineExpose({ getScrollEl: () => rootRef.value })
 
-/** 状态操作档位 */
 const STATUS_ACTIONS: Array<{ value: ThesisStatus; label: string }> = [
   { value: 'active', label: '观察中' },
   { value: 'confirmed', label: '已验证' },
@@ -657,7 +645,6 @@ const timeline = ref<TimelineEvent[]>([])
 /** 时间线里已经挂到本论点的来源 refId 集合，用来隐藏已挂条目（避免重复操作） */
 const attachedRefIds = computed(() => new Set(evidence.value.filter((e) => e.kind === 'event').map((e) => e.refId)))
 
-/** 已被挂载过的事件不再出现在时间线里 */
 const visibleTimeline = computed(() => timeline.value.filter((e) => !attachedRefIds.value.has(e.id)))
 
 /** 三档证据分区（顺序 = 显示顺序 = 认知优先级） */
@@ -680,9 +667,6 @@ const sections = computed(() => {
  * 某证据分区是否要渲染
  *
  * 规则见模板注释：空证据时只留「反驳」那一节的引导文案。
- *
- * @param sec - 分区（来自 `sections`）
- * @returns 是否渲染该分区
  */
 function shouldShow(sec: { stance: EvidenceStance; items: unknown[] }): boolean {
   if (sec.items.length > 0) return true
@@ -690,12 +674,6 @@ function shouldShow(sec: { stance: EvidenceStance; items: unknown[] }): boolean 
   return sec.stance === 'oppose'
 }
 
-/**
- * 变更记录的可读描述
- *
- * @param r - 变更行
- * @returns 一句话
- */
 function describeRevision(r: Revision): string {
   if (r.field === 'confidence') return `置信度 ${r.fromValue} → ${r.toValue}`
   if (r.field === 'status') {
@@ -706,19 +684,16 @@ function describeRevision(r: Revision): string {
   return '判断文本已修改'
 }
 
-/** 关掉引导条 */
 function dismissGuide() {
   guideDismissed.value = true
 }
 
-/** 进入"改判断"态 */
 function startEdit() {
   editText.value = t.value.statement
   editReason.value = ''
   editing.value = true
 }
 
-/** 保存判断文本 */
 async function saveEdit() {
   const text = editText.value.trim()
   if (!text) return
@@ -728,11 +703,6 @@ async function saveEdit() {
   editReason.value = ''
 }
 
-/**
- * 改状态
- *
- * @param s - 目标状态
- */
 function setStatus(s: ThesisStatus) {
   if (s === t.value.status) return
   // 不立刻写库：先问一句"为什么"，见 pendingChange 的注释
@@ -740,11 +710,6 @@ function setStatus(s: ThesisStatus) {
   pendingReason.value = ''
 }
 
-/**
- * 改置信度
- *
- * @param v - 1–5
- */
 function setConfidence(v: number) {
   if (v === t.value.confidence) return
   pendingChange.value = { kind: 'confidence', value: v }
@@ -775,21 +740,10 @@ async function commitPending() {
   pendingReason.value = ''
 }
 
-/**
- * 摘掉一条证据
- *
- * @param id - 证据行 ID
- */
 async function removeEvidence(id: number) {
   await store.removeEvidence(id)
 }
 
-/**
- * 把时间线上的一条事件挂成证据
- *
- * @param refId - 事件 ID
- * @param stance - 立场
- */
 async function attachTimeline(refId: number, stance: EvidenceStance) {
   await store.addEvidence({
     thesisId: props.thesisId,
@@ -799,7 +753,6 @@ async function attachTimeline(refId: number, stance: EvidenceStance) {
   })
 }
 
-/** 执行删除 */
 async function doDelete() {
   await store.remove(props.thesisId)
   confirmDelete.value = false
@@ -839,7 +792,6 @@ async function loadTimeline() {
   }
 }
 
-/** 组装与加载 */
 async function bootstrap() {
   await store.openThesis(props.thesisId)
   await loadTimeline()
@@ -1284,7 +1236,7 @@ onMounted(() => {
   gap: var(--sp-2);
 }
 
-/* ─── 对抗审查 ─────────────────────────────────────────────────────────────
+/* ─── 对抗审查
    与证据分区同样的骨架（.td-sec-head），但底色区分开：它是一段"推理产物"，
    不是台账里的记录，下次打开就没了。用虚线边提醒这一点。 */
 .td-challenge {
@@ -1357,7 +1309,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ─── 三席审查：裁决在前，过程折叠 ───
+/* ─── 三席审查：裁决在前，过程折叠
    外壳沿用 .td-challenge（虚线框 + 浅底），这里只补三席特有的几块：
    腿的状态行、判据提示、四个视角的短评、可折叠的质证原文。 */
 .td-debate-prev {

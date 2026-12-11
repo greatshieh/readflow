@@ -61,10 +61,10 @@
  * 一无所知，浮层之间也不会互相干扰（各判各的状态）。
  *
  * # 两个易错点（原实现踩过，勿回退）
- * - **`extractAttempted`（是否问过模型）与 `events`（问出了几条）是两件事**：
+ * - `extractAttempted`（是否问过模型）与 `events`（问出了几条）是两件事：
  *   `ai_extracted_at` 有值即表示"问过"，只看事件条数会把"提取过但本文无事件"
  *   显示成"尚未提取"。初值取自文章的 `ai_extracted_at`，跨重启有效。
- * - **提取命令的返回值（实际新增条数）必须用起来**：后端成功但抽到 0 条时不报错，
+ * - 提取命令的返回值（实际新增条数）必须用起来：后端成功但抽到 0 条时不报错，
  *   若丢弃返回值，面板会停在"尚未提取"，用户无法分辨成功 / 空 / 坏掉。
  */
 
@@ -83,7 +83,6 @@ const eventTypesStore = useEventTypesStore()
 // FAB 常驻阅读视图：组件创建时加载一次生效事件类型枚举，供事件圆点 tooltip 显示中文标签
 void eventTypesStore.loadAll()
 
-/** 当前文章已提取的研究事件 */
 const events = ref<ResearchEvent[]>([])
 
 /** 提取进行中（按钮 loading 态） */
@@ -104,7 +103,6 @@ const extractMsg = ref('')
 /** 提示是否为错误态（错误走警告色，空结果走中性提示色） */
 const extractError = ref(false)
 
-/** 浮层面板展开态 */
 const panelOpen = ref(false)
 
 /** 浮层面板元素引用（用于判断"点击面板内部"时不关闭） */
@@ -146,15 +144,6 @@ const extractEmptyHint = computed(() =>
 
 /**
  * 事件类型的中文标签（来自生效枚举：预设领域 ∪ 自定义类型）
- *
- * @param type - 事件类型枚举值
- * @returns 中文标签；未知类型原样返回
- */
-/**
- * 加载指定文章的事件列表
- *
- * @param articleId - 文章 ID
- * @returns 无返回值；失败时清空列表（事件加载失败不应影响阅读主流程）
  */
 async function loadArticleEvents(articleId: number) {
   try {
@@ -168,7 +157,7 @@ async function loadArticleEvents(articleId: number) {
 /**
  * 手动提取当前文章的研究事件
  *
- * 后端返回的是**实际新增条数**，它必须被用起来：0 条意味着"模型认为本文没有
+ * 后端返回的是实际新增条数，它必须被用起来：0 条意味着"模型认为本文没有
  * 可抽取的事实"（正常结论，原文只有导语时必然如此），但后端不会报错，前端若
  * 丢弃返回值，面板就停在"尚未提取"上，用户无法分辨是成功、是空、还是坏了。
  *
@@ -218,8 +207,6 @@ watch(
  *
  * 用 document 级监听而非全屏透明遮罩：遮罩会吞掉滚轮事件导致正文无法滚动，
  * 而监听只判断点击目标，不影响任何滚动或文本选择行为。
- *
- * @param e - 鼠标事件
  */
 function onDocumentClick(e: MouseEvent) {
   if (!panelOpen.value) return
@@ -229,11 +216,6 @@ function onDocumentClick(e: MouseEvent) {
   panelOpen.value = false
 }
 
-/**
- * Esc 关闭面板
- *
- * @param e - 键盘事件
- */
 function onDocumentKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (panelOpen.value) panelOpen.value = false
@@ -254,7 +236,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* ─── 研究事件悬浮入口（右下角 FAB + 上方浮层面板） ─── */
+/* ─── 研究事件悬浮入口（右下角 FAB + 上方浮层面板）  */
 /* 定位上下文：FAB 相对正文栏右下角固定，不随 .reading-scroll 滚动 */
 .research-fab-wrap {
   position: absolute;

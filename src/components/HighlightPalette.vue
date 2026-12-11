@@ -89,20 +89,16 @@ const props = defineProps<{
   colors: { key: string; label: string }[]
   /** 锚点横坐标（视口坐标系，通常是鼠标松开处）；缺省则不跟随 */
   x?: number | null
-  /** 锚点纵坐标 */
   y?: number | null
 }>()
 
 const emit = defineEmits<{
-  /** 选中某个颜色，携带其 key */
   (e: 'pick', key: string): void
   /** 高亮 + 批注：颜色固定 yellow，由父组件决定怎么建 */
   (e: 'annotate', note: string): void
-  /** 取消本次高亮 */
   (e: 'cancel'): void
 }>()
 
-/** 是否处于批注输入态 */
 const annotating = ref(false)
 const noteText = ref('')
 const noteInput = ref<HTMLTextAreaElement | null>(null)
@@ -123,8 +119,6 @@ const ANCHOR_GAP = 12
 
 /**
  * 按锚点算落位：默认落在鼠标下方，下方放不下翻到上方，左右越界则收拢
- *
- * @returns 无返回值；结果写入 `pos`；没有锚点或元素未挂载时置空（退回 CSS 默认）
  */
 function place(): void {
   if (props.x == null || props.y == null) {

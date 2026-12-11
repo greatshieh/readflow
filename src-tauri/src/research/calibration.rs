@@ -1,14 +1,14 @@
 //! 判断校准与漂移
 //!
 //! # 这个模块回答什么
-//! 已有的 H1–H6（[`super::review::health`]）是**逐条诊断**：这条判断有没有毛病。
-//! 本模块是**总体校准**：我一共判断了几次、对了几次、我的把握程度有没有信息量。
+//! 已有的 H1–H6（[`super::review::health`]）是逐条诊断：这条判断有没有毛病。
+//! 本模块是总体校准：我一共判断了几次、对了几次、我的把握程度有没有信息量。
 //! 两者不替代——诊断看单条，校准看人。
 //!
 //! # 为什么口径要在代码里写死
-//! `thesis_falsifiers.verdict` 的语义是「**判据**是否成立」，而判据句写的是
-//! 「什么情况下这条判断**不成立**」。所以 `verdict='verified'` 意味着「判据成立」
-//! = **原判断错了**。这一层反转一旦写错，整张校准表的方向就全反了，而且界面
+//! `thesis_falsifiers.verdict` 的语义是「判据是否成立」，而判据句写的是
+//! 「什么情况下这条判断不成立」。所以 `verdict='verified'` 意味着「判据成立」
+//! = 原判断错了。这一层反转一旦写错，整张校准表的方向就全反了，而且界面
 //! 看起来完全正常——所以判定收敛在 [`resolve_outcome`] 一个函数里，配单测。
 //!
 //! 用户已经下了最终结论（`status`）时以 status 为准：判据是辅助证据，人是裁判。
@@ -160,7 +160,7 @@ pub struct Calibration {
     pub sample_warning: bool,
     /// 样本门槛
     pub min_sample: i64,
-    /// 按主观置信 1–5 分档，**五档恒出现**
+    /// 按主观置信 1–5 分档，五档恒出现
     pub by_confidence: Vec<SliceView>,
     /// 按支持证据的最高一手性档分档
     pub by_grade: Vec<SliceView>,
@@ -532,7 +532,7 @@ mod tests {
         .expect("插入判据失败");
     }
 
-    // ─── 口径：判据语义反转 ────────────────────────────────────────────────
+    // ─── 口径：判据语义反转
 
     #[test]
     fn verified_falsifier_means_wrong() {
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(resolve_outcome("archived", Some("verified")), Outcome::Undecided);
     }
 
-    // ─── 聚合 ──────────────────────────────────────────────────────────────
+    // ─── 聚合
 
     #[tokio::test]
     async fn counts_by_status_and_verdict() {
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(cal.by_entity[0].accuracy, Some(0.5));
     }
 
-    // ─── 漂移 ──────────────────────────────────────────────────────────────
+    // ─── 漂移
 
     #[tokio::test]
     async fn drift_d1_requires_no_evidence() {

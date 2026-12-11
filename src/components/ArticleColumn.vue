@@ -100,7 +100,7 @@
  * 文章列表栏组件（三栏布局的中间列）
  *
  * # 职责
- * 只负责本列的**编排**：概览 / 待办条与操作条的摆放、按「当前范围 + 视图筛选」加载文章、
+ * 只负责本列的编排：概览 / 待办条与操作条的摆放、按「当前范围 + 视图筛选」加载文章、
  * 分组渲染、加载更多与空态。渲染细节已拆给两个子组件：
  * - `ArticleListToolbar.vue`：搜索框 / 排序与分组下拉 / 标签范围指示 / 仅未读 / 仅书签 / 刷新 / 全部已读；
  * - `ArticleListItem.vue`：单篇文章那一行（圆点 / 标题 / 来源 / 时间 / 标签 chip / 缩略图）。
@@ -152,12 +152,6 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined
  */
 const { schedule } = useScopedTimers()
 
-/**
- * 显示一条短暂的操作反馈
- *
- * @param text - 提示文案
- * @returns 无
- */
 function showToast(text: string) {
   toast.value = text
   if (toastTimer) clearTimeout(toastTimer)
@@ -182,13 +176,11 @@ const activeTag = computed<Tag | null>(() => {
 /**
  * 范围的「基准」部分
  *
- * 只表达**取数范围**：`all`（全部）/ `feed:{id}`（某源）/ `tag:{id}`（某标签），
+ * 只表达取数范围：`all`（全部）/ `feed:{id}`（某源）/ `tag:{id}`（某标签），
  * 不含任何视图筛选后缀。抽成独立 computed 是为了让「切换范围」与「切换视图筛选」
  * 两类变化可被分别监听——退出搜索只该由前者触发（见下方 `watch(baseScope)`）。
  *
  * 标签优先级高于订阅源：选中标签时会先清空源选择，二者互斥。
- *
- * @returns 范围基准标识字符串
  */
 const baseScope = computed<string>(() => {
   if (articlesStore.tagFilterId !== null) return `tag:${articlesStore.tagFilterId}`
@@ -199,19 +191,17 @@ const baseScope = computed<string>(() => {
 /**
  * 范围键
  *
- * 在 [`baseScope`] 之上再追加**视图筛选后缀**，压成一个可与 watch 比较的完整字符串：
+ * 在 [`baseScope`] 之上再追加视图筛选后缀，压成一个可与 watch 比较的完整字符串：
  * `all` / `feed:{id}` / `tag:{id}`，选书签加 `|bm`、未读加 `|un`、喜欢加 `|lk`、跳过加 `|sk`，
  * 如 `feed:3|bm`。用一个键而不是分别 watch selectedFeed 与 tagFilterId，是为了避免切换
- * 范围时两者先后变化触发**两次**加载（先按旧范围拉一页、再按新范围拉一页，中间白白闪一次）。
+ * 范围时两者先后变化触发两次加载（先按旧范围拉一页、再按新范围拉一页，中间白白闪一次）。
  *
  * 为什么四种视图筛选都要进范围键：它们全部走后端参数（`bookmarked` / `unread` /
- * `userPreference`）后，进出对应视图**必须重新拉取**，否则后端过滤了、前端还拿着未过滤的
+ * `userPreference`）后，进出对应视图必须重新拉取，否则后端过滤了、前端还拿着未过滤的
  * 旧列表。此前只覆盖了书签 / 未读，喜欢 / 跳过遗漏 → 切到该视图不触发重载，后端
  * `user_preference` 过滤实际未下发（前端只在已加载页兜底，散落历史里的命中会漏，
  * 且 `loadMoreArticles` 的 offset 会按未过滤的列表长度错位）。补上 `|lk` / `|sk` 修正。
  * 「全部」视图不追加后缀——它是无范围的基准形态。
- *
- * @returns 范围标识字符串
  */
 const scopeKey = computed<string>(() => {
   const key = baseScope.value
@@ -257,8 +247,6 @@ const tagUnreadCount = ref(0)
  *
  * 抽成函数而非只写在 watch 里：markAll 把当前范围全部置已读后，未读数必须立刻归零，
  * 否则按钮会停留在"还有未读"的旧状态上。
- *
- * @returns 无返回值；结果写入 `tagUnreadCount`
  */
 async function loadTagUnread() {
   const id = articlesStore.tagFilterId
@@ -284,12 +272,10 @@ watch(() => articlesStore.tagFilterId, loadTagUnread, { immediate: true })
  *
  * 单源视图取该源 `unread_count`、全部视图对所有源求和（两者都来自 `feeds` 表，
  * 即时且零请求）；标签视图没有预存数字，回后端数一次。
- * 标签视图下的**未读视图**是例外：此时列表本身就是"后端返回的全部未读"，
+ * 标签视图下的未读视图是例外：此时列表本身就是"后端返回的全部未读"，
  * 本地统计既准确又实时（读完一篇会立刻被兜底过滤移出列表，计数随之下降），
  * 不必等后端往返。
  * 仅用于顶部操作条的按钮可用性，不参与筛选逻辑。
- *
- * @returns 未读文章数量
  */
 const unreadInScope = computed<number>(() => {
   if (articlesStore.tagFilterId !== null) {
@@ -337,15 +323,13 @@ const tagRank = computed<Map<number, number>>(() => {
  * 渲染用的分组列表
  *
  * 两种分组形态（规则见 `utils/articleGroups.ts`）：
- * 1. **书签视图（默认按标签）**——把标签当收藏夹，组顺序按标签名称序，「未分类」置底。
+ * 1. 书签视图（默认按标签）——把标签当收藏夹，组顺序按标签名称序，「未分类」置底。
  *    这个形态在任意排序下都成立：组标签不会被"交错出现"，所以不像日期分组那样
  *    需要限定在时间序下（见下）。
- * 2. **日期分组**——与 Folo 时间线一致，按 今天 / 昨天 / 本周 / 本月 / 更早，依赖后端
+ * 2. 日期分组——与 Folo 时间线一致，按 今天 / 昨天 / 本周 / 本月 / 更早，依赖后端
  *    `published_at` 倒序返回。切到「重要」或「名称」后不再分组：分组标签表达的是
  *    "时间远近"，按评分排序时会出现"今天 / 更早 / 今天"交错，反而看不清顺序；
  *    此时返回一个无名分组，模板据此不渲染分组头。
- *
- * @returns 分组数组；各组 label 唯一、items 非空
  */
 const groupedArticles = computed<ArticleGroup[]>(() => {
   if (isTagGrouping.value) return groupByTag(articles.value, tagRank.value)
@@ -356,16 +340,13 @@ const groupedArticles = computed<ArticleGroup[]>(() => {
 /**
  * 选中文章：委托 store 标记已读并写入 selectedArticle；窄屏下收起抽屉
  *
- * **不**在这里同步胶囊：`articlesStore.selectArticle` 是async（内部 await
+ * 不在这里同步胶囊：`articlesStore.selectArticle` 是async（内部 await
  * `loadArticle` 走一次 IPC），它的`selectedArticle` 赋值发生在若干微任务之后。
- * 若在此处 `nextTick(syncCapsule)`，读到的 `.article-item.active` 还是**上一次**
+ * 若在此处 `nextTick(syncCapsule)`，读到的 `.article-item.active` 还是上一次
  * 选中的那项——高亮于是滞后一次点击。
  *
- * 胶囊同步统一交给下面的 watch（选中态的**唯一**监听点），这里只登记"本次变化
+ * 胶囊同步统一交给下面的 watch（选中态的唯一监听点），这里只登记"本次变化
  * 来自用户点击"，让那条路径决定用滑动而非瞬时落位。
- *
- * @param article - 被点击的文章
- * @returns 无返回值
  */
 function handleSelectArticle(article: Article) {
   // 先置意图再调用：selectArticle 可能在 await 之后的同一轮里就改变选中态
@@ -378,14 +359,14 @@ function handleSelectArticle(article: Article) {
  * 选中态变化后的胶囊同步入口
  *
  * # 为什么 watch 是唯一路径
- * 曾用「点击回调里同步 + watch 里跳过」的组合，结果**高亮滞后一次点击**：
+ * 曾用「点击回调里同步 + watch 里跳过」的组合，结果高亮滞后一次点击：
  * 点击回调的 nextTick 早于 selectArticle 的 await，读到的是旧选中项；
  * 而真正拿到新选中项的 watch 恰好被标记跳过。两者正好互换。
  *
  * 改为只保留 watch 一条路径后，选中态与胶囊永远同源，不可能错位。
  *
  * # clickedRecently 的作用
- * 仅用于决定**动效**而非**同步与否**：用户点击要"滑过去"，
+ * 仅用于决定动效而非同步与否：用户点击要"滑过去"，
  * 命令面板跳转 / 外部赋值只需瞬时落位。消费后立即复位。
  */
 let clickedRecently = false
@@ -408,14 +389,12 @@ watch(
 /**
  * 把当前选中项滚进视野（最小移动）
  *
- * 与 `onRevealInList` 的分工：那条是**外部跳转**（研究台 / 仪表盘 / 命令面板）
+ * 与 `onRevealInList` 的分工：那条是外部跳转（研究台 / 仪表盘 / 命令面板）
  * 派发来的显式定位，要滑胶囊 + 播脉冲；本函数只管"选中态变了，别让它跑到屏幕外"，
  * 是列表自身的被动跟随。
  *
  * `block: 'nearest'`：只在被遮住时补上那一点，已完整可见就一动不动——连按 ↑/↓
  * 时列表才不会来回跳。
- *
- * @returns 无返回值
  */
 function revealActive(): void {
   const body = articleBodyRef.value
@@ -434,17 +413,12 @@ const articleCapsule = ref<InstanceType<typeof SelectCapsule> | null>(null)
  * 搜索 / 换排序 / 换范围都会让条目重排，这些是"布局已变、位置直接跳过去"的场景，
  * 必须跳过过渡（否则用户会看到胶囊从旧位置慢慢飞过来，很像卡顿）；
  * 只有点击选中才用带过渡的滑动。
- *
- * @param noTransition - 是否跳过过渡直接落位
- * @returns 无返回值
  */
 /**
  * 把选中胶囊同步到当前选中文章的位置
  *
- * @param sliding - true 表示用户主动点击，胶囊滑动过去；
  *   false 表示布局已变（换范围 / 换排序 / 搜索），瞬时落位。
  *   默认 false：布局变化远比点击频繁，那些场景下带过渡会被看成卡顿。
- * @returns 无返回值
  */
 function syncCapsule(sliding = false) {
   const body = articleBodyRef.value
@@ -460,8 +434,6 @@ function syncCapsule(sliding = false) {
  * 浏览器会保留旧 scrollTop——若不复位，新列表会从原来的滚动位置继续显示，
  * 用户看到的不是新范围的开头。列表为空的源会经骨架屏卸载重建、天然归零，
  * 这里对 null 取保护即可两种情形都覆盖。
- *
- * @returns 无返回值
  */
 function resetListScroll(): void {
   if (articleBodyRef.value) articleBodyRef.value.scrollTop = 0
@@ -472,9 +444,6 @@ function resetListScroll(): void {
  *
  * 用捕获型事件委托而非逐条绑定：条目列表会随加载更多 / 换排序重排，
  * 逐条绑定需要反复解绑重绑。`mouseover` 会冒泡故可委托，`mouseenter` 不行。
- *
- * @param e - 鼠标事件
- * @returns 无返回值
  */
 function onListMouseOver(e: MouseEvent) {
   const body = articleBodyRef.value
@@ -487,9 +456,6 @@ function onListMouseOver(e: MouseEvent) {
  * 指针离开列表时隐藏 hover 胶囊
  *
  * 若只在 mouseover 里维护，指针移出列表后胶囊会停在最后一项上不消失。
- *
- * @param e - 鼠标事件；用 relatedTarget 区分"真离开"与"在列表内部移动"
- * @returns 无返回值
  */
 function onListMouseOut(e: MouseEvent) {
   const body = articleBodyRef.value
@@ -502,9 +468,6 @@ function onListMouseOut(e: MouseEvent) {
 
 /**
  * 用户点击偏好按钮：调用 store 更新偏好，刷新列表以应用过滤
- *
- * @param articleId - 文章 ID
- * @param preference - 'like' | 'skip'
  */
 async function handlePreference(articleId: number, preference: 'like' | 'skip') {
   await articlesStore.setPreference(articleId, preference)
@@ -536,9 +499,6 @@ async function refreshCurrent() {
  * 排序在后端完成，因此必须重新从第 0 页加载：只在已加载的几页里重排会得到
  * "看着像排好了、其实只排了一半"的假象（比如第 51 条才是最高分的文章）。
  * 用同一个 key 重复点击时直接返回，避免无谓的重新加载。
- *
- * @param key - 目标排序方式
- * @returns 无返回值；副作用为更新 store 的 sortMode 并重载列表
  */
 async function changeSort(key: ArticleSortKey) {
   if (articlesStore.sortMode === key) return
@@ -554,8 +514,6 @@ async function changeSort(key: ArticleSortKey) {
  *
  * 以 store 已持有的列表长度为偏移量，由 store 决定"是否还有更多 / 是否正在加载"，
  * 组件只负责把当前范围传下去。
- *
- * @returns 无返回值；新一页追加到列表末尾
  */
 async function loadMore() {
   await articlesStore.loadMoreArticles(selectedFeed.value?.id ?? null)
@@ -586,14 +544,14 @@ async function markAll() {
 /**
  * 列表整体替换时把滚动条复位到顶部（数据层统一出口）
  *
- * `loadArticles` 仅在 offset=0 时**整体替换**数组（新引用）——换源 / 换标签 /
+ * `loadArticles` 仅在 offset=0 时整体替换数组（新引用）——换源 / 换标签 /
  * 切视图筛选（scopeKey watcher）、`k` 键回顶（App.vue 的 reloadArticlesFromTop）、
  * 「全部文章」（gotoAllArticles）、空态的「刷新全部」（ContentColumn）、
  * 外部跳转编排（navigateToArticle）全都走这条路。任何一处漏调
  * resetListScroll()，新列表就会从旧滚动位置继续显示：滚动位置超过新内容时
  * 用户面对的是一段滚不到头的空行程。
  *
- * 与其要求每个调用点记得复位，不如在数据层收口：watch 数组**引用**变化即可
+ * 与其要求每个调用点记得复位，不如在数据层收口：watch 数组引用变化即可
  * 精确区分「替换」与「追加」——loadMore 翻页走 push（原引用），不触发本 watcher，
  * 用户的阅读位置不会被翻页打断。
  *
@@ -641,11 +599,8 @@ watch(baseScope, () => {
  * 派发方是 `utils/navigateToArticle`（研究工作台三个入口、实体仪表盘、命令面板
  * 共用那一条编排）。本组件只负责"怎么定位"，不该知道是谁点的。
  *
- * 目标文章可能不在**当前已加载的分页**里。此时条目不存在，只能把胶囊隐藏——
+ * 目标文章可能不在当前已加载的分页里。此时条目不存在，只能把胶囊隐藏——
  * 正文区照样会渲染该文章，定位反馈由订阅栏那一侧承担。
- *
- * @param e - `reveal-in-list` 事件，detail 含 articleId
- * @returns 无返回值
  */
 function onRevealInList(e: Event) {
   const articleId = (e as CustomEvent<{ articleId: number }>).detail?.articleId

@@ -145,9 +145,9 @@
  *
  * # 职责
  * 回答"今天先做什么"，并把人分流到阅读 / 工作台 / 输出。三段结构：
- * 1. 今天进来了什么 —— **今日要闻**（10 条，带来源与摘要，点开看全文）；
- * 2. 今天要推进什么 —— TodayBar 待办 + **就地处理**（HomeActions）+ 来源分布；
- * 3. 今天产出什么 —— 今日报告、要闻速览图两个出口（**各带内容预览**）。
+ * 1. 今天进来了什么 —— 今日要闻（10 条，带来源与摘要，点开看全文）；
+ * 2. 今天要推进什么 —— TodayBar 待办 + 就地处理（HomeActions）+ 来源分布；
+ * 3. 今天产出什么 —— 今日报告、要闻速览图两个出口（各带内容预览）。
  *
  * # 2026-12-02：从"读数面板"改成"编辑台"
  * 原版三段全是"关于信息的数字"和"动作"：进了 442 篇、还有 37 项待办、
@@ -205,14 +205,12 @@ const stats = ref<TodayStats | null>(null)
 const daily = ref<DailyCount[]>([])
 /** 今日要闻 + 来源分布（一次取，两段分发） */
 const highlights = ref<TodayHighlightsPayload>({ items: [], sources: [], total: 0 })
-/** 要闻加载中 */
 const hlLoading = ref(true)
 /** 要闻加载失败原因（空串 = 没失败；与空态区分开） */
 const hlError = ref('')
 /** 今天的日报（无则为 null）：产出段用它决定文案与出口动作 */
 const todayReport = ref<{ id: number; lead: string } | null>(null)
 
-/** 速览弹窗是否打开 */
 const peekOpen = ref(false)
 /** 速览弹窗当前条目下标（与要闻列表同一份顺序） */
 const peekIndex = ref(0)
@@ -228,7 +226,6 @@ const peekIndex = ref(0)
  * 没有变化，变化的是它在页面上的权重——首屏最贵的位置应该放内容。
  */
 
-/** 7 日合计 */
 const weekTotal = computed(() => daily.value.reduce((sum, d) => sum + d.count, 0))
 /** 7 日日均（四舍五入到整数：这里是量级参考，不需要小数） */
 const weekAvg = computed(() =>
@@ -276,7 +273,6 @@ const dateLabel = computed(() => {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${week}`
 })
 
-/** 今天的本地日期键，用于匹配日报窗口 */
 function todayKey(): string {
   const d = new Date()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -361,11 +357,6 @@ onMounted(async () => {
   restorePeekReturn()
 })
 
-/**
- * 打开要闻速览弹窗
- *
- * @param index - 要闻在列表中的下标（弹窗用 ←/→ 在此顺序上翻页）
- */
 function openPeek(index: number) {
   peekIndex.value = index
   peekOpen.value = true
@@ -399,8 +390,6 @@ function onPeekRead(id: number) {
  * 工具条据此露出「← 今日要闻 3 / 10」。
  * 记在 await 之后是因为那个 store 里有一条"换篇即作废"的 watch：先记的话，
  * 阅读区挂载时手上还是上一篇（或空态），watcher 会立刻把刚落下的凭据清掉。
- *
- * @param id - 要在阅读区打开的文章 id
  */
 async function openInReader(id: number) {
   const item = highlights.value.items.find((i) => i.id === id)
@@ -429,8 +418,6 @@ async function openInReader(id: number) {
  * 按 articleId 找下标而不是信 `pending` 里那个位置：跳走期间可能同步进新文章、
  * 也可能有文章被清理，原下标早就不是同一篇了。找不到就停在首页——
  * 硬开一个错位的弹窗等于给用户看别人那一篇。
- *
- * @returns 无返回值；没有在途返回 / 目标已不在列表里时什么都不做
  */
 function restorePeekReturn() {
   const req = readerReturn.consumePending()

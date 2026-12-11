@@ -14,7 +14,6 @@
  * 具体是哪一种格式属于"展示细节"，由 {@link docTag} 给角标文案。
  */
 
-/** 右栏处理方式 */
 export type DocKind = 'pdf' | 'image' | 'office'
 
 /** 应用内直接显示图片的格式（不含 svg：矢量图既是图片也是可执行文档，没必要冒这个险） */
@@ -26,7 +25,6 @@ export function docExt(fileName: string): string {
   return i > 0 ? fileName.slice(i + 1).toLowerCase() : ''
 }
 
-/** 这份资料右栏怎么处理 */
 export function docKind(fileName: string): DocKind {
   const ext = docExt(fileName)
   if (ext === 'pdf') return 'pdf'

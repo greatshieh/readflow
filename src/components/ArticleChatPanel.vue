@@ -167,7 +167,6 @@ const PRESET_QUESTIONS = [
 
 /** 面板根元素（宿主外点关闭的白名单成员，经 defineExpose 暴露） */
 const rootEl = ref<HTMLElement | null>(null)
-/** 输入框草稿 */
 const draft = ref('')
 const bodyRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
@@ -175,17 +174,14 @@ const inputRef = ref<HTMLTextAreaElement | null>(null)
 /** 当前文章 ID（无文章时为 null） */
 const articleId = computed<number | null>(() => props.article?.id ?? null)
 
-/** 当前文章的会话消息 */
 const messages = computed<ChatMessage[]>(() =>
   articleId.value === null ? [] : chatStore.messages(articleId.value)
 )
 
-/** 当前文章是否正在生成回答 */
 const streaming = computed(
   () => articleId.value !== null && chatStore.streamArticleId === articleId.value
 )
 
-/** 流式累积的文本 */
 const streamText = computed(() => chatStore.streamText)
 
 /** 是否已有对话内容（决定导出 / 清空按钮可用性） */
@@ -197,7 +193,6 @@ const canSend = computed(() => draft.value.trim().length > 0 && !chatStore.busy)
 /**
  * 滚动消息区到底部
  *
- * @param force - 为 true 时无视用户当前位置强制拉到底（用户刚发出提问时使用）；
  *                为 false 时仅在用户本就在底部附近才跟随，避免把他从正在翻阅的
  *                历史消息里拽走
  */
@@ -226,13 +221,6 @@ watch(
   { immediate: true }
 )
 
-/**
- * 发送一次提问
- *
- * @param preset - 点选预设问题时传入该问题文本；从输入框发送时不传，
- *                 此时读取并清空草稿
- * @returns 无返回值；提问与回答由 store 维护
- */
 async function ask(preset?: string): Promise<void> {
   const id = articleId.value
   if (id === null || chatStore.busy) return
@@ -265,8 +253,6 @@ async function handleClear(): Promise<void> {
  * 导出当前文章的对话为 Markdown 文件
  *
  * 文件读写都在 Rust 侧（系统「另存为」对话框），此处只负责把结果反馈给用户。
- *
- * @returns 无返回值；用户取消对话框时静默返回
  */
 async function handleExport(): Promise<void> {
   const id = articleId.value
@@ -489,7 +475,7 @@ defineExpose({
   }
 }
 
-/* ─── 输入区 ─── */
+/* ─── 输入区  */
 /* 竖排：输入框一行、提示 + 按钮一行。见模板里那段注释（横排会把 300px 的栏撑爆） */
 .cp-input-row {
   display: flex;

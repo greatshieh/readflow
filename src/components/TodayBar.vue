@@ -107,7 +107,6 @@ import { KIND_LABELS, useWorkbenchStore, type TodoItem } from '@/stores/workbenc
 import { useUiStore } from '@/stores/ui'
 import { requestThesisOpen } from '@/utils/thesisJump'
 
-/** 最多同时展示的条数 */
 const SHOW_LIMIT = 5
 
 const store = useWorkbenchStore()
@@ -126,7 +125,7 @@ function keyOf(item: TodoItem): string {
 /**
  * 按钮文案
  *
- * 所有按钮都是**跳转**，因此一律用「打开 / 查看」而不是「处理 / 完成」——
+ * 所有按钮都是跳转，因此一律用「打开 / 查看」而不是「处理 / 完成」——
  * 让用户清楚点完只是"到了该看的地方"，事情还得自己做。
  */
 function actionLabel(item: TodoItem): string {
@@ -143,7 +142,6 @@ function onCollapseEsc() {
   if (!store.collapsed) store.toggleCollapsed()
 }
 
-/** 跳到研究工作台的论点页签 */
 function gotoThesis(id: number) {
   requestThesisOpen(id)
   window.dispatchEvent(new CustomEvent('open-research'))
@@ -156,11 +154,11 @@ function gotoReview() {
 /**
  * 执行一键处理
  *
- * # 这里**不做**「标记已复盘」
+ * # 这里不做「标记已复盘」
  * 复盘的 `thesis_review_mark` 要求 `review_id` + `action`，且除 `unchanged` 外
- * **必须填理由**——理由正是复盘这个功能的全部产出。在待办条上点一下就"已复盘"，
+ * 必须填理由——理由正是复盘这个功能的全部产出。在待办条上点一下就"已复盘"，
  * 等于把一句有内容的理由省掉，复盘记录会退化成"我点过了"。
- * 所以这类条目这里只做**跳转**（去复盘页真正处置），不假造一条空记录。
+ * 所以这类条目这里只做跳转（去复盘页真正处置），不假造一条空记录。
  */
 async function onAct(item: TodoItem) {
   const key = keyOf(item)

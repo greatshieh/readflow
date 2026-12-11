@@ -3,7 +3,7 @@
  *
  * # 为什么不是"再写一个渲染器"
  * `preview` 模式已经把整篇渲染成 HTML（`utils/md`，markdown-it）。Live Preview
- * 不是另一套渲染，而是**在同一份源码上**给可见范围贴装饰：标题行放大、`**` 在
+ * 不是另一套渲染，而是在同一份源码上给可见范围贴装饰：标题行放大、`**` 在
  * 光标离开后隐藏、`[[双链]]` 变成一个 chip。源码始终是唯一真相，装饰随时可以
  * 全撤（切到 `source` 模式就是全撤）。
  *
@@ -38,7 +38,6 @@ const HEADING_CLASS: Record<string, string> = {
   SetextHeading2: 'cm-md-h2',
 }
 
-/** 行内节点 → mark 装饰类名 */
 const INLINE_CLASS: Record<string, string> = {
   StrongEmphasis: 'cm-md-strong',
   Emphasis: 'cm-md-em',
@@ -46,7 +45,6 @@ const INLINE_CLASS: Record<string, string> = {
   InlineCode: 'cm-md-code',
 }
 
-/** 这些节点的文本是纯标记，光标不在本行时隐藏 */
 const MARK_NODES = new Set(['HeaderMark', 'EmphasisMark', 'StrikethroughMark', 'CodeMark', 'QuoteMark'])
 
 /** 代码块里不做任何行内装饰：`**` 在代码里就是两个星号 */
@@ -139,7 +137,6 @@ function scanLinks(state: EditorState, from: number, to: number, active: Set<num
   }
 }
 
-/** 重算可见范围的装饰 */
 function build(view: EditorView): DecorationSet {
   const { state } = view
   const active = activeLines(state)
@@ -191,15 +188,10 @@ function build(view: EditorView): DecorationSet {
     scanLinks(state, from, to, active, out)
   }
 
-  // 同一位置的 replace 与 mark 会撞（例如 `**粗**` 的标记段），sort 后由 CM 按 side 处理
+  // 同一位置的 replace 与 mark 会撞（例如 `粗` 的标记段），sort 后由 CM 按 side 处理
   return Decoration.set(out, true)
 }
 
-/**
- * Live Preview 扩展
- *
- * @param handlers - chip 点击回调（不传则 chip 不可点）
- */
 export function livePreview(handlers: LivePreviewHandlers = {}) {
   return ViewPlugin.fromClass(
     class {

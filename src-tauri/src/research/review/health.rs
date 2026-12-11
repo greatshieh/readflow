@@ -2,11 +2,11 @@
 //!
 //! # 为什么是纯函数
 //! 判定全部在 Rust 里做，SQL 只负责把"天数"和"计数"算成整数。这样边界值单测可以
-//! 一行构造入参（`HealthMetrics { support_count: 3, .. }`），**不需要造库、不需要时钟**。
+//! 一行构造入参（`HealthMetrics { support_count: 3, .. }`），不需要造库、不需要时钟。
 //! 一旦把阈值写进 SQL，测边界就得造相对时间的数据、跑 async，实际结果是"没人测边界"。
 //!
 //! # 为什么天数在 SQL 里算
-//! 库里 `DEFAULT CURRENT_TIMESTAMP` 是 **UTC**，用 `julianday('now') - julianday(x)`
+//! 库里 `DEFAULT CURRENT_TIMESTAMP` 是 UTC，用 `julianday('now') - julianday(x)`
 //! 得到整数天后，Rust 侧不需要解析任何时间字符串。H1 的阈值恰好骑在 14 天边界上，
 //! 'now' 与 CURRENT_TIMESTAMP 同源，不会在午夜前后差一天。
 
@@ -206,7 +206,7 @@ pub fn h5(m: &HealthMetrics) -> Option<HealthHit> {
 /// H6：长期未修订
 ///
 /// `status == "active" && revision_count == 0 && ev >= 90`。
-/// **不参与推送**（严重级低）：三个月没改不一定有问题，但值得在页面上问一句。
+/// 不参与推送（严重级低）：三个月没改不一定有问题，但值得在页面上问一句。
 pub fn h6(m: &HealthMetrics) -> Option<HealthHit> {
     if m.status == "active" && m.revision_count == 0 && last_ev(m) >= 90 {
         Some(hit(
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(evaluate(&base()), vec![], "基准形态不该命中任何规则");
     }
 
-    // ─── H1：S>=3 && O==0 && age>=14 ───────────────────────────────────────
+    // ─── H1：S>=3 && O==0 && age>=14
 
     #[test]
     fn h1_needs_all_three_conditions() {
@@ -278,7 +278,7 @@ mod tests {
         assert!(h1(&m).is_none(), "支持不足 3 条不报");
     }
 
-    // ─── H2：置信与证据量不匹配 ────────────────────────────────────────────
+    // ─── H2：置信与证据量不匹配
 
     #[test]
     fn h2_fires_in_both_directions() {
@@ -312,7 +312,7 @@ mod tests {
         assert!(h2(&m).is_some(), "S+O 恰好为 1 仍然命中");
     }
 
-    // ─── H3：多证据同源 ───────────────────────────────────────────────────
+    // ─── H3：多证据同源
 
     #[test]
     fn h3_counts_all_three_stances() {
@@ -332,7 +332,7 @@ mod tests {
         assert!(h3(&m).is_none(), "证据总数不足 3 不报，哪怕源数为 0");
     }
 
-    // ─── H4：世界在动，判断没动 ────────────────────────────────────────────
+    // ─── H4：世界在动，判断没动
 
     #[test]
     fn h4_falls_back_to_age_when_never_evidenced() {
@@ -363,7 +363,7 @@ mod tests {
         assert!(h4(&m).is_none(), "只有 active 才报'没跟上'");
     }
 
-    // ─── H5：结论与证据方向相反 ────────────────────────────────────────────
+    // ─── H5：结论与证据方向相反
 
     #[test]
     fn h5_fires_on_both_contradictions() {
@@ -390,7 +390,7 @@ mod tests {
         assert!(h5(&m).is_none(), "active 有反驳是正常状态");
     }
 
-    // ─── H6：长期未修订 ───────────────────────────────────────────────────
+    // ─── H6：长期未修订
 
     #[test]
     fn h6_is_low_severity_and_not_pushed() {
@@ -408,7 +408,7 @@ mod tests {
         assert!(h6(&m).is_none(), "不满 90 天不报");
     }
 
-    // ─── 组合与排序 ───────────────────────────────────────────────────────
+    // ─── 组合与排序
 
     #[test]
     fn evaluate_returns_hits_in_rule_order() {

@@ -177,7 +177,7 @@ const feedsStore = useFeedsStore()
  */
 const currentView = computed(() => feedsStore.selectedFeed?.name || '全部文章')
 
-/* ─── 空间与二级页签 ────────────────────────────────────────────────────────
+/* ─── 空间与二级页签
    导航栏只承载三个空间（见 NavRail.vue）。空间内的内容分类在这里以页签表达：
    骨架不变，只有列表 / 页面的内容变。 */
 const uiStore = useUiStore()
@@ -213,10 +213,10 @@ const READ_TABS: SubTab[] = [
  * 行情降权后工作台只剩「研究」一个子视图，于是出现了三层导航干一件事：
  * 工作台空间 → 页签「研究」 → 内核左栏的五个台账页签。中间那层纯粹是为了
  * 把唯一的内容挂在工作台底下才存在的。现在工作台空间直接装
- * `ResearchWorkbench` 内核，**它左栏那五项就是第二层**，一眼可数。
+ * `ResearchWorkbench` 内核，它左栏那五项就是第二层，一眼可数。
  *
  * # 行情回来时挂哪
- * 挂内核左栏作为第六项（新增一个「市场」分组），**不要**恢复这一层页签——
+ * 挂内核左栏作为第六项（新增一个「市场」分组），不要恢复这一层页签——
  * 页签与内核左栏并存立刻变成双层导航，正是这次要消掉的毛病。 */
 const subTabs = computed<SubTab[]>(() => {
   if (uiStore.space === 'read') return READ_TABS
@@ -226,14 +226,13 @@ const subTabs = computed<SubTab[]>(() => {
 /* 数据口径（未读 / 今日 / 待读）与同步状态已整体迁至 StatusBar.vue，
    本组件不再持有 today_stats 缓存与闪动逻辑，只保留窗口控制与当前视图名。 */
 
-/* ─── 指数 ticker ────────────────────────────────────────────────────────
+/* ─── 指数 ticker
    标题栏右侧的常驻行情条：三大 A 股指数（上证 / 深成 / 创业板）。
    后端一次新浪请求拿三条快照（现价 / 昨收 → 涨跌幅），5 分钟轮询一次；
    失败静默清空，整条隐藏——标题栏不因网络问题展示错误或占位。 */
 interface IndexTick {
   /** 指数名（新浪原样返回，如「上证指数」） */
   name: string
-  /** 现价 */
   price: number
   /** 涨跌幅（百分比，正涨负跌） */
   changePct: number
@@ -250,8 +249,6 @@ let tickerTimer: ReturnType<typeof setInterval> | null = null
  *
  * 后端 `market_get_index_ticker` 一次新浪请求返回三条指数；任何失败
  * （无网络 / 接口 403 / 非响应格式）都静默清空，不弹错不打断。
- *
- * @returns 无返回值；结果写入 ticks
  */
 async function loadTicker(): Promise<void> {
   try {
@@ -267,7 +264,6 @@ async function loadTicker(): Promise<void> {
  * 作为标题栏的全局刷新入口，委托 feedsStore.refreshFeeds()（内部
  * `invoke('feeds_refresh')`）统一拉取，与 FeedPanel 的刷新按钮共用同一条链路。
  *
- * @returns 无返回值（Promise 完成时 resolve）
  * @副作用 触发 store 刷新；失败仅打印日志
  */
 async function refreshFeeds() {
@@ -286,7 +282,6 @@ async function refreshFeeds() {
  * 采用事件而非直接引用组件，是为了与 FeedPanel 的 `toggle-feed-panel` 事件保持同一套
  * 解耦通信风格（标题栏不持有模态组件实例）。
  *
- * @returns 无返回值
  * @副作用 触发 window 上的 `open-settings` 事件
  */
 function openSettings() {
@@ -328,7 +323,6 @@ onUnmounted(() => {
  * 读取当前主题（system 时按 html 实际渲染态取反）写回 settings 表并立即应用；
  * 与「设置 → 常规 → 主题」共享同一持久化键（theme），两处状态始终一致。
  *
- * @returns 无返回值（Promise 在写库完成后 resolve）
  * @副作用 写 settings.theme 并触发 applyAppearance；失败仅打印日志
  */
 async function toggleTheme() {
@@ -345,8 +339,6 @@ async function toggleTheme() {
  * 最小化窗口
  *
  * 调用后端命令 `win_minimize`。失败（如非 Tauri 环境）仅打印日志，不阻断 UI。
- *
- * @returns 无返回值
  */
 async function minimize() {
   try {
@@ -361,8 +353,6 @@ async function minimize() {
  * 最大化 / 还原窗口切换
  *
  * 调用后端命令 `win_toggle_maximize`，后端自动判断当前状态并切换。
- *
- * @returns 无返回值
  */
 async function maximize() {
   try {
@@ -380,8 +370,6 @@ async function maximize() {
  * 窗口（应用驻留托盘继续后台刷新），关闭时真正退出。各 store 的写操作
  * （已读标记、收藏等）都是即时落库，因此关闭前无需额外等待持久化；
  * 若后续引入"未落盘的草稿"，应在此前先 flush。
- *
- * @returns 无返回值
  */
 async function closeApp() {
   try {
@@ -437,7 +425,7 @@ async function closeApp() {
 }
 
 /* 当前视图名：小号次级字，靠左跟随品牌区，不再居中占一行视觉重心 */
-/* ── 空间名 + 二级页签 ──────────────────────────────────────────────
+/* ── 空间名 + 二级页签
    标题栏同时回答两件事：在哪个空间（15px 粗体，位置指示）、空间里的哪一段
    （22px 胶囊组）。原先这里只是一段 11px 的"当前订阅源名"，
    既不是位置指示，也和列表栏顶部的源名重复。 */
@@ -515,7 +503,7 @@ async function closeApp() {
   align-self: stretch;
 }
 
-/* ── 指数 ticker：金融终端的身份信号 ────────────────────────────────
+/* ── 指数 ticker：金融终端的身份信号
    只用字形与颜色，不加底色不加描边——它必须比页签与按钮安静，
    是"余光里知道大盘在哪一档"，不是"盯着看的仪表盘"。 */
 .tb-ticker {

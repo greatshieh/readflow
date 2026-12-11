@@ -3,7 +3,7 @@
  *
  * # 职责
  * 把"Markdown 渲染出的正文 HTML" + "报告正文 CSS" 拼成一个可以脱离应用直接打开的
- * 独立 HTML 文件，并把 CSS 里的 `var(--x)` 全部换成**导出瞬间的实际取值**。
+ * 独立 HTML 文件，并把 CSS 里的 `var(--x)` 全部换成导出瞬间的实际取值。
  *
  * # 为什么必须展开变量
  * 导出的文件不在应用里跑，`:root` 上没有任何自定义属性，`color: var(--text-primary)`
@@ -15,7 +15,7 @@
  * 补 `:root` 定义则是零侵入：CSS 原文一个字不改，只是让它能解析出值。
  *
  * # 主题一致性
- * 取值来自 `getComputedStyle(document.documentElement)`，即**导出那一刻界面的真实配色**
+ * 取值来自 `getComputedStyle(document.documentElement)`，即导出那一刻界面的真实配色
  * （明暗 + 语义色），所以导出的文件与用户看到的报告同色。这比 `prefers-color-scheme`
  * 猜系统主题准确 —— "应用里选了亮色、系统是暗色"是最常见的错配。
  */
@@ -25,9 +25,6 @@ const VAR_REF = /var\(\s*(--[A-Za-z0-9_-]+)/g
 
 /**
  * 从 CSS 原文里提取全部被引用的变量名（去重）
- *
- * @param css - CSS 原文
- * @returns 变量名数组（含前导 `--`）
  */
 function collectVarNames(css: string): string[] {
   const out = new Set<string>()
@@ -41,10 +38,6 @@ function collectVarNames(css: string): string[] {
  * 例如 `--hover-bg: var(--fill)` —— 直接写进 `:root` 也能被浏览器解析，
  * 但一旦导出文件被粘贴到别处（只带走部分规则）就会断链。
  * 这里最多展开 10 层，防御环形引用。
- *
- * @param name - 变量名
- * @param table - 变量名 → 原始值（来自 getComputedStyle）
- * @returns 展开后的值；取不到时返回空串
  */
 function resolveValue(name: string, table: Map<string, string>): string {
   let value = table.get(name) ?? ''
@@ -60,9 +53,6 @@ function resolveValue(name: string, table: Map<string, string>): string {
 
 /**
  * 生成写进导出文件的 `:root { ... }` 声明块
- *
- * @param names - 需要定义的变量名
- * @returns CSS 声明块；一个变量都取不到时返回空串
  */
 function buildRootVars(names: string[]): string {
   const style = getComputedStyle(document.documentElement)
@@ -82,7 +72,7 @@ function buildRootVars(names: string[]): string {
  * 导出页的外壳样式
  *
  * 独立于报告正文：正文那份 `.rc` 样式由调用方传入（与应用内同一份），
- * 外壳只负责页面复位与阅读栏宽。**它也会参与变量收集**——
+ * 外壳只负责页面复位与阅读栏宽。它也会参与变量收集——
  * `--bg` 只出现在这里，漏收集会让暗色主题导出成"浅底 + 亮字"，整篇读不了。
  */
 const SHELL_CSS = `* { box-sizing: border-box; }
@@ -100,14 +90,6 @@ body {
   .wrap { max-width: none; }
 }`
 
-/**
- * 构建导出用的独立 HTML
- *
- * @param title - 文档标题（浏览器标签页与打印页眉）
- * @param bodyHtml - 正文 HTML（来自 `renderMarkdown`，已转义、仅含安全标签）
- * @param reportCss - 报告正文 CSS 原文（通常是 `@/styles/report-content.css?raw`）
- * @returns 完整的 HTML 文档字符串
- */
 export function buildExportHtml(title: string, bodyHtml: string, reportCss: string): string {
   // 两份 CSS 一起收集：只收正文那份会漏掉外壳用到的 `--bg`
   const rootVars = buildRootVars(collectVarNames(reportCss + SHELL_CSS))
@@ -122,7 +104,7 @@ export function buildExportHtml(title: string, bodyHtml: string, reportCss: stri
 ${rootVars}
 /* ── 页面外壳：导出文件独立于应用，这里补最小复位与阅读栏宽 ── */
 ${SHELL_CSS}
-/* 报告正文版式：与应用内阅读区**同一份 CSS**，只换了容器名 */
+/* 报告正文版式：与应用内阅读区同一份 CSS，只换了容器名 */
 ${reportCss}
 </style>
 </head>

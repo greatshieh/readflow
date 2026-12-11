@@ -3,13 +3,13 @@
  *
  * # 职责
  * 取聚合结果（`workbench_today`）、维护展开/收起、执行一键处理动作。
- * **所有组件都通过本 store 取数，没有组件自己 invoke**：
+ * 所有组件都通过本 store 取数，没有组件自己 invoke：
  * 一条命令两个组件各自调一次，等于两条"什么时候刷新"的逻辑。
  *
  * # 为什么收起状态存 sessionStorage 而不是 settings
  * "收起"是当下的意图，不是长期配置。存 settings 会让"今天收起一次"
  * 变成"以后永远不展开"，而用户第二天可能正想看到它。
- * 同理 `dismiss` 只在本次会话内隐藏：**"今天不想看"不该变成永久屏蔽**。
+ * 同理 `dismiss` 只在本次会话内隐藏："今天不想看"不该变成永久屏蔽。
  *
  * # 为什么不缓存到 localStorage
  * 待办是"此刻该做什么"，跨会话缓存毫无意义——下次打开时数据早变了。
@@ -28,7 +28,6 @@ export type TodoKind =
   | 'coverage_exit'
   | 'silence'
 
-/** 一键处理动作 */
 export type TodoAction =
   | 'mark_reviewed'
   | 'open_thesis'
@@ -48,7 +47,7 @@ export interface TodoItem {
    * 关联的标的 ID
    *
    * 与 `targetId` 分开是有原因的：`todo_snooze` 的主键是 `(kind, targetId)`，
-   * 所以 `targetId` 必须唯一标识这条待办。备忘录到期的 `targetId` 是**备忘录 ID**
+   * 所以 `targetId` 必须唯一标识这条待办。备忘录到期的 `targetId` 是备忘录 ID
    * ——同一标的下可以有好几条到期备忘，用实体 ID 做键会互相覆盖静默。
    * 跳转要的是实体，所以另开一列。
    */
@@ -57,7 +56,6 @@ export interface TodoItem {
   action: TodoAction
 }
 
-/** 类别计数 */
 export interface KindCount {
   kind: TodoKind
   count: number
@@ -100,7 +98,6 @@ export const useWorkbenchStore = defineStore('workbench', () => {
   /** 收起状态：默认展开（首次使用要让人看见有这么个东西） */
   const collapsed = ref(sessionStorage.getItem(COLLAPSED_KEY) === '1')
 
-  /** 本次会话内被忽略的条目 */
   const dismissed = ref<Set<string>>(readDismissed())
 
   function readDismissed(): Set<string> {
@@ -126,7 +123,6 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     return `${item.kind}:${item.targetId}`
   }
 
-  /** 过滤掉本次会话内被忽略的条目 */
   const visibleItems = computed(() =>
     summary.value.items.filter((i) => !dismissed.value.has(keyOf(i)))
   )
@@ -163,7 +159,6 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     }
   }
 
-  /** 切换展开 / 收起 */
   function toggleCollapsed() {
     collapsed.value = !collapsed.value
     try {
@@ -180,16 +175,13 @@ export const useWorkbenchStore = defineStore('workbench', () => {
   }
 
   /**
-   * 静默一条待办 N 天（**落库**，跨天有效）
+   * 静默一条待办 N 天（落库，跨天有效）
    *
    * # 与 dismiss 的分工（别再合并成一个按钮）
    * - `dismiss`：只隐藏这一次，关掉应用就恢复。用于"我这会儿不想看"。
    * - `snooze`：写 `todo_snooze` 表，到期自动回来。用于"这两周先别提醒"。
    * 首页就地处理用的是后者——因为那两类条目（静默标的、覆盖待定）的结论
    * 本来就是"先不动"，而不是"这次不看"。
-   *
-   * @param item - 待办条目
-   * @param days - 静默天数（后端限定 1–90）
    */
   async function snooze(item: TodoItem, days: number): Promise<void> {
     await invoke('todo_snooze', { kind: item.kind, targetId: item.targetId, days })
@@ -201,14 +193,10 @@ export const useWorkbenchStore = defineStore('workbench', () => {
    * 执行一键处理
    *
    * # 两类动作的语义必须分开
-   * - `mark_reviewed`：**真正改变数据**——把论点标记为已复盘，条目随之消失；
-   * - `open_*`：**只是跳转**，人还没处理完，条目必须保留。
+   * - `mark_reviewed`：真正改变数据——把论点标记为已复盘，条目随之消失；
+   * - `open_*`：只是跳转，人还没处理完，条目必须保留。
    *   把跳转当成"已处理"是这类面板最常见的错误，会让用户以为自己
    *   完成了一堆事，其实一条都没做。
-   *
-   * @param item - 待办条目
-   * @param go - 跳转回调（由组件注入，避免 store 依赖路由/弹窗层）
-   * @param markReviewed - 标记已复盘的执行函数（由组件注入，走复盘自己的命令）
    */
   async function handleAction(
     item: TodoItem,

@@ -95,7 +95,7 @@
  * 指标卡 + 内联 SVG 阅读趋势图 + 由趋势派生的区间统计。
  *
  * # 设计约束
- * - **纯前端、零后端改动**：不新增任何命令，也不引入图表库（用内联 SVG 手绘）。
+ * - 纯前端、零后端改动：不新增任何命令，也不引入图表库（用内联 SVG 手绘）。
  * - 数据全来自现有命令，符合实施计划对 P1-C「无后端改动」的约定。
  * - 注：计划文档原列的「高分文章占比 / 实体覆盖数」当前无对应后端命令，v1 暂不实现
  *   （若要做需另立后端命令，走单独确认）。
@@ -113,15 +113,11 @@ import type { Stats } from '@/types'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-/** 全库统计 */
 const stats = ref<Stats | null>(null)
 /** 趋势窗口（天） */
 const days = ref(14)
-/** 可选窗口档位 */
 const ranges = [7, 14, 30]
-/** 逐日已读序列 */
 const series = ref<{ day: string; count: number }[]>([])
-/** 加载态 */
 const loading = ref(false)
 
 /** SVG 绘图区内边距（X 轴留给刻度文字） */
@@ -174,7 +170,6 @@ const metricCards = computed(() => {
   ]
 })
 
-/** SVG 折线 / 面积 / 坐标轴几何 */
 const chart = computed(() => {
   const data = series.value
   const n = data.length
@@ -205,9 +200,7 @@ const chart = computed(() => {
   return { W: CHART_W, H: CHART_H, linePath, areaPath, labels, yTicks }
 })
 
-/** 区间总阅读 */
 const totalRead = computed(() => series.value.reduce((a, d) => a + d.count, 0))
-/** 区间日均 */
 const avgRead = computed(() =>
   series.value.length ? Math.round(totalRead.value / series.value.length) : 0,
 )
@@ -215,7 +208,6 @@ const avgRead = computed(() =>
 const peak = computed(() =>
   series.value.reduce((m, d) => (d.count > m.count ? d : m), { day: '—', count: 0 }),
 )
-/** 从末日回溯的连续阅读天数 */
 const streak = computed(() => {
   let s = 0
   for (let i = series.value.length - 1; i >= 0; i--) {

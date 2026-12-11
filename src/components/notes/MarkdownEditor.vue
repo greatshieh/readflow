@@ -38,7 +38,6 @@ const props = withDefaults(
     live?: boolean
     /** 已存批注：在源码上画底色 */
     annotations?: AnnMark[]
-    /** 侧栏展开的批注 id */
     activeAnnId?: number | null
   }>(),
   { readonly: false, live: true, annotations: () => [], activeAnnId: null },
@@ -51,7 +50,6 @@ const emit = defineEmits<{
   wikilink: [pos: number]
   'wikilink-open': [title: string]
   'article-open': [articleId: number]
-  /** 划选了一段可做批注的文字 */
   'ann-request': [anchor: { text: string; prefix: string; suffix: string }]
   'ann-select': [id: number]
   /** 定位失败的批注 id */
@@ -67,7 +65,6 @@ let view: EditorView | null = null
 /** Live Preview 开关：切换时只重配扩展，不重建文档 */
 const liveComp = new Compartment()
 
-/** 定位成功的批注区间，供侧栏点条目时滚动 */
 const annRanges = new Map<number, { from: number; to: number }>()
 
 /** Tab 插入两个空格：Markdown 里缩进是语法，不是焦点切换 */
@@ -84,7 +81,6 @@ function selectionAnchor(): { text: string; prefix: string; suffix: string } | n
   return anchorFromSource(view.state, r.from, r.to, ANCHOR_CHARS)
 }
 
-/** 点高亮块 → 展开侧栏对应条目 */
 const annClick = EditorView.domEventHandlers({
   mousedown(event) {
     const el = (event.target as HTMLElement | null)?.closest<HTMLElement>('.cm-ann')
@@ -95,7 +91,6 @@ const annClick = EditorView.domEventHandlers({
   },
 })
 
-/** 划选结束 → 请父组件决定是否浮出调色板 */
 const annSelect = EditorView.domEventHandlers({
   mouseup() {
     const anchor = selectionAnchor()
@@ -211,9 +206,8 @@ watch(
   (id) => view?.dispatch({ effects: setActiveAnn.of(id) }),
 )
 
-/* ─── 对外能力 ──────────────────────────────────────────────────────────── */
+/* ─── 对外能力  */
 
-/** 在光标处插入文本，光标落到插入内容之后 */
 function insertText(text: string): void {
   if (!view) return
   const r = view.state.selection.main
@@ -244,7 +238,6 @@ function cursor(): number {
   return view?.state.selection.main.head ?? 0
 }
 
-/** 把某条批注滚进视野并选中它 */
 function scrollToAnn(id: number): void {
   const span = annRanges.get(id)
   if (!view || !span) return

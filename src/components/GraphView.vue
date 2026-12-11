@@ -150,8 +150,6 @@ function backToArticles() {
  * 注意：此处不设节流——滑块是用户主动拖动的连续交互，每次 input 事件
  * 都直接写入 store 并触发 watch，watch 里再决定是否需要重新拉后端数据。
  * 实际后端扫描成本由 researchStore.reloadGraph() 统一承担。
- *
- * @param ev - range input 的 DOM 事件
  */
 function onGraphDaysSliderInput(ev: Event): void {
   const val = parseInt((ev.target as HTMLInputElement).value, 10)

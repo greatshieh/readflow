@@ -274,7 +274,7 @@
  * 让新状态立刻对存量文章生效（评分为纯本地字符串匹配，不消耗 AI 额度）。
  *
  * # 职责边界（不要再把覆盖塞回来）
- * 本页签只回答"系统要盯谁"。「覆盖」（为什么盯、何时退出）是**平级页签**，
+ * 本页签只回答"系统要盯谁"。「覆盖」（为什么盯、何时退出）是平级页签，
  * 不在这里，也不再受 `entityView` 这类二级状态驱动——那套结构曾让同一个
  * 二选一在侧栏和页签内各出现一次，且两处都在宣称覆盖从属于实体。
  *
@@ -338,11 +338,9 @@ const followingId = ref(0)
  * 一步加入关注（默认「观察」档，理由与退出条件留空）
  *
  * # 为什么这里能一步写，而覆盖页签的表单要求填三个字段
- * 两处不矛盾：这里采集的是**起点**——"我什么时候开始盯它"只能靠写入时刻记录，
+ * 两处不矛盾：这里采集的是起点——"我什么时候开始盯它"只能靠写入时刻记录，
  * 等用户把表单填完再存，记下的起点永远晚于真实起点。
- * 理由与退出条件是**内容**，仍然在覆盖页签补；空着比编一个更诚实。
- *
- * @param entity - 被关注的实体
+ * 理由与退出条件是内容，仍然在覆盖页签补；空着比编一个更诚实。
  */
 async function follow(entity: Entity) {
   if (followingId.value) return
@@ -369,7 +367,6 @@ const bodyRef = ref<HTMLElement | null>(null)
 /** 正在高亮的行（-1 = 无），用于让"跳过来看这一行"有落点 */
 const focusRowId = ref<number>(-1)
 
-/** 高亮自动消退的定时器 */
 let focusTimer: ReturnType<typeof setTimeout> | undefined
 
 /** 列表行：实体 + 它在归属树中的层级 + 上级名 */
@@ -382,7 +379,7 @@ interface EntityRow {
 /**
  * 直接下级数量（父行 meta 上显示「旗下 N 个」）
  *
- * 只数**直接**下级：它回答的是"这一行下面紧跟着几行"，
+ * 只数直接下级：它回答的是"这一行下面紧跟着几行"，
  * 而不是整棵子树的规模——后者在多层结构里会让人以为列表漏了行。
  */
 const childCounts = computed<Map<number, number>>(() => {
@@ -397,7 +394,7 @@ const childCounts = computed<Map<number, number>>(() => {
 /**
  * 把扁平实体列表展开成"父 → 子"的行序列
  *
- * 排序规则刻意保持**后端给的 id 升序**：树只负责重排"谁跟在谁后面"，
+ * 排序规则刻意保持后端给的 id 升序：树只负责重排"谁跟在谁后面"，
  * 不引入第二套排序（按名字、按启用状态等），否则同一批数据在不同界面
  * 会呈现不同顺序。环在写入侧已被禁止，这里仍用 visited 兜底脏数据——
  * 真正的环会让递归永不结束。
@@ -480,23 +477,18 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown)
 })
 
-/** 新实体的名称输入 */
 const newName = ref('')
-/** 新实体的类型选择 */
 const newType = ref('company')
 
 /** 评分提示：成功条数 / 无待评分文章 / 失败原因 */
 const scoreMsg = ref('')
 
-/** 评分提示是否为错误态 */
 const scoreError = ref(false)
 
-/** 告警规则弹窗开关 */
 const ruleModalOpen = ref(false)
 /** 当前正在编辑规则的实体（弹窗关闭前保持引用） */
 const ruleEntity = ref<(typeof entitiesStore.entities[0]) | null>(null)
 
-/** 「名称与合并」弹窗开关 */
 const identityOpen = ref(false)
 /** 正在编辑身份的实体（别名主体 / 并入方） */
 const identityEntity = ref<(typeof entitiesStore.entities[0]) | null>(null)
@@ -505,10 +497,9 @@ const identityTarget = ref<number | null>(null)
 
 /** AI 查重结果（只出候选，合并要逐组确认） */
 const duplicates = ref<MergeCandidate[]>([])
-/** 查重请求进行中 */
 const dedupeLoading = ref(false)
 
-// ─── 批量编辑（启停 / 删除）──────────────────────────────────────────────
+// ─── 批量编辑（启停 / 删除）
 
 /**
  * 是否处于批量编辑模式
@@ -546,11 +537,6 @@ function exitSelectMode() {
   selectedIds.value = new Set()
 }
 
-/**
- * 勾选 / 取消勾选一个实体
- *
- * @param id - 实体 ID
- */
 function toggleSelect(id: number) {
   const next = new Set(selectedIds.value)
   if (next.has(id)) next.delete(id)
@@ -572,8 +558,6 @@ function toggleSelectAll() {
  *
  * 批量模式下勾选，否则打开仪表盘——两件事都不该同时发生：正在挑要删的行时
  * 跳进仪表盘会把选择上下文整个换掉。
- *
- * @param entity - 被点击的实体
  */
 function onRowClick(entity: Entity) {
   if (selectMode.value) toggleSelect(entity.id)
@@ -585,8 +569,6 @@ function onRowClick(entity: Entity) {
  *
  * 用"设为某状态"而不是逐条 toggle（后端同样是 set_enabled）：混选时逐条取反
  * 会一半开一半关。启停改变评分口径，因此完成后必须重新评分。
- *
- * @param enabled - 目标状态
  */
 async function applyEnabled(enabled: boolean) {
   const ids = [...selectedIds.value]
@@ -645,8 +627,6 @@ async function batchDelete() {
  *
  * 不用 `anyDialogOpen` 判断：它统计全部 `BaseModal`，而这里要判定的只有全局确认框
  * （删除确认），按 `.base-modal.global` 直查更精确。
- *
- * @param e - 键盘事件
  */
 function onDocKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !selectMode.value) return
@@ -665,8 +645,6 @@ const entityTypeOptions: SelectOption[] = Object.entries(ENTITY_TYPE_LABELS).map
  *
  * 失败时若只写控制台，整条研究链路的表现就是"什么都没发生"——`entity_score`
  * 曾经长期全为 NULL 却无人察觉，正是这个原因，因此这里必须让失败可见。
- *
- * @returns 无返回值；结果写入 `scoreMsg` / `scoreError`
  */
 async function runScore() {
   scoreError.value = false
@@ -715,8 +693,6 @@ async function handleAdd() {
 
 /**
  * 打开「名称与合并」弹窗（别名维护 + 并入其他实体）
- *
- * @param entity - 被点击的实体
  */
 function openIdentity(entity: typeof entitiesStore.entities[0]) {
   identityEntity.value = entity
@@ -729,8 +705,6 @@ function openIdentity(entity: typeof entitiesStore.entities[0]) {
  *
  * 别名与合并都会改变"哪篇文章算命中这个实体"，所以评分必须重算；
  * 关系图的失效交给外壳（emit `entities-changed`，由 `runScore` 一并触发）。
- *
- * @param message - 可展示的结果描述
  */
 async function handleIdentityChanged(message: string) {
   // 合并后上一轮候选里可能有已被删掉的实体，继续展示会点到空
@@ -771,9 +745,6 @@ async function handleFindDuplicates() {
  *
  * 只负责把弹窗摆好（选中并入方、预选目标），真正的确认与执行在弹窗里——
  * 影响面必须先展示，不能在这里直接合并。
- *
- * @param targetEntityId - 保留方实体 ID（候选组里的第一个）
- * @param sourceName - 并入方实体名
  */
 function mergeSuggestion(targetEntityId: number, sourceName: string) {
   const source = entitiesStore.entities.find(e => e.name === sourceName)
@@ -791,7 +762,7 @@ function mergeSuggestion(targetEntityId: number, sourceName: string) {
  * 删除实体（先算影响面，再二次确认）
  *
  * 删除是不可逆的：该实体的研究事件、论点（含手写正文与反驳证据）、覆盖、
- * 市场标的、财务数据会被外键级联清空。所以顺序是**先查再问**——
+ * 市场标的、财务数据会被外键级联清空。所以顺序是先查再问——
  * 不能在用户不知道要丢什么的情况下让他点"确定"。
  *
  * 同时后端会把名字写进屏蔽表，此后归一化不再为它自动创建实体；
@@ -875,8 +846,6 @@ async function handleScore() {
  * 走 window 事件 `open-entity-dashboard`（与 open-settings 同构的跨组件开弹窗模式），
  * 由 App.vue 监听后切换主屏到实体仪表盘全屏视图。实体信息区可点击，让"看某实体的
  * 舆情/财务/事件"从"钻进关系图找节点"变成一步直达。
- *
- * @param entity - 被点击的实体
  */
 function openDashboard(entity: typeof entitiesStore.entities[0]) {
   window.dispatchEvent(
@@ -889,12 +858,8 @@ function openDashboard(entity: typeof entitiesStore.entities[0]) {
  *
  * # 为什么是「在覆盖清单中查看」而不是「加入覆盖」
  * 加入覆盖已经由行内的「关注」按钮一步完成（默认观察档、理由留空），
- * 菜单里再放一个同义动作只会让人分不清点哪个。菜单保留的是**跳转**：
+ * 菜单里再放一个同义动作只会让人分不清点哪个。菜单保留的是跳转：
  * 档位、理由、退出条件这些内容仍然在覆盖页签里补。
- *
- * @param entity - 被右键的实体
- * @param e - contextmenu 事件
- * @returns 无返回值
  */
 function onEntityContextMenu(entity: Entity, e: MouseEvent) {
   ctxMenu.open({
@@ -926,8 +891,6 @@ function onEntityContextMenu(entity: Entity, e: MouseEvent) {
  *
  * 把被点击实体透传给弹窗；弹窗内部自行加载并保存该实体的 `alert_rules`，
  * 本页签不持有规则状态，避免与列表产生第二份真相。
- *
- * @param entity - 被点击的实体
  */
 function openRuleModal(entity: typeof entitiesStore.entities[0]) {
   ruleEntity.value = entity
@@ -951,7 +914,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* ═══ 实体管理（列表 + 新增表单）═══ */
+/* ═══ 实体管理（列表 + 新增表单） */
 .entity-list {
   display: flex;
   flex-direction: column;
@@ -1156,7 +1119,7 @@ onMounted(() => {
   flex: 1;
 }
 
-/* ═══ AI 查重结果 ═══
+/* ═══ AI 查重结果
    一组一块淡底卡片：候选是"待决定的事"，不是日常配置，
    用块面与上面的实体列表区分开，扫一眼就知道这块是一次性清理任务。 */
 .dup-box {
@@ -1225,7 +1188,7 @@ onMounted(() => {
   color: var(--danger-text);
 }
 
-/* ═══ 已删除（屏蔽）的实体 ═══
+/* ═══ 已删除（屏蔽）的实体
    用原生 <details>：summary 天然可聚焦、可键盘展开、读屏会播报展开状态。
    默认收起、只占一行——它是"删过什么"的账本，不是日常操作区。 */
 .blocked-box {

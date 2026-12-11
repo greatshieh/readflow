@@ -1,12 +1,12 @@
 //! Agent 循环用的单轮模型调用（非流式）
 //!
 //! # 为什么不复用 `ai::chat_with_messages`
-//! 那个函数是**为流式文本生成设计的**：入参是扁平 `Message`，出参是拼接好的字符串，
+//! 那个函数是为流式文本生成设计的：入参是扁平 `Message`，出参是拼接好的字符串，
 //! 中间结构（`tool_calls`、`usage`）全被丢弃。Agent 循环恰恰要靠这两样东西做决策
 //! （调哪个工具、还剩多少预算），因此必须拿到完整响应体。
 //!
 //! 但 HTTP 出口仍然只有一份：请求发给 [`crate::ai::post_chat_raw`]，超时、代理、
-//! 状态码校验都在那里，本模块只负责**构造请求体**与**解析响应**。这样换服务商时
+//! 状态码校验都在那里，本模块只负责构造请求体与解析响应。这样换服务商时
 //! 不需要改两处凭据逻辑。
 //!
 //! # 为什么这一层不流式
@@ -151,7 +151,7 @@ fn parse_turn(response: &Value, messages: &[Value], body: &Value) -> Result<Turn
 /// # 为什么允许估算
 /// 部分 OpenAI 兼容网关（尤其是本地推理服务）不返回 `usage`。此时若直接把预算
 /// 记成 0，`max_total_tokens` 这道闸门就永远不触发——预算约束变成装饰。
-/// 估算值只用于**防爆**，不用于计费报表，因此 `chars / 3` 的粗粒度足够：
+/// 估算值只用于防爆，不用于计费报表，因此 `chars / 3` 的粗粒度足够：
 /// 中英混排下每 token 大致落在 2–4 字符。
 fn parse_usage(response: &Value, messages: &[Value], body: &Value) -> Usage {
     if let Some(u) = response.get("usage") {

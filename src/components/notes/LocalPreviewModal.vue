@@ -115,9 +115,7 @@ import { useToastStore } from '@/stores/toast'
 
 const props = defineProps<{
   open: boolean
-  /** 'note' | 'document' */
   kind: string
-  /** 笔记相对路径，或文档 id 字符串 */
   refKey: string
 }>()
 

@@ -19,7 +19,6 @@ import { ref } from 'vue'
 /** 弹窗类型枚举 */
 type ModalType = 'confirm' | 'prompt' | 'alert'
 
-/** 确认弹窗的参数结构 */
 interface ConfirmOptions {
   /** 弹窗标题（显示在弹窗头部） */
   title: string
@@ -27,21 +26,15 @@ interface ConfirmOptions {
   message: string
 }
 
-/** 输入弹窗的参数结构 */
 interface PromptOptions {
-  /** 弹窗标题 */
   title: string
-  /** 弹窗正文 / 占位提示 */
   message: string
   /** 默认填入值（可为空字符串） */
   defaultValue?: string
 }
 
-/** 提示弹窗的参数结构 */
 interface AlertOptions {
-  /** 弹窗标题 */
   title: string
-  /** 弹窗正文内容 */
   message: string
 }
 
@@ -71,9 +64,6 @@ let pendingResolve: ((value: any) => void) | null = null
  * 展示确认弹窗（替代 window.confirm）
  *
  * 用户点击"确定"返回 `true`，点击"取消"或关闭遮罩返回 `false`。
- *
- * @param options - 弹窗配置（title / message）
- * @returns Promise<boolean>：true = 用户确认，false = 用户取消
  */
 export async function showConfirm(options: ConfirmOptions): Promise<boolean> {
   return new Promise((resolve) => {
@@ -90,9 +80,6 @@ export async function showConfirm(options: ConfirmOptions): Promise<boolean> {
  * 展示输入弹窗（替代 window.prompt）
  *
  * 用户输入文本后点击"确定"返回输入字符串；点击"取消"或关闭遮罩返回 `null`。
- *
- * @param options - 弹窗配置（title / message / defaultValue）
- * @returns Promise<string | null>：用户输入的内容或 null
  */
 export async function showPrompt(options: PromptOptions): Promise<string | null> {
   // 用 inputKey 强制 input 重新挂载以重置焦点（内部状态，非 options 字段）
@@ -113,9 +100,6 @@ export async function showPrompt(options: PromptOptions): Promise<string | null>
  * 展示提示弹窗（替代 window.alert）
  *
  * 用户点击"确定"或关闭遮罩后 Promise resolve。
- *
- * @param options - 弹窗配置（title / message）
- * @returns Promise<void>
  */
 export async function showAlert(options: AlertOptions): Promise<void> {
   return new Promise((resolve) => {
@@ -132,9 +116,6 @@ export async function showAlert(options: AlertOptions): Promise<void> {
  * 关闭当前弹窗并 resolve 等待中的 Promise
  *
  * 由 GlobalModal 组件内的按钮触发；传入任何值均可（类型由调用方决定）
- *
- * @param result - 要 resolve 的值
- * @returns 无返回值
  */
 function closeWithResult(result: unknown): void {
   if (pendingResolve) {

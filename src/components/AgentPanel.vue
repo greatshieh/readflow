@@ -426,7 +426,7 @@
  * # 职责
  * 只做三件事：把问题送进 `agent_ask`、把整轮结果画出来、把"为什么停"讲清楚。
  * 自主循环、工具选择、步数与预算全部在 Rust 侧（见 `src-tauri/src/agent/runner.rs`），
- * 本组件**不含任何决策逻辑**——前端一旦开始"决定调什么"，密钥隔离与可观测性就同时失效。
+ * 本组件不含任何决策逻辑——前端一旦开始"决定调什么"，密钥隔离与可观测性就同时失效。
  *
  * # 为什么是非模态
  * 它引用的是同一个库里的文章与事件，用户看到一半的结论常常要回去翻原文。
@@ -470,7 +470,6 @@ const SUGGESTIONS = [
   '光伏这个标的的覆盖情况怎么样？',
 ]
 
-/** 输入框草稿 */
 const draft = ref('')
 /** 输入框 DOM：抽屉打开时聚焦 */
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -492,7 +491,6 @@ function onCompositionStart() {
   composing = true
 }
 
-/** 输入法合成结束 */
 function onCompositionEnd() {
   composing = false
 }
@@ -501,9 +499,6 @@ function onCompositionEnd() {
  * 输入框键盘处理
  *
  * Enter 发送，Shift+Enter 换行，组字中的 Enter 一律放行。
- *
- * @param e - 键盘事件
- * @returns 无返回值
  */
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Enter') return
@@ -513,11 +508,6 @@ function onKeydown(e: KeyboardEvent) {
   submit()
 }
 
-/**
- * 提交当前草稿
- *
- * @returns 无返回值；成功后清空草稿，失败记录由 store 写入
- */
 function submit() {
   if (!canSend.value) return
   const text = draft.value
@@ -525,12 +515,6 @@ function submit() {
   void store.ask(text)
 }
 
-/**
- * 用推荐问题直接发问
- *
- * @param text - 问题原文
- * @returns 无返回值
- */
 function askWith(text: string) {
   void store.ask(text)
 }
@@ -567,9 +551,6 @@ const savingTurn = ref(-1)
  * 模型按规则 4 写的是 `[文章#12]` / `[事件#34]`。文章有 URI（`readflow://article/12`），
  * 事件没有——所以事件只保留纯文本，不编一个点不开的链接。
  * 去重按标记原文：同一篇文章被引用三次，引用区不该出现三行。
- *
- * @param answer - 答案原文
- * @returns Markdown 列表行（已去重）；没有任何标记时返回空数组
  */
 function citationLines(answer: string): string[] {
   const seen = new Set<string>()
@@ -590,10 +571,6 @@ function citationLines(answer: string): string[] {
  *
  * 正文由前端拼（问题 / 结论 / 引用），frontmatter 由后端生成——`readflow_id`
  * 是笔记的稳定身份，前端自己编会与后端格式分叉。
- *
- * @param turn - 一轮问答（问题 / 答案 / 运行报告）
- * @param index - 该轮在列表中的位置，用于按钮的 loading 态
- * @returns 无返回值；失败时 toast 报错，不写半篇笔记
  */
 async function saveAsNote(turn: AgentTurn, index: number): Promise<void> {
   if (savingTurn.value >= 0) return
@@ -621,27 +598,19 @@ async function saveAsNote(turn: AgentTurn, index: number): Promise<void> {
   }
 }
 
-/**
- * 滚动到记录底部
- *
- * @returns 无返回值；下一帧执行，等 DOM 更新完再量高度
- */
 async function scrollToBottom() {
   await nextTick()
   const el = scrollEl.value
   if (el) el.scrollTop = el.scrollHeight
 }
 
-/* ─── 在途秒表 ──────────────────────────────────────────────────────────────
+/* ─── 在途秒表
    后端最长 90 秒、且不给任何中间事件。没有秒表时，20 秒后的界面与卡死无法区分。 */
 /** 本轮开始时刻（毫秒）；0 = 未在跑 */
 let startedAt = 0
-/** 秒表定时器 */
 let tickTimer: ReturnType<typeof setInterval> | null = null
-/** 已等待秒数 */
 const elapsedSec = ref(0)
 
-/** 启动秒表 */
 function startTick() {
   startedAt = Date.now()
   elapsedSec.value = 0
@@ -651,7 +620,6 @@ function startTick() {
   }, 1000)
 }
 
-/** 停止秒表 */
 function stopTick() {
   if (tickTimer) {
     clearInterval(tickTimer)
@@ -702,9 +670,6 @@ onUnmounted(stopTick)
  * 格式化 token 数
  *
  * 千位以上折成 k，避免元信息行被大数字撑开。
- *
- * @param n - token 数
- * @returns 例如 `860` / `8.2k`
  */
 function formatTokens(n: number): string {
   if (n < 1000) return String(n)
@@ -713,9 +678,6 @@ function formatTokens(n: number): string {
 
 /**
  * 格式化耗时
- *
- * @param ms - 毫秒
- * @returns 小于 1 分钟显示秒，否则 `m分s秒`
  */
 function formatElapsed(ms: number): string {
   const sec = Math.round(ms / 1000)
@@ -728,9 +690,6 @@ function formatElapsed(ms: number): string {
  *
  * 后端给的是带 Z 的 ISO 8601（见 `agent::history` 模块头），直接交给 Date 即可。
  * 只显示月日与时分：年份在"最近 30 次运行"这个范围内没有信息量。
- *
- * @param iso - ISO 8601 时间字符串
- * @returns 例如 `12-05 11:20`；解析失败时原样返回
  */
 function formatTime(iso: string): string {
   const d = new Date(iso)
@@ -739,11 +698,10 @@ function formatTime(iso: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-/* ─── 待确认面 ──────────────────────────────────────────────────────────────
+/* ─── 待确认面
    分组的意义不是排版，是**防止整体通过时漏掉反驳**：反驳证据单独置顶一组，
    不与"补证据"混排，也不提供全选。 */
 
-/** 一组提案 */
 interface ProposalGroup {
   key: string
   title: string
@@ -812,12 +770,6 @@ const proposalGroups = computed<ProposalGroup[]>(() => {
   return groups.filter((g) => g.items.length > 0)
 })
 
-/**
- * 覆盖层级的中文说明
- *
- * @param tier - core / watch / exit
- * @returns 中文层级名
- */
 function tierLabel(tier: string): string {
   switch (tier) {
     case 'core':
@@ -831,12 +783,6 @@ function tierLabel(tier: string): string {
   }
 }
 
-/**
- * 证据来源的可读写法
- *
- * @param payload - 证据提案的入参
- * @returns 例如 `事件#123`；缺字段时说明缺什么
- */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function evidenceSourceLabel(payload: Record<string, any>): string {
   const map: Record<string, string> = { event: '事件', highlight: '高亮', article: '文章' }
@@ -845,12 +791,6 @@ function evidenceSourceLabel(payload: Record<string, any>): string {
   return `${name}#${payload.refId}`
 }
 
-/**
- * 论点修改的一行摘要
- *
- * @param patch - `ThesisPatch` 结构（可能缺项）
- * @returns 例如 `状态→confirmed · 置信→4`；无改动时提示
- */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function patchSummary(patch: Record<string, any> | undefined): string {
   if (!patch) return '（无改动）'
@@ -864,11 +804,8 @@ function patchSummary(patch: Record<string, any> | undefined): string {
 /**
  * 事件纠错的一行摘要
  *
- * 只列**改了什么**，不重复卡片 facts 里已经展示的新值。实体变化写成
+ * 只列改了什么，不重复卡片 facts 里已经展示的新值。实体变化写成
  * `#旧 → #新`：卡片上不给这两个 ID 的话，用户无法判断"改到谁身上去了"。
- *
- * @param payload - `event_fix` 提案的入参
- * @returns 例如 `实体 #3 → #7 · 改事实描述`；无改动时提示
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function eventFixSummary(payload: Record<string, any>): string {
@@ -885,7 +822,7 @@ function eventFixSummary(payload: Record<string, any>): string {
 </script>
 
 <style scoped>
-/* ── 抽屉外壳 ──────────────────────────────────────────────────────────────
+/* ── 抽屉外壳
    从标题栏下沿铺到底部状态栏上沿：上方要让出窗口控制按钮，下方要让出全局状态条。
    贴右边缘、只留左侧一道发丝线 + 一圈投影，与整屏内容分层但不切割窗口。 */
 .ad {
@@ -916,7 +853,7 @@ function eventFixSummary(payload: Record<string, any>): string {
   opacity: 0;
 }
 
-/* ── 头部 ─────────────────────────────────────────────────────────────── */
+/* ── 头部  */
 .ad-head {
   display: flex;
   align-items: flex-start;
@@ -995,7 +932,7 @@ function eventFixSummary(payload: Record<string, any>): string {
   height: 14px;
 }
 
-/* ── 记录区 ───────────────────────────────────────────────────────────── */
+/* ── 记录区  */
 .ad-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -1240,7 +1177,7 @@ function eventFixSummary(payload: Record<string, any>): string {
   }
 }
 
-/* ── 输入区 ───────────────────────────────────────────────────────────── */
+/* ── 输入区  */
 .ad-foot {
   flex-shrink: 0;
   padding: var(--sp-2) var(--sp-3) var(--sp-15);
@@ -1325,7 +1262,7 @@ function eventFixSummary(payload: Record<string, any>): string {
   line-height: 1.5;
 }
 
-/* ── 轨迹面 ───────────────────────────────────────────────────────────────
+/* ── 轨迹面
    列表行按"状态 + 问题 + 事实 + 时间"四段排；问题占弹性宽度并截断，
    因为问题原文可能很长，而它是唯一需要读全文的字段——展开后靠 title 兜底。 */
 .ad-icon-btn.is-on {
@@ -1538,7 +1475,7 @@ function eventFixSummary(payload: Record<string, any>): string {
   white-space: nowrap;
 }
 
-/* ── 待确认面 ──────────────────────────────────────────────────────────────
+/* ── 待确认面
    卡片不做成"通知条"：通知条让人只想划掉，而这里每一条都要人做判断。
    所以按组给出"该怎么看"的提示，并把依据放在按钮正上方——手指落下之前
    视线必然经过它。 */

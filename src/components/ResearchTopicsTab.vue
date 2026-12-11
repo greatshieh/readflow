@@ -126,7 +126,7 @@ const store = useTopicsStore()
 const toast = useToastStore()
 const originTrail = useOriginTrailStore()
 
-/** 页签根元素：本页签的**滚动容器**（返回时把 `scrollTop` 写回去） */
+/** 页签根元素：本页签的滚动容器（返回时把 `scrollTop` 写回去） */
 const bodyRef = ref<HTMLElement | null>(null)
 
 const showArchived = ref(false)
@@ -149,12 +149,10 @@ function openDetail(t: Topic) {
 /**
  * 从主题详情打开原文
  *
- * 必须先记来源再离开工作台：这篇原文可能是从**某个主题**里点开的，
+ * 必须先记来源再离开工作台：这篇原文可能是从某个主题里点开的，
  * 读完按返回要回到「主题」页签原位，而不是落回默认的时间线。
  * 记的是滚动位置，不记"当时开着哪个详情弹窗"——弹窗是偶发查看动作，
  * 返回时自动重新弹开一个弹窗会打断用户，而不是帮他回到原处。
- *
- * @param articleId - 被点开的文章 ID
  */
 async function onOpenArticle(articleId: number) {
   const t = store.topics.find((x) => x.id === detailId.value)
@@ -178,9 +176,6 @@ async function onOpenArticle(articleId: number) {
  *
  * 只恢复滚动位置；主题列表在挂载时就已拉过，返回时不必重拉
  * （归属变化只可能来自别处的抽取，而抽取不会在用户读原文的这一两分钟里改列表顺序）。
- *
- * @param restore - 来源快照
- * @returns 恒为成功：主题页签没有"目标不存在"的终态
  */
 async function restoreFrom(restore: OriginRestore): Promise<OriginRestoreResult> {
   await nextTick()
@@ -201,7 +196,6 @@ function openCreate() {
   editOpen.value = true
 }
 
-/** 编辑指定主题 */
 function openEdit(t: Topic) {
   editingId.value = t.id
   editOpen.value = true

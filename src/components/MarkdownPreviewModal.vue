@@ -87,19 +87,14 @@ import '@/styles/report-content.css'
 
 const props = withDefaults(
   defineProps<{
-    /** 是否打开 */
     open: boolean
-    /** 弹窗标题 */
     title: string
-    /** markdown 原文 */
     markdown: string
-    /** 是否正在生成 */
     loading?: boolean
     /** 生成失败原因 */
     error?: string
     /** 另存为的默认文件名 */
     defaultName?: string
-    /** 正文上方的一行说明 */
     hint?: string
   }>(),
   { loading: false, error: '', defaultName: '', hint: '' },
@@ -111,7 +106,6 @@ const emit = defineEmits<{
 
 const toast = useToastStore()
 
-/** 渲染后的正文 */
 const html = computed(() => (props.markdown ? renderMarkdown(props.markdown) : ''))
 
 /**

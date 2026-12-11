@@ -64,7 +64,6 @@ import AppSelect from './AppSelect.vue'
 import { useFeedsStore } from '@/stores/feeds'
 
 const props = defineProps<{
-  /** 弹窗是否打开 */
   open: boolean
 }>()
 
@@ -116,8 +115,6 @@ watch(
  * 地址留空直接内联拦下——"空地址"不是一种订阅。成功后关闭弹窗（列表由
  * store 重载，新源立即出现在侧边栏，真实标题稍后经 feed-updated 回填）；
  * 失败把后端错误写进内联提示，弹窗保持打开让用户修改后重试。
- *
- * @returns 无返回值；成功时副作用为新增一条订阅并重载 feeds/folders
  */
 async function handleAdd() {
   const trimmed = url.value.trim()

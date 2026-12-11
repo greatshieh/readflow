@@ -60,9 +60,6 @@ interface PendingSelection {
  *
  * 与 `innerText` 的区别：不受 CSS 显示 / 空白折叠影响，切分文本节点时能与
  * 渲染阶段用同一套坐标系，避免「算出的偏移和实际位置对不上」。
- *
- * @param root - 容器元素
- * @returns 拼接后的纯文本
  */
 function plainTextOf(root: HTMLElement): string {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -80,24 +77,12 @@ function plainTextOf(root: HTMLElement): string {
  * 优先信 `start_offset`：同一句话在一篇文章里出现两次是常事（小标题复述、
  * 列表里重复的结论），只用 `indexOf` 会把两处都标在第一处上——看起来就是
  * "高亮标错了位置"。偏移对不上（正文改过、译文切过）时才退回首次匹配。
- *
- * @param full - 正文纯文本
- * @param needle - 要高亮的片段（已 trim）
- * @param hint - 记录下来的起点偏移
- * @returns 起点下标；找不到返回 -1
  */
 function locateNeedle(full: string, needle: string, hint: number): number {
   if (hint > 0 && full.startsWith(needle, hint)) return hint
   return full.indexOf(needle)
 }
 
-/**
- * 把一个高亮片段包成 <mark>
- *
- * @param root - 正文容器
- * @param highlight - 待渲染的高亮片段
- * @returns 成功标记了至少一个文本节点时返回 true
- */
 function wrapHighlight(root: HTMLElement, highlight: Highlight): boolean {
   const needle = highlight.text.trim()
   if (!needle) return false
@@ -149,13 +134,6 @@ function wrapHighlight(root: HTMLElement, highlight: Highlight): boolean {
   return marked
 }
 
-/**
- * 创建正文高亮 composable
- *
- * @param options.contentBodyRef - 正文容器（v-html 渲染出的 DOM），标记直接写进去
- * @param options.displayContent - 当前显示的正文 HTML（原文或译文），变化后重画标记
- * @returns 调色板状态、选区快照与增删处理器（详见各成员注释）
- */
 export function useHighlights(options: {
   contentBodyRef: Ref<HTMLElement | null>
   displayContent: Ref<string>
@@ -171,7 +149,7 @@ export function useHighlights(options: {
    * 正在查看批注的那条高亮（null = 气泡未打开）
    *
    * 点击正文里的 mark 打开它。此前点击 mark 直接弹"删除高亮"确认——那是只有高亮、
-   * 没有批注时代的做法；有了批注之后，点一下应该是**看**，删除退到气泡里的一个按钮。
+   * 没有批注时代的做法；有了批注之后，点一下应该是看，删除退到气泡里的一个按钮。
    */
   const activeHighlight = ref<Highlight | null>(null)
 
@@ -197,8 +175,6 @@ export function useHighlights(options: {
    *
    * 每次重画前先拆掉上一轮的 mark（高亮被删除、切换原文/译文后正文都会重建），
    * 否则会残留指向已删除记录的黄色块，点它还会去删一条不存在的记录。
-   *
-   * @returns 无返回值；直接操作正文容器的 DOM
    */
   function renderHighlightMarks() {
     const root = contentBodyRef.value
@@ -223,8 +199,6 @@ export function useHighlights(options: {
    *
    * 只接受完全落在正文容器内的选区——在标题、工具条或摘要卡上划选也会形成选区，
    * 不加这层判断会让高亮建在错误的位置。
-   *
-   * @returns 形成有效选区时返回 true
    */
   function captureSelection(): boolean {
     const root = contentBodyRef.value
@@ -260,9 +234,6 @@ export function useHighlights(options: {
    * 正文内松开鼠标：若形成了有效选区则浮出调色板
    *
    * 点一下（没拖选）也会触发 mouseup：此时收起调色板，避免它挂着一份已经失效的选区。
-   *
-   * @param e - mouseup 事件；有 clientX/Y 就按鼠标位置落位
-   * @returns 无返回值；副作用为切换 `showHighlightPalette` 与 `palettePos`
    */
   function onContentMouseUp(e?: MouseEvent) {
     if (captureSelection()) {
@@ -273,12 +244,6 @@ export function useHighlights(options: {
     }
   }
 
-  /**
-   * 取调色板锚点
-   *
-   * @param e - mouseup 事件（可缺省：键盘选出的选区没有鼠标位置）
-   * @returns 视口坐标；连选区矩形都拿不到时返回视口上方居中的兜底值
-   */
   function anchorPointOf(e?: MouseEvent): { x: number; y: number } {
     if (e && (e.clientX > 0 || e.clientY > 0)) {
       return { x: e.clientX, y: e.clientY }
@@ -294,9 +259,6 @@ export function useHighlights(options: {
 
   /**
    * 创建高亮：写入快照里的选中片段
-   *
-   * @param color - 颜色（从调色板传入，取值见 {@link HIGHLIGHT_COLORS}）
-   * @returns 无返回值；成功后高亮立即出现在正文上（渲染由 watch 触发）
    */
   async function createHighlight(color: string, note = '') {
     const article = articlesStore.selectedArticle
@@ -324,27 +286,15 @@ export function useHighlights(options: {
     window.getSelection()?.removeAllRanges()
   }
 
-  /**
-   * 打开某条高亮的批注气泡
-   *
-   * @param id - 高亮 ID；找不到（刚被删）时静默忽略
-   */
   function openBubble(id: number) {
     const hit = articlesStore.highlights.find((h) => h.id === id)
     if (hit) activeHighlight.value = hit
   }
 
-  /** 关闭批注气泡 */
   function closeBubble() {
     activeHighlight.value = null
   }
 
-  /**
-   * 保存批注文本
-   *
-   * @param id - 高亮 ID
-   * @param note - 新批注（空串 = 清空，高亮保留）
-   */
   async function updateNote(id: number, note: string) {
     const hit = articlesStore.highlights.find((h) => h.id === id)
     if (!hit) return
@@ -366,8 +316,6 @@ export function useHighlights(options: {
 
   /**
    * 取消高亮：收起调色板并丢弃选区快照
-   *
-   * @returns 无返回值；副作用为清掉 `pendingSelection`
    */
   function cancelHighlight() {
     showHighlightPalette.value = false
@@ -377,9 +325,6 @@ export function useHighlights(options: {
 
   /**
    * 删除一条高亮（点击正文里的高亮块触发）
-   *
-   * @param id - 高亮 ID
-   * @returns 无返回值；用户取消时不做任何改动
    */
   async function removeHighlight(id: number) {
     const ok = await modalStore.showConfirm({
@@ -396,7 +341,7 @@ export function useHighlights(options: {
    * 正文变化（换文章、切原文/译文）或高亮列表变化后重画标记
    *
    * `deep: true` 是必需的，不是保险：`createHighlight` 走的是
-   * `highlights.value.push(...)`——**同一个数组原地追加**，getter 返回的引用没变，
+   * `highlights.value.push(...)`——同一个数组原地追加，getter 返回的引用没变，
    * 浅层 watch 不会触发。症状就是"刚画的高亮不出现，切到别的文章再回来才有"；
    * 而删除走 `filter` 换了新数组，所以删除反而能立刻看到。批注文本的修改同理。
    */

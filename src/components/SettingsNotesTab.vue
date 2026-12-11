@@ -77,7 +77,7 @@
  * 设置 · 笔记 tab
  *
  * # 为什么路径不走 `useSettingText`
- * 那个 composable 直接写 settings 表。改变笔记根目录还必须**重扫索引**，否则列表
+ * 那个 composable 直接写 settings 表。改变笔记根目录还必须重扫索引，否则列表
  * 里留着旧目录下的条目（相对路径在新根下指向别的东西）。这里统一走 `notes_save_root`
  * 命令，写配置与重建索引是一件事。
  *

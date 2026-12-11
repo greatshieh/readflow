@@ -2,7 +2,7 @@
  * 要闻速览图的 Canvas 绘制
  *
  * # 为什么不用 DOM + html-to-image
- * 预览与导出必须是**同一份实现**。DOM 预览 + 截图导出会出现两种漂移：
+ * 预览与导出必须是同一份实现。DOM 预览 + 截图导出会出现两种漂移：
  * 字体在截图时没加载完、`backdrop-filter` 之类的效果合成失败、行高在不同
  * 设备上算法不同。Canvas 画一遍、预览直接显示这张画布、导出直接取 dataURL，
  * 三者天然一致。
@@ -11,7 +11,7 @@
  * 标题（主线）→ 导语（一句结论）→ 要点（重点 / 关注 / 留意）→ 国内市场
  * （一句方向判断 + 带数字的事实）→ 主题（主题名 + 段落 + 带数字的事实）。
  * 与阅读区里的日报同构，读到哪一段都认得。
- * 图上**不出现来源**：媒体名、"据 XX 报道"、引用编号一概没有——这是一份
+ * 图上不出现来源：媒体名、"据 XX 报道"、引用编号一概没有——这是一份
  * 成品文字，不是一份索引。
  *
  * # 尺寸：定宽长图（1080 × 内容高度，最短 720）
@@ -23,7 +23,7 @@
  * # 排版：页眉与字号写死，正文一路往下流
  * 页眉（品牌 / 日期 / 分隔线）位置固定，各级字号固定，正文按
  * 标题 → 导语 → 要点 → 主题 → 事实 顺序、`y += 行数 × 行高` 往下排，
- * 页脚贴在内容末尾。**不设行数上限，也不设总高上限**——能排多少排多少，
+ * 页脚贴在内容末尾。不设行数上限，也不设总高上限——能排多少排多少，
  * 排不下是模型写太长的问题，不该由排版器替它删句子。
  */
 
@@ -38,7 +38,6 @@ export const CARD_W = 1080
 export const CARD_MIN_H = 720
 
 export interface ShareCardHighlight {
-  /** high / medium / low */
   level: string
   text: string
 }
@@ -117,7 +116,6 @@ const C = {
 
 const FONT = "'Noto Sans SC Variable','Noto Sans SC','PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif"
 
-/** 版心 */
 const PAD = 72
 const RIGHT = CARD_W - PAD
 const CONTENT_W = RIGHT - PAD
@@ -147,18 +145,14 @@ const M = {
   titleY: 262,
   titleSize: 48,
   titleLh: 62,
-  /** 标题末行 → 导语首行 */
   leadGap: 26,
   leadSize: 27,
   leadLh: 46,
-  /** 导语左侧竖线宽与内缩 */
   leadBarW: 3,
   leadIndent: 22,
-  /** 导语 / 上一条要点 → 本条要点 */
   hlGap: 40,
   hlSize: 27,
   hlLh: 46,
-  /** 要点标签字号、与正文的间距 */
   hlLabelSize: 20,
   hlLabelGap: 18,
   /** 上一条要点 → 国内市场标签
@@ -172,11 +166,8 @@ const M = {
   /** 主线：比主题段落（26/400）重一档，因为它是判断而不是叙述 */
   domesticHeadlineSize: 27,
   domesticHeadlineLh: 46,
-  /** 主线 → 首条事实 */
   domesticHeadlineToFacts: 22,
-  /** 要点块 → 主题分隔线 */
   ruleGap: 54,
-  /** 分隔线 → 第一个主题名基线 */
   ruleToTopic: 48,
   topicNameSize: 32,
   topicNameLh: 38,
@@ -186,14 +177,12 @@ const M = {
   topicNameToSummary: 54,
   topicSize: 26,
   topicLh: 44,
-  /** 段落 → 事实 */
   summaryToFacts: 20,
   factSize: 24,
   factLh: 40,
   /** 事实项目符号的位置与正文起点（符号圆心 / 文字左边界） */
   factDotX: 7,
   factIndent: 26,
-  /** 事实之间 */
   factGap: 12,
   /** 主题之间
       66 > topicNameToSummary(54)：隔断要比「标题到正文」的间隔更大，
@@ -201,12 +190,10 @@ const M = {
   topicGap: 66,
 }
 
-/** 最后一个区块底部到页脚分隔线的最小距离 */
 const FOOTER_GAP = 44
 /** 页脚块高度（分隔线以下：正文基线 +44，底部再留一段白） */
 const FOOTER_BLOCK = 92
 
-/** 要点等级 → 图上显示的标签与颜色 */
 const LEVELS: Record<string, { label: string; color: string }> = {
   high: { label: '重点', color: C.accent },
   medium: { label: '关注', color: C.ink2 },
@@ -388,9 +375,6 @@ type Op =
  * 两遍：先排（折行 + 记录基线）定画布尺寸，再照着 op 列表画。分两遍是因为
  * 「定宽长图」的高度由内容决定，而 `canvas` 的尺寸一旦设置就会清空内容——
  * 边量边画会把已经画好的页眉冲掉。
- *
- * @param canvas - 目标画布（会被重置为 1080 × 内容高度，最短 720）
- * @param card - 后端返回的结构化数据
  */
 export async function drawShareCard(canvas: HTMLCanvasElement, card: ShareCard): Promise<void> {
   // 临时高度：折行只依赖字体度量，与画布尺寸无关；等排完再定最终高度

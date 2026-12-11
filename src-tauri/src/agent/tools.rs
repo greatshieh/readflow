@@ -1,6 +1,6 @@
 //! 只读工具集
 //!
-//! 本文件只定义这十一个**只读、幂等、本地**的工具；`default_registry` 另外注册
+//! 本文件只定义这十一个只读、幂等、本地的工具；`default_registry` 另外注册
 //! `proposal.rs`（七个 `propose_*`，只写待确认表）与 `signals.rs`（两个聚合只读）
 //! 的工具，全量共 20 个。别按本文件的数量去判断工具总数——那已经错过一次。
 //!
@@ -26,7 +26,7 @@
 //! 反驳证据里。
 //!
 //! # 写侧在哪
-//! 警告：本文件**一个写操作都没有**。四个 `propose_*` 工具（提案）在
+//! 警告：本文件一个写操作都没有。四个 `propose_*` 工具（提案）在
 //! [`super::proposal`]，它们也只写 `agent_proposals`，不碰业务表。真正的落库
 //! 发生在用户点确认之后，走 `research::thesis` / `research::coverage` 的既有函数。
 //!
@@ -67,7 +67,7 @@ pub fn default_registry() -> Result<ToolRegistry, String> {
     Ok(registry)
 }
 
-// ─── list_recent_articles ─────────────────────────────────────────────────────
+// ─── list_recent_articles
 
 /// 最近入库的文章查询
 struct ListRecentArticles;
@@ -90,7 +90,7 @@ struct ArticleRow {
 /// 从模型参数里取整数值并夹到区间
 ///
 /// 模型给 `"limit": "10"`（字符串）或 `limit: 1e9` 都是常见情况。这里统一宽松解析：
-/// 能转就转，转不了就用默认值——**不为参数类型问题浪费一整步**，因为重试一步的
+/// 能转就转，转不了就用默认值——不为参数类型问题浪费一整步，因为重试一步的
 /// 成本远高于按默认值先给出结果。
 pub(crate) fn take_u32(args: &Value, key: &str, default: u32, min: u32, max: u32) -> u32 {
     let raw = args.get(key).and_then(|v| {
@@ -114,7 +114,7 @@ pub(crate) fn take_str(args: &Value, key: &str) -> String {
 /// 取 ID 类整数参数
 ///
 /// 与 [`take_u32`] 分开，是因为 ID 不该被 clamp——把 `article_id=0` 悄悄改成 1
-/// 会返回一篇**完全无关**的文章，模型据此下结论比报错更糟。这里只做"能解析就解析"，
+/// 会返回一篇完全无关的文章，模型据此下结论比报错更糟。这里只做"能解析就解析"，
 /// 解析不出来交给调用方决定是 bad_args 还是用默认值。
 pub(crate) fn take_i64(args: &Value, key: &str) -> Option<i64> {
     args.get(key).and_then(|v| {
@@ -314,7 +314,7 @@ impl Tool for ListRecentArticles {
     }
 }
 
-// ─── list_events ──────────────────────────────────────────────────────────────
+// ─── list_events
 
 /// 研究事件查询
 struct ListEvents;
@@ -509,7 +509,7 @@ impl Tool for ListEvents {
     }
 }
 
-// ─── get_article ──────────────────────────────────────────────────────────────
+// ─── get_article
 
 /// 按 ID 读文章正文
 struct GetArticle;
@@ -608,7 +608,7 @@ impl Tool for GetArticle {
     }
 }
 
-// ─── list_theses ──────────────────────────────────────────────────────────────
+// ─── list_theses
 
 /// 论点列表查询
 struct ListTheses;
@@ -718,7 +718,7 @@ impl Tool for ListTheses {
     }
 }
 
-// ─── get_thesis_detail ────────────────────────────────────────────────────────
+// ─── get_thesis_detail
 
 /// 论点详情（证据 + 变更史）
 struct GetThesisDetail;
@@ -801,7 +801,7 @@ impl Tool for GetThesisDetail {
     }
 }
 
-// ─── get_coverage ─────────────────────────────────────────────────────────────
+// ─── get_coverage
 
 /// 覆盖清单查询
 struct GetCoverage;
@@ -868,7 +868,7 @@ impl Tool for GetCoverage {
     }
 }
 
-// ─── search_notes ─────────────────────────────────────────────────────────────
+// ─── search_notes
 
 /// 在用户自己写的内容里检索
 struct SearchNotes;
@@ -932,7 +932,7 @@ impl Tool for SearchNotes {
     }
 }
 
-// ─── list_topics ──────────────────────────────────────────────────────────────
+// ─── list_topics
 
 /// 主题列表查询（题目，不是公司）
 struct ListTopics;
@@ -1002,7 +1002,7 @@ impl Tool for ListTopics {
     }
 }
 
-// ─── topic_digest ─────────────────────────────────────────────────────────────
+// ─── topic_digest
 
 /// 单个主题的详情（事件 + 论点 + 文章）
 struct TopicDigestTool;
@@ -1195,11 +1195,11 @@ impl Tool for TopicDigestTool {
     }
 }
 
-// ─── challenge_thesis ────────────────────────────────────────────────────────
+// ─── challenge_thesis
 
 /// 一条判断的对抗审查素材
 ///
-/// 只聚合素材，**不下结论**：结论由模型在当前循环里组织。这样做的理由是
+/// 只聚合素材，不下结论：结论由模型在当前循环里组织。这样做的理由是
 /// 工具里再调一次模型会形成嵌套调用（成本翻倍、超时叠加、trace 说不清谁在跑）。
 struct ChallengeThesis;
 
@@ -1257,7 +1257,7 @@ impl Tool for ChallengeThesis {
     }
 }
 
-// ─── check_data_conflicts ────────────────────────────────────────────────────
+// ─── check_data_conflicts
 
 /// 同一指标在不同来源里数值不一致
 struct CheckDataConflicts;

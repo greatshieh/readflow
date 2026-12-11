@@ -6,7 +6,7 @@
  * 以及（6.3 起）主题详情与文章归属的读写。
  *
  * # 为什么主题不能由实体兼任
- * 实体的颗粒是**具体对象**（宁德时代、英伟达），主题的颗粒是**问题**
+ * 实体的颗粒是具体对象（宁德时代、英伟达），主题的颗粒是问题
  * （固态电池、低空经济、关税落地）。一个主题横跨 N 个实体，一个实体也同时
  * 属于 N 个主题；把它们压成一层，要么在实体名里写复合词（"固态电池-宁德时代"），
  * 要么每次看主题都得人肉把几个实体的事件拼起来。
@@ -37,7 +37,6 @@ export interface Topic {
   updatedAt: string
 }
 
-/** 主题详情里的论点摘要 */
 export interface TopicThesisBrief {
   id: number
   statement: string
@@ -46,12 +45,10 @@ export interface TopicThesisBrief {
   updatedAt: string
 }
 
-/** 主题详情里的一条文章 */
 export interface TopicArticleBrief {
   id: number
   title: string
   link: string
-  /** 自填来源优先、订阅源名兜底 */
   sourceName: string
   publishedAt: string
   /** ai / manual：这条归属是模型标的还是自己勾的 */
@@ -80,11 +77,6 @@ export const useTopicsStore = defineStore('topics', () => {
   /** 活跃主题（归档的可能还要看，但下拉只该出现活的） */
   const activeTopics = computed(() => topics.value.filter((t) => t.status === 'active'))
 
-  /**
-   * 拉取主题列表
-   *
-   * @param withArchived - 是否带出已归档；不传则沿用当前开关状态
-   */
   async function load(withArchived?: boolean) {
     if (withArchived !== undefined) includeArchived.value = withArchived
     loading.value = true
@@ -100,11 +92,6 @@ export const useTopicsStore = defineStore('topics', () => {
     }
   }
 
-  /**
-   * 新建主题
-   *
-   * @returns 新主题 id；失败抛错（错误文案已是人话，调用方可直接展示）
-   */
   async function create(name: string, definition: string, industryId: number | null) {
     const id = await invoke<number>('topics_create', { name, definition, industryId })
     await load()
@@ -117,7 +104,6 @@ export const useTopicsStore = defineStore('topics', () => {
     await load()
   }
 
-  /** 归档 / 恢复 */
   async function setStatus(id: number, status: 'active' | 'archived') {
     await invoke('topics_set_status', { id, status })
     await load()
@@ -129,7 +115,6 @@ export const useTopicsStore = defineStore('topics', () => {
     await load()
   }
 
-  /** 读某篇文章已归属的主题 id */
   async function topicsOfArticle(articleId: number) {
     return await invoke<number[]>('article_topics_get', { articleId })
   }

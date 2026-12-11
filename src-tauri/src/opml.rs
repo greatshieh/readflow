@@ -7,12 +7,12 @@
 //! - [`export_opml`]：把已订阅的 [`Feed`] 列表反向序列化为标准 OPML 文本。
 //!
 //! # 设计意图
-//! - **格式健壮**：OPML 由各阅读器自由生成，常出现"分类文件夹也是 `<outline>`"的嵌套结构
+//! - 格式健壮：OPML 由各阅读器自由生成，常出现"分类文件夹也是 `<outline>`"的嵌套结构
 //!   （如 Feedly、Inoreader）。本解析器遇到没有 `xmlUrl` 的 `<outline>` 视为文件夹并跳过，
 //!   只收集真正带 `xmlUrl` 的叶子节点，因此能正确导入任意来源的导出文件。
-//! - **容忍缺省**：部分 OPML 用 `text` 而非 `title` 承载名称，部分两者皆无。
+//! - 容忍缺省：部分 OPML 用 `text` 而非 `title` 承载名称，部分两者皆无。
 //!   名称缺失时回退到 URL，保证导入后条目始终可读。
-//! - **入库交给 db 层**：本模块不碰 SQL，解析结果只是普通的 `(String, String)`，
+//! - 入库交给 db 层：本模块不碰 SQL，解析结果只是普通的 `(String, String)`，
 //!   由 [`crate::db::Feed::import_batch`] 负责去重与写入，符合"数据访问集中在 db 模块"的约定。
 //!
 //! # 安全
@@ -100,7 +100,7 @@ fn extract_outline(e: &quick_xml::events::BytesStart) -> Option<OpmlFeed> {
 /// 输出结构固定为 `head/title` + `body/outline`，每个订阅源一行；
 /// 名称与 URL 均经过 XML 转义，确保含 `&` `<` 等特殊字符的源也能被正确导回。
 ///
-/// `category` 属性填该源所属**文件夹名**，未归入文件夹（`folder_id = 0`）时省略该属性：
+/// `category` 属性填该源所属文件夹名，未归入文件夹（`folder_id = 0`）时省略该属性：
 /// 文件夹是本应用唯一的分组语义，导出的结构因此与用户在侧边栏看到的一致。
 pub fn export_opml(feeds: &[Feed], folders: &[Folder]) -> String {
     let folder_names: HashMap<i64, &str> =

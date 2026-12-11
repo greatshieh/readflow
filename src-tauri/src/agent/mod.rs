@@ -3,7 +3,7 @@
 //! # 这个模块提供什么
 //! - [`tool::Tool`]：工具的统一接口（描述 + 参数 Schema + 执行），加新工具只需实现它
 //! - [`tool::ToolRegistry`]：注册表，负责给模型出示工具清单、按名字分发
-//! - [`error::ToolError`]：**带分类**的工具错误，让模型知道该改参数还是该放弃
+//! - [`error::ToolError`]：带分类的工具错误，让模型知道该改参数还是该放弃
 //! - [`runner::run`]：有界自主循环（步数 / token / 墙钟 / 无进展四条出口）
 //! - [`trace`]：把每一步落库，出问题能复盘
 //!
@@ -17,7 +17,7 @@
 //!   + 2 个聚合审计（`scan_signals` / `coverage_audit`，见 [`signals`]）
 //!   + 2 个审查类（`challenge_thesis` / `check_data_conflicts`，见 [`tools`]）
 //! - 写侧 7 个 `propose_*`（见 [`proposal`]）：只往 `agent_proposals` 插待确认建议，
-//!   **不改业务表**；用户确认后由 `agent_proposal_decide` 调已有业务函数落库
+//!   不改业务表；用户确认后由 `agent_proposal_decide` 调已有业务函数落库
 //! - 最终答案一次性返回，未接流式
 //! - 评测集在 `eval.rs`（34 条：18 正常 / 6 边界 / 10 对抗），只在测试构建里编译
 //!

@@ -4,19 +4,14 @@
  * 所有类型与 Rust 后端 db.rs 中的数据模型保持对应。
  */
 
-/** 订阅源 */
 export interface Feed {
   /** 唯一标识符 */
   id: number
-  /** 订阅源名称 */
   name: string
-  /** RSS/Atom URL */
   url: string
-  /** 图标 URL */
   icon?: string
   /** 所属文件夹 ID（0 表示未分类） */
   folder_id: number
-  /** 未读文章数 */
   unread_count: number
   /**
    * 最近一次抓取失败的原因（成功时为 null / 缺失）
@@ -25,27 +20,19 @@ export interface Feed {
    * 字段名与后端 `feeds.last_error` 列一致（snake_case 直出）。
    */
   last_error?: string | null
-  /** 创建时间 */
   created_at: string
-  /** 更新时间 */
   updated_at: string
 }
 
-/** 文章内容 */
 export interface Article {
   /** 唯一标识符 */
   id: number
-  /** 所属订阅源 ID */
   feed_id: number
-  /** 文章标题 */
   title: string
-  /** 原文链接 */
   link: string
-  /** 摘要 */
   summary: string
   /** 正文内容（HTML） */
   content: string
-  /** 作者 */
   author?: string
   /**
    * 来源名（用户自填，仅手动收录条目会有值）
@@ -54,9 +41,7 @@ export interface Article {
    * 其来源（哪个部门 / 哪家机构）与 RSS 源名不是一回事，故单独存一份。
    */
   source_name?: string
-  /** 发布时间 */
   published_at: string
-  /** 是否已读 */
   is_read: boolean
   /**
    * 阅读进度：正文滚动位置占「可滚高度」的比例，0.0–1.0
@@ -65,7 +50,6 @@ export interface Article {
    * 恢复到 `scrollTop` 前必须先等正文渲染完，否则 `scrollHeight` 偏小会把位置算歪。
    */
   read_progress: number
-  /** 是否已收藏 */
   is_bookmarked: boolean
   /** 用户偏好标记：'like' = 喜欢，'skip' = 跳过，null = 未标记 */
   user_preference: 'like' | 'skip' | null
@@ -73,24 +57,19 @@ export interface Article {
   enclosure_url?: string
   /** 附件 MIME 类型（audio/* 或 video/*），无附件时为空 */
   enclosure_type?: string
-  /** 是否有 AI 摘要 */
   has_ai_summary: boolean
-  /** 是否有翻译 */
   has_ai_translation: boolean
   /** 智能评分（基于实体匹配度，0-100） */
   entity_score: number
   /**
-   * 研究提取的**尝试**时间（null / 缺省 = 从未提取过）
+   * 研究提取的尝试时间（null / 缺省 = 从未提取过）
    *
    * 记录的是"尝试过"而非"抽到了事件"，因此它是阅读区判断
    * 「尚未提取」与「已提取但本文无事件」的唯一依据。
    */
   ai_extracted_at?: string | null
-  /** AI 摘要内容 */
   ai_summary?: string
-  /** 翻译内容 */
   ai_translation?: string
-  /** 使用的 AI 模型 */
   ai_model?: string
   /**
    * 文章标签（多对多）
@@ -99,7 +78,6 @@ export interface Article {
    * 不是 `articles` 表的列，前端只读渲染 + 通过 `article_tags_set` 整组覆盖。
    */
   tags: Tag[]
-  /** 创建时间 */
   created_at: string
 }
 
@@ -119,39 +97,27 @@ export interface Tag {
   color: string
   /** 该标签下的文章数（由后端 LEFT JOIN 聚合得出） */
   article_count: number
-  /** 创建时间 */
   created_at: string
 }
 
-/** 应用设置项 */
 export interface Setting {
-  /** 设置键 */
   key: string
-  /** 设置值 */
   value: string
 }
 
 /** 全库数据统计（对齐后端 `Stats`） */
 export interface Stats {
-  /** 订阅源总数 */
   feeds: number
-  /** 文章总数 */
   articles: number
-  /** 已读文章数 */
   read: number
-  /** 未读文章数 */
   unread: number
-  /** 收藏文章数 */
   bookmarks: number
-  /** 今日已读文章数 */
   read_today: number
 }
 
 /** 文件夹（订阅源分组） */
 export interface Folder {
-  /** 文件夹 ID */
   id: number
-  /** 文件夹名称 */
   name: string
   /** 侧边栏显示顺序 */
   position: number
@@ -159,11 +125,8 @@ export interface Folder {
 
 /** 过滤规则（规则引擎） */
 export interface FilterRule {
-  /** 规则 ID */
   id: number
-  /** 规则名称 */
   name: string
-  /** 是否启用 */
   enabled: boolean
   /** 作用范围：all / feed / folder */
   scope: string
@@ -173,7 +136,6 @@ export interface FilterRule {
   field: string
   /** 匹配方式：contains / not_contains / equals / not_equals */
   op: string
-  /** 匹配值 */
   value: string
   /** 命中动作：mark_read / star / hide / tag */
   action: string
@@ -186,48 +148,35 @@ export interface FilterRule {
   action_arg: string
   /** 优先级（大的先求值） */
   priority: number
-  /** 创建时间 */
   created_at: string
 }
 
-/** 正文高亮片段 */
 export interface Highlight {
-  /** 高亮 ID */
   id: number
-  /** 所属文章 ID */
   article_id: number
-  /** 高亮原文 */
   text: string
-  /** 批注 */
   note: string
-  /** 高亮颜色 */
   color: string
-  /** 文本起点偏移 */
   start_offset: number
-  /** 文本终点偏移 */
   end_offset: number
-  /** 创建时间 */
   created_at: string
 }
 
 /**
  * 一篇"有批注的文章"（资料库 → 批注档的左栏条目）
  *
- * 与 `Highlight` 的区别：这里是**文章维度**的摘要，用于先选文章再看批注；
+ * 与 `Highlight` 的区别：这里是文章维度的摘要，用于先选文章再看批注；
  * 一篇长文可能划了十几处，平铺所有高亮会把别的文章挤出屏幕。
  */
 export interface AnnotatedArticle {
   /** 文章 ID（点进去跳转要用） */
   articleId: number
-  /** 文章标题 */
   title: string
   /** 来源名（订阅源已删时为空串） */
   feedName: string
-  /** 高亮总数 */
   total: number
   /** 其中写了批注的条数（0 = 只划过线，没写字） */
   noted: number
-  /** 最近一条批注的时间 */
   lastAt: string
 }
 
@@ -257,7 +206,6 @@ export interface TodayStats {
   unreadTotal: number
   /** 今日新文数（发布时间落在本地日历日） */
   todayNew: number
-  /** 今日新文中仍未读的条数 */
   unreadToday: number
 }
 
@@ -268,9 +216,7 @@ export interface TodayStats {
  * 前端直接按数组顺序绘制即可，不要自己再拼日期。
  */
 export interface DailyCount {
-  /** 本地日期，YYYY-MM-DD */
   date: string
-  /** 当日新增文章数 */
   count: number
 }
 
@@ -289,11 +235,9 @@ export interface TodayHighlight {
   title: string
   /** 摘要纯文本（已去 HTML、截断到 160 字） */
   summary: string
-  /** 来源名 */
   feedName: string
   /** 发布时间（UTC，前端换算相对时间） */
   publishedAt: string | null
-  /** 是否已读 */
   isRead: boolean
   /** 实体匹配评分（排序依据） */
   score: number
@@ -302,15 +246,12 @@ export interface TodayHighlight {
 /**
  * 今日某个信息源的产出量（后端 `today_highlights` 的 `sources` 元素）
  *
- * `industry` 只在**该源只有唯一行业标签**时有值：多标签的综合媒体留 NULL，
+ * `industry` 只在该源只有唯一行业标签时有值：多标签的综合媒体留 NULL，
  * 让前端决定是否退回按源展示，而不是在这里随便挑一个标签。
  */
 export interface TodaySource {
-  /** 来源名 */
   name: string
-  /** 今日条数 */
   count: number
-  /** 该源今天最新一篇的标题 */
   latestTitle: string
   /** 唯一行业标签；无或多标签时为 null */
   industry: string | null
@@ -336,7 +277,6 @@ export interface Entity {
   entity_type: string
   /** 别称列表（JSON 数组字符串，如 `["字节","ByteDance"]`），用于实体归一化 */
   aliases: string
-  /** 是否启用 */
   enabled: boolean
   /**
    * 上级实体 ID（"它属于谁"）：产品→公司、子公司→母公司、人物→其公司
@@ -344,7 +284,6 @@ export interface Entity {
    * 只表达归属，不影响评分与事件匹配；上级被删除时置空。
    */
   parent_id: number | null
-  /** 创建时间 */
   created_at: string
   /** 告警规则 JSON（实体级告警 P1-F；未配置时为 undefined） */
   alert_rules?: string
@@ -356,20 +295,16 @@ export interface Entity {
  * 后端 `entities_impact` 的返回。`entities` 被 5 张表以 `ON DELETE CASCADE`
  * 引用，删除不可逆，所以确认框要先把这个代价摆给用户看。
  *
- * 字段名是 snake_case，与后端 `db::EntityImpact` **逐字对应**。
+ * 字段名是 snake_case，与后端 `db::EntityImpact` 逐字对应。
  * 两边界对不上不会报错、只表现为 `undefined`，故后端有
  * `entity_impact_serialize_as_snake_case` 断言钉住。
  */
 export interface EntityImpact {
-  /** 研究事件条数 */
   events: number
   /** 论点条数（其证据行随外键级联清除） */
   theses: number
-  /** 覆盖记录条数 */
   coverage: number
-  /** 市场标的映射条数 */
   market_symbols: number
-  /** 财务数据条数 */
   financial: number
 }
 
@@ -382,9 +317,7 @@ export interface EntityImpact {
 export interface EntityBlock {
   /** 归一化后的名字（trim + 小写），即屏蔽的匹配键 */
   name: string
-  /** 删除时的实体类型，仅用于展示 */
   entity_type: string
-  /** 屏蔽时间 */
   created_at: string
 }
 
@@ -396,15 +329,12 @@ export interface EntityBlock {
  * 界面必须区分——否则用户点完「添加」发现列表没多出一行，会以为没生效。
  */
 export interface EntityCreateOutcome {
-  /** 命中或新建的实体 ID */
   id: number
   /** 该实体的规范名（并入时是已有实体的名字，不是输入的那个） */
   name: string
-  /** 是否真的新建了一行 */
   created: boolean
   /** 并入的已有实体名；null 表示确实新建 */
   merged_into: string | null
-  /** 写入后的完整别名表 */
   aliases: string[]
 }
 
@@ -415,19 +345,14 @@ export interface EntityCreateOutcome {
  * 必须丢一侧——这些数字就是"到底丢了什么"。
  */
 export interface MergeReport {
-  /** 保留方名称 */
   keep_name: string
   /** 并入方名称（合并后成为保留方的别名） */
   merged_name: string
-  /** 改挂到保留方的事件条数 */
   events_moved: number
-  /** 因"同文同型同事实"被判重复而删掉的事件条数 */
   events_dropped: number
-  /** 改挂到保留方的论点条数 */
   theses_moved: number
   /** 覆盖记录去向：keep 保留方原有 / merged 并入方被改挂 / none 两边都没有 */
   coverage_kept: 'keep' | 'merged' | 'none'
-  /** 改挂到保留方的市场标的条数 */
   symbols_moved: number
   /** 因唯一约束冲突丢掉的财务数据条数 */
   financial_dropped: number
@@ -440,13 +365,12 @@ export interface MergeReport {
 /**
  * 一条「疑似同一实体」的候选组
  *
- * 后端 `entities_suggest_merges` 的返回。**未经人工确认**——
+ * 后端 `entities_suggest_merges` 的返回。未经人工确认——
  * 模型只负责提出"这两行可能是一家"，是否合并由用户决定。
  */
 export interface MergeCandidate {
   /** 组内实体 ID（与 `names` 一一对应） */
   entity_ids: number[]
-  /** 组内实体的规范名 */
   names: string[]
   /** 判定理由（模型给出的一句中文） */
   reason: string
@@ -455,7 +379,7 @@ export interface MergeCandidate {
 /**
  * 实体关系图的节点
  *
- * 后端 `entity_graph` 的返回元素。`article_count` 是**所选时间窗内**
+ * 后端 `entity_graph` 的返回元素。`article_count` 是所选时间窗内
  * 标题或摘要命中该实体名的文章数，前端据此决定节点半径。
  */
 export interface GraphNode {
@@ -491,7 +415,6 @@ export interface EntityGraph {
   nodes: GraphNode[]
   /** 边（按权重降序） */
   edges: GraphEdge[]
-  /** 参与扫描的文章数，用于提示「已分析 N 篇」 */
   scanned_articles: number
   /** 边是否因超出上限被截断 */
   truncated: boolean
@@ -501,9 +424,7 @@ export interface EntityGraph {
 export interface ResearchEvent {
   /** 唯一标识符 */
   id: number
-  /** 来源文章 ID */
   article_id: number
-  /** 归一化后的实体 ID */
   entity_id: number
   /** 事件类型：product / executive / ma / regulatory / strategy / competition / industry_signal */
   event_type: string
@@ -513,9 +434,7 @@ export interface ResearchEvent {
   fact: string
   /** 原文片段（证据，用于溯源与反幻觉校验） */
   evidence: string
-  /** 抽取所用模型 */
   source_model: string
-  /** 入库时间 */
   created_at: string
 }
 
@@ -542,7 +461,7 @@ export interface ResearchEventWithContext extends ResearchEvent {
   /**
    * 来源档（`announcement` / `kol` / `report` / `repost` / `local`）
    *
-   * **空串表示未判定**，不是最低档。界面必须显示「未判」并允许手工补判——
+   * 空串表示未判定，不是最低档。界面必须显示「未判」并允许手工补判——
    * 把"没人判过"显示成"新闻转述"会让用户以为系统给过结论。
    */
   source_grade: string
@@ -555,20 +474,19 @@ export interface ResearchEventWithContext extends ResearchEvent {
 /**
  * 一条事件的市场反应（价格对齐层）
  *
- * **刻意与 `ResearchEventWithContext` 分开**，不做继承/合并：
+ * 刻意与 `ResearchEventWithContext` 分开，不做继承/合并：
  * 价格只在时间线视图需要，且依赖行情数据是否已同步。
  * 合成一个大接口会让"价格取不到"变成"整个事件列表取不到"，
  * 那是把可选的附加信息升级成了关键路径。
  *
  * 全部字段可为 `null`——没有关联代码、行情未同步、事件日无数据都会走到这里。
- * 前端必须显示 `—` 而不是 0%：**0% 与"没有数据"是两件事**。
+ * 前端必须显示 `—` 而不是 0%：0% 与"没有数据"是两件事。
  *
- * ⚠ **字段名是 camelCase**：Rust 侧带 `#[serde(rename_all = "camelCase")]`，
+ * ⚠ 字段名是 camelCase：Rust 侧带 `#[serde(rename_all = "camelCase")]`，
  * 这里写成 snake_case 不会报错，只会让模板里拿到 `undefined` 并静默显示 `—`。
  * 契约由 `market::tests::event_reaction_serializes_as_camel_case` 守护。
  */
 export interface EventReaction {
-  /** 对应事件 ID */
   eventId: number
   /** 事件日当天涨跌幅（%），空 = 无数据 */
   dayChange: number | null
@@ -604,13 +522,10 @@ export interface AutomationTask {
   last_run_at: string
   /** 最近一次运行状态：success / failed / unconfigured；空串表示从未运行 */
   last_status: string
-  /** 最近一次运行的结果消息或"缺什么配置"的提示 */
   last_message: string
-  /** 创建时间 */
   created_at: string
 }
 
-/** 应用内报告文件元信息 */
 export interface ReportMeta {
   /** 文件名（不含路径，读取时回传作定位键） */
   name: string
@@ -650,7 +565,6 @@ export interface AiStreamPayload {
    * - `chat`：文章追问的回答气泡
    */
   kind: 'summary' | 'translate' | 'chat'
-  /** 文章 ID */
   articleId: number
   /** 本批新增的文本（后端已按阈值合并，不是逐 token） */
   delta: string
@@ -666,9 +580,7 @@ type ChatRole = 'user' | 'assistant'
  * 历史消息形态——`role` / `content` 与后端命令的 `ChatTurn` 入参一一对应。
  */
 export interface ChatMessage {
-  /** 角色 */
   role: ChatRole
-  /** 消息正文 */
   content: string
   /**
    * 是否为一次失败的提问
@@ -693,9 +605,7 @@ export interface ChatMessage {
  * 实现"不同源用不同指令"的配方功能。
  */
 export interface FeedAiConfig {
-  /** 配置 ID */
   id: number
-  /** 所属订阅源 ID */
   feed_id: number
   /** 摘要自定义指令（空串表示使用全局默认） */
   summary_prompt: string
@@ -703,9 +613,7 @@ export interface FeedAiConfig {
   extract_prompt: string
   /** 语言偏好：auto / zh / en */
   language: string
-  /** 创建时间 */
   created_at: string
-  /** 更新时间 */
   updated_at: string
 }
 
@@ -717,13 +625,11 @@ export interface FeedAiConfig {
 export interface EventSentiment {
   /** 唯一标识符 */
   id: number
-  /** 关联的事件 ID */
   event_id: number
   /** 情感倾向：positive / negative / neutral */
   sentiment: string
   /** 置信度（0.0-1.0） */
   confidence: number
-  /** 入库时间 */
   created_at: string
 }
 
@@ -735,9 +641,7 @@ export interface EventSentiment {
 export interface FinancialData {
   /** 唯一标识符 */
   id: number
-  /** 来源文章 ID */
   article_id: number
-  /** 关联实体 ID */
   entity_id: number
   /** 指标键名（如 revenue, profit, growth_rate） */
   metric_key: string
@@ -749,11 +653,8 @@ export interface FinancialData {
   currency: string
   /** 时期（如 2026Q3） */
   period: string
-  /** 原文证据片段 */
   evidence: string
-  /** 抽取所用模型 */
   source_model: string
-  /** 入库时间 */
   created_at: string
 }
 
@@ -761,11 +662,8 @@ export interface FinancialData {
  * 文章预览（不含正文，用于快速展示）
  */
 export interface ArticlePreview {
-  /** 文章 ID */
   id: number
-  /** 文章标题 */
   title: string
-  /** 原文链接 */
   link: string
   /** 匹配方式：event=已在研究事件中正式归类；name=标题/摘要文本命中实体名或别名（零 AI 成本） */
   match_type?: string
@@ -778,21 +676,16 @@ export interface ArticlePreview {
  * 报道事件，携带来源信息与情感倾向，供并列对比各来源的报道口径。
  */
 export interface CrossReferenceEntry {
-  /** 事件 ID */
   event_id: number
-  /** 来源文章 ID */
   article_id: number
   /** 事件类型（product / executive / ma / regulatory / strategy / competition / industry_signal） */
   event_type: string
-  /** 客观事实一句话 */
   fact: string
   /** 事件发生日期（空串表示未知） */
   event_date: string
-  /** 事件入库时间 */
   created_at: string
   /** 来源文章标题（文章可能已被清理，此时为 null） */
   article_title: string | null
-  /** 来源文章链接 */
   article_link: string | null
   /** 订阅源名称（文章无源时为 null） */
   source_name: string | null
@@ -800,7 +693,7 @@ export interface CrossReferenceEntry {
   sentiment: string
 }
 
-/* ─── 本地 Markdown 笔记 ───────────────────────────────────────────────────
+/* ─── 本地 Markdown 笔记
    笔记的正文不在数据库里：文件是真源，下面这些类型描述的是**索引**与**一次读写**。
    字段名保持 snake_case，与 Rust 端原样序列化的结构一致（不做 camelCase 转换，
    免得每次改后端结构都要同步两套命名）。 */
@@ -813,14 +706,11 @@ export interface CrossReferenceEntry {
  */
 export interface NoteMeta {
   id: number
-  /** 相对笔记根目录的路径，`/` 分隔 */
   rel_path: string
   title: string
   /** `note` = 自己写的；`article` = 文章导出件 */
   kind: 'note' | 'article'
-  /** kind = article 时归属的文章 id */
   article_id: number
-  /** 正文开头摘要，用于列表预览与搜索 */
   excerpt: string
   words: number
   /** 文件修改时间（秒），用于判定外部改动 */
@@ -841,7 +731,6 @@ export interface NoteFile {
   mtime: number
 }
 
-/** 一次扫描的结果 */
 export interface NoteScanReport {
   added: number
   updated: number
@@ -854,7 +743,6 @@ export interface NoteBacklink {
   note_id: number
   title: string
   rel_path: string
-  /** 引用方写下的那段引文 */
   excerpt: string
 }
 

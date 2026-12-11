@@ -5,37 +5,37 @@
 //! - [`generate_summary_custom`]：按调用方给定的 prompt 生成中文摘要
 //! - [`translate_article`]：把文章翻译为目标语言
 //!
-//! 两者都会把结果**写回 `articles` 表**（这是本模块唯一的副作用），
+//! 两者都会把结果写回 `articles` 表（这是本模块唯一的副作用），
 //! 由前端在下次拉取文章时读取，因此调用方无需再自行持久化。
 //!
 //! # 设计意图
-//! - **协议选择：OpenAI 兼容的 `/chat/completions` 格式。**
+//! - 协议选择：OpenAI 兼容的 `/chat/completions` 格式。
 //!   该格式已成为事实上的行业标准，各家服务商（兼容 OpenAI 的网关、
 //!   本地推理服务等）均提供同构的接口，选定它意味着用户只需在设置里
 //!   换一个 URL / Key 即可切换供应商，本模块无需为每个厂商写一套适配。
 //!   对应的请求/响应结构体见 [`ChatRequest`] / [`ChatResponse`]，
 //!   字段名与 OpenAI 官方文档一一对应。
-//! - **凭据传递：Authorization Bearer。**
+//! - 凭据传递：Authorization Bearer。
 //!   沿用该协议约定的 Bearer Token 认证方式，API Key 只随请求头发出，
 //!   不进入 URL 查询串（避免被网关日志、Referer 之类的旁路记录）。
-//! - **无状态调用者**：模块的入参是已组装好的 [`AIProvider`]，
+//! - 无状态调用者：模块的入参是已组装好的 [`AIProvider`]，
 //!   由 lib.rs 的 AI command 从 settings 表读取配置后传入；
 //!   本模块不直接读设置、不做配置校验，保持可被单独复用和测试。
-//! - **单一 HTTP 出口 + 流式**：全部模型调用都经 [`chat_stream`] 发出，
+//! - 单一 HTTP 出口 + 流式：全部模型调用都经 [`chat_stream`] 发出，
 //!   凭据传递、状态码校验、空结果判定因此只有一份实现。
 //!   请求一律带 `stream: true`，增量经 [`DeltaSink`] 回调上抛——
 //!   本模块不依赖 Tauri 事件系统，"谁消费增量"由调用方决定，
 //!   因此仍可被单独复用与测试（不需要中间态的调用方传空回调即可）。
-//! - **错误扁平化**：统一返回 `Result<_, String>`，把 reqwest / sqlx 的
+//! - 错误扁平化：统一返回 `Result<_, String>`，把 reqwest / sqlx 的
 //!   错误转成可读字符串，直接交由 Tauri command 序列化给前端展示。
 //!
 //! # 注意
 //! 本模块不会限制送入模型的正文长度，超长文章可能触发服务商的 token
 //! 上限；失败重试仍未实现，属于已知的演进方向。
-//! **超时已实现**（见 [`client`]）：早期版本每个调用点都 `Client::new()`，
+//! 超时已实现（见 [`client`]）：早期版本每个调用点都 `Client::new()`，
 //! 而 reqwest 默认不设总超时，模型侧一旦不响应，摘要 / 翻译 / 简报 / 研究提取
 //! 都会永久挂起——前端既拿不到结果也拿不到错误。
-//! **HTTP 状态必须显式校验**（`error_for_status`）：错误响应体同样能被解析成
+//! HTTP 状态必须显式校验（`error_for_status`）：错误响应体同样能被解析成
 //! "structure 合法但内容为空"的结果，若不拦截就会把空摘要当成生成成功写库。
 
 use reqwest::Client;
@@ -52,14 +52,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 // 建立连接的超时（DNS + TCP + TLS）不再在本模块单独定义：
 // 它已随代理支持一起收进 `crate::net`，由所有链路共用同一个值。
-// 本模块只保留**总超时**这一项与 AI 场景相关的差异。
+// 本模块只保留总超时这一项与 AI 场景相关的差异。
 
 /// 全局共享的 HTTP 客户端缓存槽
 ///
 /// `reqwest::Client` 内部持有连接池，每次调用都新建等于每轮请求都重做 TLS 握手；
 /// 用缓存槽惰性构建并复用。
 ///
-/// 这里刻意**不用 `OnceLock`**：代理是运行期可变的设置项，`OnceLock` 一旦写入就
+/// 这里刻意不用 `OnceLock`：代理是运行期可变的设置项，`OnceLock` 一旦写入就
 /// 换不掉，会导致"改了代理设置，AI 请求仍走老线路"。改用 [`crate::net::ClientSlot`]
 /// 后与抓取链路共享同一套失效重建逻辑（超时档各自独立，见下方常量）。
 static CLIENT: crate::net::ClientSlot = crate::net::ClientSlot::new();
@@ -73,7 +73,7 @@ pub(crate) fn client() -> Client {
     crate::net::shared(&CLIENT, REQUEST_TIMEOUT)
 }
 
-/// 以非流式方式提交一次聊天补全，返回服务端**原始 JSON**
+/// 以非流式方式提交一次聊天补全，返回服务端原始 JSON
 ///
 /// # 为什么需要这条独立出口
 /// Agent 循环要读 `tool_calls` / `usage` 这些本模块不建模的字段，走 [`chat_with_messages`]
@@ -189,7 +189,7 @@ pub struct Choice {
 /// `choices[].message.content`，流式在 `choices[].delta.content`。
 /// 首帧（只带 `{"role":"assistant"}`）与末帧（只带 `{"finish_reason":"stop"}`）
 /// 的 `delta` 可能是空对象或整体缺省，因此每个字段都加了 `#[serde(default)]`——
-/// **字段缺失不等于解析失败**，否则正常的首尾帧会被当成协议错误。
+/// 字段缺失不等于解析失败，否则正常的首尾帧会被当成协议错误。
 #[derive(Deserialize)]
 struct StreamChunk {
     #[serde(default)]
@@ -225,13 +225,13 @@ pub const DEFAULT_PROVIDER_ID: &str = "agnes";
 /// AI 提供商配置
 ///
 /// 一次调用所需的全部凭据与端点信息。由于 [`AIProvider`] 持有明文 API Key，
-/// 它只在进程内部传递，**不会**被序列化进任何落库的字段（见下方写库语句：
+/// 它只在进程内部传递，不会被序列化进任何落库的字段（见下方写库语句：
 /// 只持久化 `ai_model`，不持久化 api_key）。
 #[derive(Debug, Clone)]
 pub struct AIProvider {
     /// AI 提供商的 Base URL（例如 `https://apihub.agnes-ai.com/v1`）
     ///
-    /// 注意：这里存的是**基础地址**，不含 `/chat/completions` 路径；
+    /// 注意：这里存的是基础地址，不含 `/chat/completions` 路径；
     /// 真正的请求端点由 [`build_endpoint`] 自动补全，因此用户在设置界面
     /// 只需填到 `/v1` 即可，无需关心具体路径，降低配置出错概率。
     pub api_url: String,
@@ -370,7 +370,7 @@ fn build_endpoint(base: &str) -> String {
 
 /// 流式增量回调
 ///
-/// 每收到**一批**新增文本调用一次（不是每个 token 一次，见 [`DELTA_FLUSH_CHARS`]）。
+/// 每收到一批新增文本调用一次（不是每个 token 一次，见 [`DELTA_FLUSH_CHARS`]）。
 /// 用 `dyn` 而非泛型参数：`generate_summary_custom` / `translate_article` 是对外 API，
 /// 加类型参数会迫使所有调用方携带生命周期标注，而这里并无为每种回调单态化的必要。
 /// `Send + Sync` 是硬要求——回调要跨 `await` 点持有，且会被克隆进 Tauri 的事件发射路径。
@@ -393,7 +393,7 @@ pub const CANCELLED_MSG: &str = "已取消本次生成";
 /// 已登记取消的流式任务（request_id 集合）
 ///
 /// 为什么用 `HashSet<String>` 而不是 `CancellationToken` 式的句柄表：
-/// 取消是**单向一次性**动作（标记 → 循环消费 → 移除），不需要跨线程唤醒原语；
+/// 取消是单向一次性动作（标记 → 循环消费 → 移除），不需要跨线程唤醒原语；
 /// 且取消方（`ai_cancel` 命令）与被取消方（SSE 循环）之间只共享一个字符串键，
 /// 与前端现有的 requestId 事件过滤机制天然对齐。
 static CANCELLED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
@@ -414,7 +414,7 @@ pub fn cancel_request(request_id: &str) {
         .insert(request_id.to_string());
 }
 
-/// 查询并**消费**一次取消标记（命中即移除，保证一次性语义）
+/// 查询并消费一次取消标记（命中即移除，保证一次性语义）
 fn take_cancelled(request_id: &str) -> bool {
     cancelled_registry()
         .lock()
@@ -442,7 +442,7 @@ const EMPTY_REPLY_MSG: &str = "AI 未返回内容（请检查 API Key、额度�
 /// 残余留到下一个 chunk 再拼。**这是流式实现里唯一容易出错的地方，故单独成型，
 /// 以便脱离网络做单元测试。**
 ///
-/// 缓冲的是**字节**而非字符串：中文正文的 UTF-8 编码是 3 字节，TCP 完全可能把
+/// 缓冲的是字节而非字符串：中文正文的 UTF-8 编码是 3 字节，TCP 完全可能把
 /// 一个汉字切在两个 chunk 之间。若先对每个 chunk 各自做 `from_utf8_lossy`，
 /// 边界上的汉字就会被替换成 U+FFFD 永久损坏；只在凑齐一整行之后才解码，
 /// 多字节字符便不可能被切断。
@@ -509,7 +509,7 @@ impl SseParser {
     }
 }
 
-/// 发起一次多轮聊天补全（**本模块唯一的 HTTP 出口**）
+/// 发起一次多轮聊天补全（本模块唯一的 HTTP 出口）
 ///
 /// 摘要 / 翻译 / 简报 / 提取 / 文章追问五条链路全部经此函数访问模型，因此凭据传递
 /// 方式、状态码校验、空结果判定只存在一份实现，不可能再各自漂移。
@@ -517,11 +517,11 @@ impl SseParser {
 /// 与多轮 `user`/`assistant`），本函数不改写、不裁剪，原样送进请求体。
 ///
 /// 行为要点：
-/// 1. **请求流式**（`stream: true`），再按响应的 `Content-Type` 判定真实形式——
+/// 1. 请求流式（`stream: true`），再按响应的 `Content-Type` 判定真实形式——
 ///    若网关忽略该参数、直接返回整包 JSON，则回退为整包解析后一次性回调。
 ///    没有这层兜底，换个服务商就会从"没有逐字效果"恶化成"完全没有结果"。
-/// 2. **增量合并**：攒够 [`DELTA_FLUSH_CHARS`] 个字符才回调一次，流结束时冲刷残余。
-/// 3. **空结果即失败**：`trim()` 后为空一律返回 `Err`，交由调用方决定不落库。
+/// 2. 增量合并：攒够 [`DELTA_FLUSH_CHARS`] 个字符才回调一次，流结束时冲刷残余。
+/// 3. 空结果即失败：`trim()` 后为空一律返回 `Err`，交由调用方决定不落库。
 ///    这条与既有铁律一致——把空文本写成"已生成"，会让该文章的功能永久失效。
 pub async fn chat_with_messages(
     provider: &AIProvider,
@@ -744,7 +744,7 @@ pub(crate) struct ArticleChatContext<'a> {
 
 /// 文章追问的回答约束（固定追加在材料末尾）
 ///
-/// 刻意**不逐字列举段名**：命中实体 / 研究事件这两段在为空时会被整段省略，
+/// 刻意不逐字列举段名：命中实体 / 研究事件这两段在为空时会被整段省略，
 /// 若约束里点名了不存在的段落，模型会去猜一段根本没给出的材料。
 /// 统一说"上方列出的材料"，与段落是否存在无关，恒为真。
 const ROLE_INSTRUCTION: &str = "你是这篇文章的阅读助手，帮助读者理解上方材料。请遵守：\n\
@@ -758,7 +758,7 @@ const ROLE_INSTRUCTION: &str = "你是这篇文章的阅读助手，帮助读者
 /// 把"角色约束 + 材料"压成一条 `system` 消息：材料之后才是多轮 `user`/`assistant`，
 /// 这样历史轮次不必重复携带正文，token 开销与用户看到的对话长度成正比而非乘积。
 ///
-/// 空段落（该文章没有命中实体 / 没有研究事件）**整段省略**，不写"（无）"这类占位
+/// 空段落（该文章没有命中实体 / 没有研究事件）整段省略，不写"（无）"这类占位
 /// 文本——那既会被模型当成一条真实信息，也白白占用 token。
 pub(crate) fn build_article_chat_prompt(ctx: &ArticleChatContext<'_>) -> String {
     let mut sections: Vec<String> = Vec::new();
@@ -834,7 +834,7 @@ pub(crate) fn html_to_text(html: &str) -> String {
 ///
 /// [`chat_stream`] 的薄封装：入参是调用方自己组装好的 `prompt`，
 /// 适用于简报生成、问答、翻译扩展等场景。
-/// 本函数**不回写数据库**，仅返回模型生成的文本——调用方自行决定持久化策略。
+/// 本函数不回写数据库，仅返回模型生成的文本——调用方自行决定持久化策略。
 pub async fn generate_chat(
     _pool: &SqlitePool,
     provider: &AIProvider,
@@ -1055,7 +1055,7 @@ mod tests {
         assert_eq!(build_endpoint(full), full);
     }
 
-    // ─── 文章追问：上下文组装 ──────────────────────────────────────────────────
+    // ─── 文章追问：上下文组装
 
     #[test]
     fn truncate_chars_passes_short_text_through() {

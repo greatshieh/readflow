@@ -8,7 +8,7 @@
  * 反之亦然。
  *
  * # 为什么要剥掉标记字符
- * 源码里 `**重要**` 的文本是 `**重要**`，渲染后是 `重要`。在 live 里划选拿到的
+ * 源码里 `重要` 的文本是 `重要`，渲染后是 `重要`。在 live 里划选拿到的
  * 是带星号的源码，直接当锚点去 preview 里找就永远找不到。这里建一张
  * "纯文本 → 源码偏移"的映射表：剥掉 `* _ ~ \` [ ]` 之后再做定位，两边就对齐了。
  *
@@ -91,9 +91,6 @@ interface Built {
  *
  * 先把源码剥成纯文本（`flatOfDoc`），用与 preview 模式完全相同的 `locateAll`
  * 定位，再映射回源码下标。
- *
- * @param state - 编辑器状态
- * @param anchors - 待定位的批注
  */
 function locateInSource(
   state: EditorState,
@@ -148,12 +145,6 @@ function build(state: EditorState, info: AnnState): Built {
   return { set: Decoration.set(out, true), ranges, lost }
 }
 
-/**
- * 批注装饰扩展
- *
- * @param onLost - 失配 id 集合变化时调用（空集合表示全部定位成功）
- * @param onLocated - 定位成功的区间，供"点侧栏滚到高亮"用
- */
 export function annotationMarks(
   onLost: (lost: Set<number>) => void,
   onLocated: (ranges: Map<number, { from: number; to: number }>) => void,
@@ -209,11 +200,6 @@ export function annotationMarks(
  *
  * 与 preview 模式的区别只在"取哪段文本"：这里是源码（剥掉标记后的纯文本），
  * preview 是渲染后的正文文本。剥完两边是同一句话。
- *
- * @param state - 编辑器状态
- * @param from - 选区起点
- * @param to - 选区终点
- * @param contextChars - 前后各取多少字
  */
 export function anchorFromSource(
   state: EditorState,

@@ -136,7 +136,7 @@ pub const MAX_TOPICS_PER_ARTICLE: usize = 2;
 
 /// 组装结构化提取 prompt
 ///
-/// 结构：任务定性 → 固定枚举说明 → 输出 schema → **已知实体清单** → **主题归属** → few-shot 示例 → 正文。
+/// 结构：任务定性 → 固定枚举说明 → 输出 schema → 已知实体清单 → 主题归属 → few-shot 示例 → 正文。
 /// 正文放在最后，让模型先带着明确的输出契约再读内容。
 fn build_extract_prompt(
     title: &str,
@@ -265,7 +265,7 @@ report（媒体或机构撰写的新闻报道）、repost（明确标注转载�
 pub struct ExtractOutcome {
     /// 校验通过的事件
     pub events: Vec<ExtractedEvent>,
-    /// 命中的主题名（已去空、去重、截断到 [`MAX_TOPICS_PER_ARTICLE`]；**尚未**映射为 id）
+    /// 命中的主题名（已去空、去重、截断到 [`MAX_TOPICS_PER_ARTICLE`]；尚未映射为 id）
     pub topics: Vec<String>,
     /// 模型判定的来源档（`None` 表示未判定或模型给了非法值——两者都按未判定处理）
     pub grade: Option<String>,
@@ -281,7 +281,7 @@ pub struct ExtractOutcome {
 /// 不应中断整批任务，调用方以"0 条事件"记录该篇即可。
 ///
 /// topics 只做形状清理（非字符串元素忽略、空串丢弃、去重、截断），
-/// **不校验名字是否在清单内**——那是 `topics::resolve_names` 的职责：
+/// 不校验名字是否在清单内——那是 `topics::resolve_names` 的职责：
 /// 清单可能在本批抽取期间被用户改过，校验只能贴着写入那一刻做。
 fn parse_extract_output(raw: &str) -> ExtractOutcome {
     let Some(value) = super::parse_json_loose(raw) else {
@@ -372,7 +372,7 @@ fn validate_events(events: Vec<ExtractedEvent>, valid_types: &[String]) -> Vec<E
 
 /// 渲染提示词里的「已收录实体」段落
 ///
-/// 单独抽出来是因为它要用在**两处**：默认提示词里（[`build_extract_prompt`]）
+/// 单独抽出来是因为它要用在两处：默认提示词里（[`build_extract_prompt`]）
 /// 和用户自定义提示词的后面。自定义提示词描述"抽什么"，而这份清单约束的是
 /// "抽出来的名字怎么叫"——那是归一化的前提，属于系统约束，不该因为用户换了
 /// 提示词就失效。两处各写一份的话，改一处的措辞就会让两条路径的命名口径分叉。
@@ -390,7 +390,7 @@ fn render_known_section(known: &str) -> String {
 /// 渲染提示词里的「已有主题」段落
 ///
 /// 与 `topics::render_prompt_block` 的关系：那边负责列清单（名字 + 边界），
-/// 这里负责说**怎么用**这份清单（输出到哪个字段、最多几个、不许新建）。
+/// 这里负责说怎么用这份清单（输出到哪个字段、最多几个、不许新建）。
 /// 拆开是因为清单由 topics 模块拥有，而"怎么答"是抽取契约的一部分——
 /// 放在 topics 模块里会让那个模块承担它不该知道的输出格式。
 fn render_topic_section(topic_block: &str) -> String {
@@ -461,7 +461,7 @@ pub async fn extract_article(
         }
     }
 
-    // 来源档：文章级判一次，失败只记日志。它是事件的**索引属性**，
+    // 来源档：文章级判一次，失败只记日志。它是事件的索引属性，
     // 写不进去不该连带把这次抽出来的事件丢掉。
     let body_head: String = ai::html_to_text(&article.content).chars().take(600).collect();
     if let Err(e) = crate::grade::judge_after_extract(
@@ -485,7 +485,7 @@ pub async fn extract_article(
 
 /// 对一段现成的文本执行抽取（不读库、不落库）
 ///
-/// 抽出来是为了让长文档的分段抽取能复用**同一条**提示词与解析路径：
+/// 抽出来是为了让长文档的分段抽取能复用同一条提示词与解析路径：
 /// 分段时每段只有"标题 + 页码 + 正文"，没有文章行可读。若另写一份提示词，
 /// 分段与整篇的抽取口径会立刻分叉，同一份文档的两条事件来源会互相矛盾。
 pub async fn extract_from_text(
@@ -540,7 +540,7 @@ pub async fn extract_from_text(
 
 /// 把主题名落到 `article_topics`，失败只记日志
 ///
-/// 归属是**附加信息**：写不进去不该让整篇抽取失败、连带把事件也丢了——
+/// 归属是附加信息：写不进去不该让整篇抽取失败、连带把事件也丢了——
 /// 事件是主产物，主题是索引。而且清单可能在抽取期间被改过，名字解析不到
 /// 属于正常情况（`resolve_names` 会静默丢弃未知名字）。
 pub(crate) async fn attach_topics(pool: &SqlitePool, article_id: i64, names: &[String]) {
@@ -561,7 +561,7 @@ pub(crate) async fn attach_topics(pool: &SqlitePool, article_id: i64, names: &[S
 /// 标记文章已完成提取尝试
 ///
 /// 记录的是"尝试过"而不是"抽到了事件"：模型明确回答"没有可抽取的事实"（输出空数组）
-/// 也是一次有效结论，不该每轮重新付费问一遍。因此**成功拿到回答就置位**，
+/// 也是一次有效结论，不该每轮重新付费问一遍。因此成功拿到回答就置位，
 /// 只有网络/HTTP 层失败（`extract_article` 返回 `Err`）才留空，让下一轮重试。
 pub async fn mark_extracted(pool: &SqlitePool, article_id: i64) -> Result<(), String> {
     sqlx::query("UPDATE articles SET ai_extracted_at = CURRENT_TIMESTAMP WHERE id = ?")

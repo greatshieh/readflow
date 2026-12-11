@@ -7,20 +7,20 @@
  * 由 `components/ArticleChat.vue` 消费。
  *
  * # 设计意图
- * - **会话只在内存**：不落库、不建表。追问是"私有草稿"，是否留痕交给用户——
+ * - 会话只在内存：不落库、不建表。追问是"私有草稿"，是否留痕交给用户——
  *   需要时就点「导出」，导出走后端 `save_text_file`（系统「另存为」对话框）。
  *   如此既不必为一次性草稿引入 schema 变更，也不会在库里堆积无人清理的对话。
- * - **按文章分桶**：切走文章再切回来，上一轮对话仍在（应用本次运行期间有效，
+ * - 按文章分桶：切走文章再切回来，上一轮对话仍在（应用本次运行期间有效，
  *   关掉应用即丢失）。
- * - **流式状态放在模块作用域**：`ai-stream` 监听器只注册一次，若闭包捕获的是某个
+ * - 流式状态放在模块作用域：`ai-stream` 监听器只注册一次，若闭包捕获的是某个
  *   store 实例的 ref，store 被重建（HMR、多实例）之后增量就会写进没人渲染的旧 ref，
  *   界面再也不动——这与 `stores/articles.ts` 的处理完全一致。
- * - **与摘要 / 翻译互不干扰**：本 store 只消费 `kind === 'chat'` 的事件并额外比对
+ * - 与摘要 / 翻译互不干扰：本 store 只消费 `kind === 'chat'` 的事件并额外比对
  *   `requestId`；`articles.ts` 的监听器只比对它自己的 `requestId`，两者的标识不可能
  *   相等，因此两条链路可以共存而不会把增量画到对方的区域里。
  *
  * # Tauri invoke 参数约定
- * 前端传参一律使用 **camelCase**（`articleId`、`providerId`、`requestId`），
+ * 前端传参一律使用 camelCase（`articleId`、`providerId`、`requestId`），
  * Rust 端以 snake_case 接收，Tauri 自动完成转换。
  */
 
@@ -74,9 +74,6 @@ if (!listenerRegistered) {
  *
  * 只剔除各平台公认的非法字符并限制长度：RSS 标题里出现 `:` `/` `?` 很常见，
  * 原样拿去当默认文件名会让系统对话框直接报错或静默截断。
- *
- * @param title - 文章标题
- * @returns 可用的文件名片段（全部字符都非法时退化为「文章」）
  */
 function safeFileStem(title: string): string {
   const cleaned = title.replace(/[\\/:*?"<>|]/g, '_').trim()
@@ -96,8 +93,6 @@ export const useArticleChatStore = defineStore('articleChat', () => {
   /**
    * 取某篇文章的会话记录
    *
-   * @param articleId - 文章 ID
-   * @returns 消息数组；该文章还没有对话时返回空数组（**不**写入 store，
    *          避免读一次就凭空产生一个空桶）
    */
   function messages(articleId: number): ChatMessage[] {
@@ -106,9 +101,6 @@ export const useArticleChatStore = defineStore('articleChat', () => {
 
   /**
    * 取（不存在则创建）某篇文章的会话数组
-   *
-   * @param articleId - 文章 ID
-   * @returns 可直接 push 的响应式数组引用
    */
   function ensure(articleId: number): ChatMessage[] {
     const existing = sessions.value[articleId]
@@ -124,10 +116,6 @@ export const useArticleChatStore = defineStore('articleChat', () => {
    * 期间界面通过模块级的 `streamText` / `streamArticleId` 渲染逐字效果；
    * 回答完成后才把整段文本写进会话记录。
    *
-   * @param articleId - 文章 ID
-   * @param text - 用户提问（首尾空白会被裁掉；为空则忽略）
-   * @param providerId - AI 提供商 ID（对应 Rust 端 `provider_id`），默认 'agnes'
-   * @returns 无返回值；成功后会话追加一条 assistant 消息，失败则追加一条带
    *          `error` 标记的消息并把原因写入 `error`
    */
   async function send(articleId: number, text: string, providerId = 'agnes'): Promise<void> {
@@ -183,15 +171,13 @@ export const useArticleChatStore = defineStore('articleChat', () => {
    * 停止当前回答
    *
    * 两级停止：
-   * 1. **界面级（立即）**：断开归属——此后所有增量与 invoke 的最终结果都会被丢弃，
+   * 1. 界面级（立即）：断开归属——此后所有增量与 invoke 的最终结果都会被丢弃，
    *    保留已经生成的部分并标记 `stopped`（半截回答往往已包含有效信息，但要显式标注，
    *    免得被误当成完整回答）。
-   * 2. **后端级（真取消）**：invoke `ai_cancel` 在 Rust 侧登记取消标记，
+   * 2. 后端级（真取消）：invoke `ai_cancel` 在 Rust 侧登记取消标记，
    *    SSE 循环逐块检查到即中断 HTTP 请求——服务端随即停止生成，省下未完成的 token。
    *    取消导致的 invoke reject（"已取消本次生成"）会被 send() 的归属判断吞掉，
    *    不会显示成错误。
-   *
-   * @returns 无返回值；有在途回答且已产生文本时，向该文章会话追加一条 `stopped` 消息
    */
   function stop(): void {
     const target = streamArticleId.value
@@ -218,9 +204,6 @@ export const useArticleChatStore = defineStore('articleChat', () => {
 
   /**
    * 清空某篇文章的对话（不可撤销）
-   *
-   * @param articleId - 文章 ID
-   * @returns 无返回值；若清空的正是正在生成的那篇，同时中断流式渲染
    */
   function clear(articleId: number): void {
     // 换一个新数组而不是就地清空：正在 await 的 send() 仍持有旧数组引用，
@@ -243,11 +226,6 @@ export const useArticleChatStore = defineStore('articleChat', () => {
    *
    * 文件读写一律在 Rust 侧完成（系统「另存为」对话框），前端只负责拼文本，
    * 因此不存在"WebView 里触发下载被静默拦下"的隐患。
-   *
-   * @param articleId - 文章 ID
-   * @param articleTitle - 文章标题（写入文件头，并作为默认文件名）
-   * @returns 已写入的绝对路径；用户取消对话框时为 `null`；会话为空时也为 `null`
-   * @throws 后端写入失败时 reject，由调用方提示
    */
   async function exportMarkdown(articleId: number, articleTitle: string): Promise<string | null> {
     const list = messages(articleId)

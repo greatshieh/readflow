@@ -2,7 +2,7 @@
  * 图片：`![](相对路径)` 与 Obsidian 嵌入语法 `![[图片.png]]`
  *
  * # 为什么图片要单独一条渲染规则
- * `html: false` 只挡原始 HTML，**挡不住 Markdown 语法产生的 `<img>`**。若不接管，
+ * `html: false` 只挡原始 HTML，挡不住 Markdown 语法产生的 `<img>`。若不接管，
  * `![](../../.ssh/id_rsa)` 就是一个读本地文件的入口。所以 `src` 必须在这里过一遍
  * 白名单（`assetUrl.ts`），只接受「笔记根目录内的相对路径」与 `http(s)` 外链。
  *
@@ -17,17 +17,10 @@ import { escapeHtml } from './escape'
 import { isImagePath, resolveImageSrc } from './assetUrl'
 import type { RenderEnv } from './index'
 
-/**
- * 取渲染上下文里的笔记目录
- *
- * @param env - markdown-it 透传的 env
- * @returns 相对目录；未传时为空串（按笔记根目录解析）
- */
 function baseDirOf(env: unknown): string {
   return (env as RenderEnv | undefined)?.baseDir ?? ''
 }
 
-/** `![[...]]` 的起始字符码 */
 const BANG = 0x21
 const OPEN = 0x5b
 
@@ -56,11 +49,6 @@ function embedRule(state: StateInline, silent: boolean): boolean {
   return true
 }
 
-/**
- * 注册图片规则
- *
- * @param md - markdown-it 实例
- */
 export function installImageRules(md: MarkdownIt): void {
   const image: RendererRule = (tokens, idx, _options, env) => {
     const token = tokens[idx]

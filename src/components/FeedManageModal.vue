@@ -148,7 +148,7 @@ const emit = defineEmits<{
 
 const feedsStore = useFeedsStore()
 
-// ─── Tab 控制 ───────────────────────────────────────────────────────────────
+// ─── Tab 控制
 const tabs = [
   { key: 'basic', label: '基础信息' },
   { key: 'ai', label: 'AI 配置' }
@@ -156,7 +156,7 @@ const tabs = [
 type TabKey = typeof tabs[number]['key']
 const activeTab = ref<TabKey>('basic')
 
-// ─── 基础信息表单 ───────────────────────────────────────────────────────────
+// ─── 基础信息表单
 const editName = ref('')
 const editUrl = ref('')
 const editFolderId = ref(0)
@@ -167,10 +167,9 @@ const folderOptions = computed(() =>
   feedsStore.folders.map((f) => ({ value: f.id, label: f.name }))
 )
 
-// ─── 行业标签 ───────────────────────────────────────────────────────────────
+// ─── 行业标签
 /** 行业清单（全应用共用一份，首次打开管理弹窗时拉取） */
 const industries = ref<{ id: number; name: string; feedCount: number; builtin: number }[]>([])
-/** 当前源已选的行业 ID */
 const selectedIndustryIds = ref<number[]>([])
 /** 行业清单只拉一次：弹窗可能开合多次，但行业很少变 */
 let industriesLoaded = false
@@ -186,7 +185,6 @@ async function loadIndustries() {
   }
 }
 
-/** 切换某行业的选中状态 */
 function toggleIndustry(id: number) {
   const set = new Set(selectedIndustryIds.value)
   if (set.has(id)) set.delete(id)
@@ -194,7 +192,7 @@ function toggleIndustry(id: number) {
   selectedIndustryIds.value = [...set]
 }
 
-// ─── AI 配置表单 ────────────────────────────────────────────────────────────
+// ─── AI 配置表单
 const editSummaryPrompt = ref('')
 const editExtractPrompt = ref('')
 const editLanguage = ref('auto')
@@ -240,7 +238,7 @@ watch(
   }
 )
 
-// ─── 基础信息操作 ───────────────────────────────────────────────────────────
+// ─── 基础信息操作
 async function copyUrl() {
   try {
     await navigator.clipboard.writeText(editUrl.value)
@@ -289,7 +287,7 @@ async function handleDelete() {
   await feedsStore.unsubscribeFeed(feed.id)
 }
 
-// ─── AI 配置操作 ────────────────────────────────────────────────────────────
+// ─── AI 配置操作
 async function handleSaveAi() {
   if (!props.feed) return
   savingAi.value = true

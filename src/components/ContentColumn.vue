@@ -314,7 +314,7 @@
  * 正文阅读栏组件（三栏布局的右列）
  *
  * # 职责
- * 本栏的**编排与阅读状态**：标题/meta、正文渲染（含高亮标注）、网页视图（iframe 内嵌）、
+ * 本栏的编排与阅读状态：标题/meta、正文渲染（含高亮标注）、网页视图（iframe 内嵌）、
  * 图片灯箱、空状态引导，以及阅读进度的上报与恢复。逐块渲染已拆给四个子组件：
  * - `ContentToolbar.vue`：顶栏工具条（已读/收藏/标签/目录/译文/专注/导出/更多）；
  * - `ArticleSummaryCard.vue`：AI 摘要卡（含流式与骨架屏）；
@@ -386,16 +386,16 @@ const originTrail = useOriginTrailStore()
 /** 正文容器引用：高亮标记要直接写进这段 v-html 渲染出的 DOM 里 */
 const contentBodyRef = ref<HTMLElement | null>(null)
 
-// ─── 阅读进度：滚动位置的上报与恢复 ────────────────────────────────────────────
+// ─── 阅读进度：滚动位置的上报与恢复
 //
 // 滚动容器是 `.reading-scroll`（`.content-body` 只是被它滚动的内层 v-html 内容），
 // 因此所有读写都落在这个元素上。三条规则值得说明：
-// 1. **分母用「可滚距离」**（`scrollHeight - clientHeight`）而不是总高度——用总高度
+// 1. 分母用「可滚距离」（`scrollHeight - clientHeight`）而不是总高度——用总高度
 //    会让长文永远滚不到 1.0，恢复时也会永远偏上；
-// 2. **切换文章必须先存后取**：监听 `selectedArticle` 的 watcher 是 pre-flush 的，
+// 2. 切换文章必须先存后取：监听 `selectedArticle` 的 watcher 是 pre-flush 的，
 //    回调触发时 DOM 还是旧正文，所以先 `flushProgress()`，再等 `nextTick` 之后的新
 //    正文 `restoreProgress()`；
-// 3. **切换窗口期屏蔽 scroll**：DOM 尚未换掉的那一小段时间里若触发滚动，会把旧文章
+// 3. 切换窗口期屏蔽 scroll：DOM 尚未换掉的那一小段时间里若触发滚动，会把旧文章
 //    的位置误记到新文章上（靠 `progressSuppressed` 挡住）。
 
 /** 进度上报的防抖间隔（毫秒）：scroll 是高频事件，写库必须降频 */
@@ -406,18 +406,10 @@ const PROGRESS_MIN_RATIO = 0.02
 /** 正文滚动容器（`.reading-scroll`） */
 const readingScrollRef = ref<HTMLElement | null>(null)
 
-/** 待写库的进度，节流期间只保留最后一次 */
 let pendingProgress: { id: number; ratio: number } | null = null
-/** 防抖计时器句柄 */
 let progressTimer: ReturnType<typeof setTimeout> | undefined
-/** 切换文章期间为 true，屏蔽滚动上报 */
 let progressSuppressed = false
 
-/**
- * 计算当前滚动比例
- *
- * @returns 0.0–1.0 的比例；内容不足一屏（无可滚距离）时返回 0
- */
 function currentProgress(): number {
   const el = readingScrollRef.value
   if (!el) return 0
@@ -453,7 +445,7 @@ const readingRatio = ref(0)
 /**
  * 滚动时记录比例并延迟上报
  *
- * 属于 `@scroll.passive` 处理器：**不得调用 `preventDefault`**，也不做重活，
+ * 属于 `@scroll.passive` 处理器：不得调用 `preventDefault`，也不做重活，
  * 只算一次比例后交给防抖定时器。
  */
 function onReadingScroll(): void {
@@ -508,7 +500,6 @@ async function restoreProgress(): Promise<void> {
   requestAnimationFrame(() => requestAnimationFrame(apply))
 }
 
-/** 当前选中的文章 */
 const selectedArticle = computed<Article | null>(() => articlesStore.selectedArticle)
 
 /**
@@ -543,19 +534,17 @@ const enclosureIsVideo = computed(() => {
 
 /** 窄屏文章列表抽屉态（点击正文区视为想看列表） */
 const showArticleList = ref(false)
-/** 图片灯箱 */
 const lightboxOpen = ref(false)
 const lightboxSrc = ref('')
 /** 网页视图内嵌 URL（空=文章视图） */
 const webViewUrl = ref('')
 /** 翻译目标语言（固定中文） */
 const TARGET_LANG = '中文'
-/** 正文区是否显示译文 */
 const showTranslation = ref(false)
 /**
  * 阅读区右下角悬浮入口是否显示（研究事件 FAB + 文章追问 FAB）
  *
- * **两个 FAB 必须由同一个条件驱动**：它们同处右下角、上下叠放，若各自判断，
+ * 两个 FAB 必须由同一个条件驱动：它们同处右下角、上下叠放，若各自判断，
  * 一旦条件出现分歧就会留下一个悬空的按钮。这也是它在宿主而非各 FAB 内部的原因
  * ——ResearchFab 自持面板与事件状态，但"显不显示"由这里统一裁决。
  * 三个隐藏条件各有原因：网页视图下按钮会压住 iframe 内容；专注模式追求零干扰；
@@ -566,7 +555,7 @@ const showReadingFabs = computed(
   () => !!selectedArticle.value && !webViewUrl.value && !uiStore.focusMode
 )
 
-/* ─── 右侧参考栏（目录 / 笔记 / 追问）─────────────────────────────────────────
+/* ─── 右侧参考栏（目录 / 笔记 / 追问）
    为什么按**正文栏自身宽度**决定去留，而不是窗口宽度：
    参考栏宽度可拖拽（240–420，见 ui store 的 RAIL_W_*），正文列有 600px 的行宽
    目标。此前判据是"窗口 ≥ 1580"——那是按 300px 栏宽 + 默认列宽倒推出来的常量，
@@ -592,7 +581,7 @@ let columnRO: ResizeObserver | null = null
 /**
  * 参考栏是否渲染
  *
- * 与 FAB 的可见条件**互斥**：有参考栏时追问停在栏里，右下角就不再画 FAB，
+ * 与 FAB 的可见条件互斥：有参考栏时追问停在栏里，右下角就不再画 FAB，
  * 否则同一份会话会有两个入口，且浮层会重新压住正文。
  *
  * `columnW` 首帧为 0，参考栏会晚一帧出现——ResizeObserver 首次回调在布局之后、
@@ -620,8 +609,6 @@ onMounted(() => {
  *
  * 摘要进度已移入摘要卡片内部展示，因此这里需要单独判断模式：
  * generating 为真且模式不是 translate 时即视为摘要生成中。
- *
- * @returns 正在生成摘要时返回 true
  */
 const summaryGenerating = computed(
   () => articlesStore.generating && articlesStore.generatingMode !== 'translate'
@@ -634,8 +621,6 @@ const summaryGenerating = computed(
  * 二者互补（`generating && !summaryGenerating` 恒等于本式）。工具条的译文按钮据此
  * 置灰——此前该绑定误写成了裸标识符 `generating`，而模板作用域里并无此变量，
  * 于是"生成中禁用"从未生效，直到接入 `.vue` 类型检查才暴露。
- *
- * @returns 正在翻译时返回 true
  */
 const translationGenerating = computed(
   () => articlesStore.generating && articlesStore.generatingMode === 'translate'
@@ -644,10 +629,8 @@ const translationGenerating = computed(
 /**
  * 设置里的「AI 摘要」开关是否开启
  *
- * 缺省视为开启（与 seed 默认值 '1' 一致）。只约束**自动**生成：关掉之后
+ * 缺省视为开启（与 seed 默认值 '1' 一致）。只约束自动生成：关掉之后
  * 打开文章不再自动发请求，用户仍可从「更多 → 重新生成摘要」手动触发。
- *
- * @returns 开启时返回 true
  */
 const aiSummaryEnabled = computed(() => settingsStore.getSetting('ai_summary_enabled') !== '0')
 
@@ -655,8 +638,6 @@ const aiSummaryEnabled = computed(() => settingsStore.getSetting('ai_summary_ena
  * 设置里的「AI 翻译」开关是否开启
  *
  * 关掉之后工具条上的译文按钮置灰不可点，避免用户以为功能坏了。
- *
- * @returns 开启时返回 true
  */
 const aiTranslationEnabled = computed(
   () => settingsStore.getSetting('ai_translation_enabled') !== '0'
@@ -666,8 +647,6 @@ const aiTranslationEnabled = computed(
  * 标题区状态行是否需要显示
  *
  * 摘要进度已由卡片承载，故此处仅在"翻译中"或"出错"时显示，避免两处重复提示。
- *
- * @returns 需要显示状态行时返回 true
  */
 const showToolbarAiStatus = computed(
   () => translationGenerating.value || !!articlesStore.aiError
@@ -687,8 +666,6 @@ const aiStatusText = computed(() => {
  * 三个条件缺一不可：正在生成摘要、增量已到达、增量属于当前这篇。
  * 最后一条用于"生成途中切换文章"——增量是全局累积的，
  * 不加文章归属判断就会把上一篇的摘要画到这一篇上。
- *
- * @returns 可供摘要卡片直接渲染的文本；条件不满足时为空串（走骨架屏分支）
  */
 const streamingSummary = computed(() => {
   const a = selectedArticle.value
@@ -704,9 +681,6 @@ const streamingSummary = computed(() => {
  * 流式过程中拿到的 HTML 必然是"半截的"——`<p`、`</di` 这类片段都可能出现，
  * 直接 v-html 会把这些碎片当文本渲染出来。预览阶段只求"能读、在动"，
  * 完成后整体换成后端消毒过的 HTML。
- *
- * @param html - 可能尚未闭合的 HTML 片段
- * @returns 去掉标签后的文本
  */
 function stripTags(html: string): string {
   // 正则末尾的 `>?` 用于吃掉行尾那个还没闭合的 `<xxx`
@@ -733,9 +707,9 @@ const displayContent = computed(() => {
   return a.content || a.summary
 })
 
-// ─── 正文目录（TOC）────────────────────────────────────────────────────────────
+// ─── 正文目录（TOC）
 //
-// 条目从**已渲染的正文 DOM** 里取（见 `utils/articleToc.ts` 文件头说明），
+// 条目从已渲染的正文 DOM 里取（见 `utils/articleToc.ts` 文件头说明），
 // 因此必须在 `nextTick` 之后再取：`v-html` 换成新正文之前，容器里还是上一篇的标题。
 
 /**
@@ -746,11 +720,6 @@ const displayContent = computed(() => {
  */
 const tocItems = shallowRef<TocItem[]>([])
 
-/**
- * 从当前正文 DOM 重建目录条目
- *
- * @returns 无返回值；结果写入 `tocItems`
- */
 function rebuildToc(): void {
   tocItems.value = collectTocItems(contentBodyRef.value, selectedArticle.value?.title ?? '')
 }
@@ -819,7 +788,7 @@ async function focusPendingHighlight(): Promise<void> {
  * 已经在读这篇时，从资料库「批注」档点「回到原文」
  *
  * 那种情况下 `selectedArticle.id` 没变，上面那条切文章的 watcher 不会触发，
- * 于是只有 `focusHighlightId` 变了。这里补一次；换文章的情况**不能**在这里处理——
+ * 于是只有 `focusHighlightId` 变了。这里补一次；换文章的情况不能在这里处理——
  * 那一刻 `highlights` 还是旧文章的，mark 尚未渲染，交给切文章流程里的调用更可靠。
  */
 watch(
@@ -830,7 +799,6 @@ watch(
   }
 )
 
-/** 删除当前气泡对应的那条高亮 */
 async function removeActiveHighlight() {
   const hit = activeHighlight.value
   if (!hit) return
@@ -839,13 +807,13 @@ async function removeActiveHighlight() {
   await removeHighlight(hit.id)
 }
 
-// ─── 正文右键菜单 ────────────────────────────────────────────────────────────
+// ─── 正文右键菜单
 
 /** 右键菜单中央 store（全应用唯一实例） */
 const contentCtx = useContextMenuStore()
 
 /**
- * 正文右键：**只在有选区时**弹菜单
+ * 正文右键：只在有选区时弹菜单
  *
  * # 为什么无选区不弹
  * 正文的整篇级动作（摘要 / 翻译 / 原文 / 专注）已经在工具条里排好了，
@@ -855,9 +823,6 @@ const contentCtx = useContextMenuStore()
  * # 为什么先收起调色板
  * 拖选后 mouseup 已经让调色板浮出来，它固定在工具条下方，正好与菜单第一项
  * 抢同一块屏幕。菜单里的「高亮所选」是重新唤出它的入口。
- *
- * @param e - contextmenu 事件
- * @returns 无返回值
  */
 function onContentContextMenu(e: MouseEvent) {
   showHighlightPalette.value = false
@@ -898,7 +863,7 @@ function onContentContextMenu(e: MouseEvent) {
   })
 }
 
-// ─── 挂到论点（阅读区的证据落点）────────────────────────────────────────────
+// ─── 挂到论点（阅读区的证据落点）
 /** 论点台账 store：面板要用它的列表与写入方法 */
 const thesesStore = useThesesStore()
 const toastStore = useToastStore()
@@ -937,7 +902,6 @@ const tpOptions = computed(() =>
     })),
 )
 
-/** 打开二级面板 */
 /**
  * 二级面板的落位（`undefined` = 用 CSS 里的工具条下方居中）
  *
@@ -987,7 +951,7 @@ function closeThesisPicker() {
  * 把当前选区挂成一条证据
  *
  * # 为什么先建高亮再用高亮当证据
- * 后端的 `article` 类型快照取的是 title + summary，**不是选中的那段话**；
+ * 后端的 `article` 类型快照取的是 title + summary，不是选中的那段话；
  * 只有 `highlight` 类型的快照才是选中文本。所以链路是
  * 选区 → `highlights_create`（颜色取 yellow，与普通高亮一致）→
  * `thesis_add_evidence(kind='highlight', ref_id=新高亮 id, stance)`。
@@ -995,8 +959,6 @@ function closeThesisPicker() {
  * # 失败处理
  * 高亮成功但证据失败时会留下一条"孤儿高亮"——这是可接受的降级：
  * 用户至少保住了那段标记，且 toast 说明了原因，他可以从论点详情页补挂。
- *
- * @returns 无返回值；成功后收起浮层并提示
  */
 async function submitThesisEvidence() {
   const article = selectedArticle.value
@@ -1048,7 +1010,6 @@ watch(
 // 注：原先这里还有一条"切文章收起目录浮层"的 watcher——目录浮层的开合态已随
 // ContentToolbar 走，收起由该组件自己的切文章 watcher 负责，宿主不再穿透。
 
-/** 由 feed_id 反查订阅源名称 */
 function getFeedName(feedId: number): string {
   const feed = feedsStore.feeds.find(f => f.id === feedId)
   return feed ? feed.name : `Feed ${feedId}`
@@ -1059,8 +1020,6 @@ function getFeedName(feedId: number): string {
  *
  * 首次点击时先请求翻译再切到译文视图；已有译文则直接在原文 / 译文之间来回切。
  * 设置里关掉「AI 翻译」时按钮已禁用，这里只做一道兜底判断。
- *
- * @returns 无返回值；副作用为更新 `showTranslation` 或触发一次翻译
  */
 async function toggleTranslation() {
   if (!selectedArticle.value) return
@@ -1088,7 +1047,6 @@ function openUrl() {
   if (!url || !/^https?:\/\//i.test(url)) return
   webViewUrl.value = url
 }
-/** 关闭网页视图 */
 function closeWebView() { webViewUrl.value = '' }
 
 /** 正文点击委托：内嵌打开链接 / 图片灯箱 */
@@ -1158,9 +1116,7 @@ const cmdKey = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent
  * `Ctrl/⌘+K` 监听，没有对外方法、也没有 store 状态可以拨。
  * 三条路里：把开关提升到 store 属过度设计（弹窗还能用 Esc/遮罩自关，状态会发散）；
  * 再加一个 `open-command-palette` 事件要在弹窗里维护第二条判定分支（易与键盘路径
- * 不同步）；合成事件最省且**天然复用同一条判定逻辑**——所见即所按。
- *
- * @returns 无返回值；副作用为派发一次 keydown
+ * 不同步）；合成事件最省且天然复用同一条判定逻辑——所见即所按。
  */
 function openCommandPalette() {
   const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
@@ -1246,7 +1202,7 @@ onUnmounted(() => {
   flushProgress()
 })
 
-// ─── 正文高亮 ────────────────────────────────────────────────────────────────
+// ─── 正文高亮
 //
 // 选区捕获、标记渲染、增删确认等逻辑整体收在 composables/useHighlights.ts；
 // 这里只解构出模板与点击委托用到的状态和处理器。两块与 DOM 事件强耦合的代码
@@ -1292,7 +1248,7 @@ onUnmounted(() => {
   padding-right: var(--read-rail-w);
 }
 
-/* ── 阅读进度线 ──────────────────────────────────────────────
+/* ── 阅读进度线
    进度为 0 时 opacity:0（整条淡出）；一旦开始滚动就以 80ms 线性跟随，
    线性是刻意的：进度条用缓动会"追不上手指"，读起来像延迟。 */
 .read-rail {
@@ -1658,7 +1614,7 @@ onUnmounted(() => {
   .content-column { width: 100%; min-width: 0; }
 }
 
-/* ─── 高亮条目的样式（标记由脚本注入到 v-html 的正文内） ─── */
+/* ─── 高亮条目的样式（标记由脚本注入到 v-html 的正文内）  */
 .content-body :deep(mark[data-highlight-id]) {
   cursor: pointer;
   border-radius: 2px;
@@ -1692,7 +1648,7 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
-/* ═══ 挂到论点：调色板里的入口 ═══ */
+/* ═══ 挂到论点：调色板里的入口  */
 .palette-thesis {
   border: none;
   background: none;
@@ -1711,7 +1667,7 @@ onUnmounted(() => {
   box-shadow: 0 0 0 2px var(--primary);
 }
 
-/* ═══ 挂到论点：二级面板 ═══
+/* ═══ 挂到论点：二级面板
    位置在调色板正下方（不重叠），宽度自适应内容；
    z-index 高于调色板，否则下拉浮层会被它盖住。 */
 .thesis-picker {

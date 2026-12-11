@@ -94,7 +94,6 @@ import ArticleNotesPanel from './ArticleNotesPanel.vue'
 const props = defineProps<{
   /** 目录条目（由 ContentColumn 从正文 DOM 提取） */
   toc: TocItem[]
-  /** 当前文章 */
   article: Article | null
   /** 正文滚动容器（目录跳转目标与观察器 root） */
   scrollEl: HTMLElement | null
@@ -132,7 +131,7 @@ const wordCount = computed(() => {
 /** 预计阅读时长（分钟）：中文按 400 字/分钟，向下取整但最少 1 分钟 */
 const readMinutes = computed(() => Math.max(1, Math.round(wordCount.value / 400)))
 
-/* ─── 宽度拖拽 ────────────────────────────────────────────────────────────────
+/* ─── 宽度拖拽
    与 App.vue 的 col-resizer 同一套约定：mousedown 里 preventDefault 阻断 WebView
    的原生文本选择；clientX 除以 `.app` 的 zoom 换算回布局像素——界面字体缩放开着时
    视觉像素 ≠ 布局像素，不换算会出现"手指移 1px、栏宽动 1.2px"的漂移。
@@ -146,8 +145,6 @@ let resizeStart: { startX: number; startW: number; zoom: number } | null = null
 
 /**
  * 按下左缘分隔条：开始拖拽
- *
- * @param e - 鼠标按下事件
  */
 function startResize(e: MouseEvent): void {
   e.preventDefault()
@@ -169,8 +166,6 @@ function startResize(e: MouseEvent): void {
  *
  * 实时而非"松手才落定"：与三栏分隔条手感一致，两套拖拽规则会让同一动作在
  * 不同位置表现不同。上下限与 store 导出的常量同一份，避免"拖到 400 显示 420"。
- *
- * @param e - 鼠标移动事件
  */
 function onResizeMove(e: MouseEvent): void {
   if (!resizeStart) return

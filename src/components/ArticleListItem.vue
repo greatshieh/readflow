@@ -140,7 +140,6 @@ import { CTX_ICONS } from '@/utils/ctxIcons'
 import type { Article } from '@/types'
 
 const props = defineProps<{
-  /** 要渲染的文章 */
   article: Article
   /** 是否为当前选中（正在阅读）的条目，决定高亮态 */
   active: boolean
@@ -166,7 +165,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 条目被点击：由父组件决定「标记已读 + 窄屏收起抽屉」 */
   (e: 'select', article: Article): void
-  /** 用户点击偏好按钮 */
   (e: 'preference', articleId: number, preference: 'like' | 'skip'): void
 }>()
 
@@ -212,9 +210,6 @@ const enclosureKind = computed<'audio' | 'video'>(() =>
 
 /**
  * 图标加载失败时隐藏 img，露出底下的首字母兜底
- *
- * @param e - img 的 error 事件
- * @returns 无返回值；直接改写当前元素的 display
  */
 function hideBrokenIcon(e: Event) {
   ;(e.currentTarget as HTMLImageElement).style.display = 'none'
@@ -236,9 +231,6 @@ function onPreferenceClick(preference: 'like' | 'skip') {
  * # 为什么没有「喜欢 / 不感兴趣」
  * 那是推荐流的反馈信号，只对推荐排序有意义。阅读列表里出现它，等于把
  * 「我现在想读什么」和「以后该给我推什么」两个动作混在一处。
- *
- * @param e - contextmenu 事件
- * @returns 无返回值
  */
 function onContextMenu(e: MouseEvent) {
   const a = props.article
@@ -394,7 +386,7 @@ function onContextMenu(e: MouseEvent) {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  /* 源名是元信息行里**唯一允许被压缩**的项：时间 / 徽标 / 评分都设了
+  /* 源名是元信息行里唯一允许被压缩的项：时间 / 徽标 / 评分都设了
      flex-shrink: 0，空间不够时由来源名让位。此前谁都没设收缩规则，
      浏览器按 flex 默认等比例压缩，最后一项评分被压到只剩一个字的宽度、
      "100分" 折成 "100" + "分" 两行（窄栏下稳定复现）。 */

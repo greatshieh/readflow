@@ -300,7 +300,7 @@
  * 这里存"选中的文字 + 前后各 32 字符"，每次重绘后在正文里按文字重新定位
  * （`utils/mdAnchor.ts`）。只要被标的那句话还在，前后增删都不影响；那句话被删改
  * 的批注不丢，侧栏标"未定位"。批注存 `doc_annotations`（按笔记索引 id 挂靠），
- * **不写进 .md 文件**——与 PDF 同一条约定：文件保持用户自己的样子。
+ * 不写进 .md 文件——与 PDF 同一条约定：文件保持用户自己的样子。
  *
  * 已知限制：在 Obsidian 里移动或改名文件后，索引行会重建、id 变化，这篇笔记的
  * 高亮随之失效（找不到宿主）。要解决需要给笔记加稳定标识，暂未做。
@@ -402,7 +402,7 @@ const backlinks = ref<NoteBacklink[]>([])
 /**
  * 当前笔记所在目录（相对笔记根目录，根目录为空串）
  *
- * 图片的相对路径以**笔记所在目录**为基准，不是笔记根目录：用户在子文件夹里写
+ * 图片的相对路径以笔记所在目录为基准，不是笔记根目录：用户在子文件夹里写
  * `![](图.png)`，指的就是那个子文件夹里的图。根目录用空串表达，拼路径时会被
  * `joinRelative` 跳过。
  */
@@ -414,7 +414,7 @@ const noteDir = computed(() => {
 
 const html = computed(() => renderMarkdown(ns.draft || '', { baseDir: noteDir.value }))
 
-/* ─── 高亮批注 ──────────────────────────────────────────────────────────── */
+/* ─── 高亮批注  */
 
 const previewEl = ref<HTMLElement | null>(null)
 const annOpen = ref(false)
@@ -458,7 +458,6 @@ function highlightActive(): void {
 }
 watch(activeId, highlightActive)
 
-/** 从渲染器输出重新铺正文，再把全部批注画上去 */
 function paint(): void {
   const el = previewEl.value
   if (!el) return
@@ -591,7 +590,6 @@ const statusText = computed(() => {
   return ns.lastSavedAt ? '已保存' : ''
 })
 
-/** 切换笔记后重新拉关联，并清空展开状态 */
 watch(
   () => ns.current?.rel_path,
   async () => {
@@ -639,7 +637,7 @@ function onGlobalKey(e: KeyboardEvent): void {
 
 onMounted(() => window.addEventListener('keydown', onGlobalKey))
 
-/* ─── 输入与插入 ────────────────────────────────────────────────────────── */
+/* ─── 输入与插入  */
 
 /** 待替换的起点（输入 `[[` 时记下，插入引用时把这两个字符换掉） */
 let replaceStart = -1
@@ -655,7 +653,7 @@ function insertText(text: string): void {
   ed.value?.insertText(text)
 }
 
-/* ─── 图片：粘贴 / 拖入 ──────────────────────────────────────────────────── */
+/* ─── 图片：粘贴 / 拖入  */
 
 /** 拖拽悬停中：给编辑区加一层虚线框，告诉用户"松手就插进来" */
 const dropping = ref(false)
@@ -669,12 +667,6 @@ const IMAGE_EXT: Record<string, string> = {
   'image/svg+xml': 'svg',
 }
 
-/**
- * 从 FileList 里挑出图片
- *
- * @param list - 剪贴板或拖拽带来的文件列表
- * @returns 图片文件（其余类型忽略，不打断正常的文本粘贴 / 拖入）
- */
 function imageFilesOf(list: FileList | null | undefined): File[] {
   if (!list) return []
   return Array.from(list).filter((f) => f.type.startsWith('image/'))
@@ -713,8 +705,6 @@ async function onPaste(e: ClipboardEvent): Promise<void> {
  *
  * 一张一张写：附件名带时间戳，同一秒内多张靠 `unique_file` 加序号，
  * 串行才能保证序号与插入顺序一致。
- *
- * @param files - 要落盘的图片
  */
 async function insertImages(files: File[]): Promise<void> {
   const note = ns.current
@@ -743,7 +733,7 @@ async function insertImages(files: File[]): Promise<void> {
   if (marks.length) insertText(`${marks.join('\n')}\n`)
 }
 
-/* ─── 引用选择器 ────────────────────────────────────────────────────────── */
+/* ─── 引用选择器  */
 
 const picker = ref(false)
 const pickerQuery = ref('')
@@ -842,7 +832,7 @@ function applyInsert(text: string): void {
   editor.replaceRange(start, caret, text)
 }
 
-/* ─── 预览里的链接 ──────────────────────────────────────────────────────── */
+/* ─── 预览里的链接  */
 
 /**
  * 预览点击委托：双链跳转、文章引用回跳
@@ -900,7 +890,7 @@ async function openArticle(id: number): Promise<void> {
   await articlesStore.selectArticle(id)
 }
 
-/* ─── 动作 ──────────────────────────────────────────────────────────────── */
+/* ─── 动作  */
 
 /** 起标题进行中：按钮转圈并禁用，避免连点发出多次请求 */
 const titling = ref(false)
@@ -971,7 +961,6 @@ function openSource(): void {
   void articlesStore.selectArticle(meta.article_id)
 }
 
-/** 从当前导出件汇编一篇笔记 */
 async function compileFromArticle(): Promise<void> {
   const file = ns.current
   if (!file) return

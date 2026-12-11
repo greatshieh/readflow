@@ -3,7 +3,7 @@
 //! # 职责
 //! 解决"用户只输入一条 RSSHub 路由（如 `/anthropic/research`）时，该拼到哪个实例上"的问题：
 //! - 维护一份候选实例清单（内置默认 + 用户自定义），见 [`candidate_instances`]；
-//! - 按优先级**依次探测**，选出第一个真正能返回内容的实例，见 [`resolve`]；
+//! - 按优先级依次探测，选出第一个真正能返回内容的实例，见 [`resolve`]；
 //! - 对「完整 URL」形态的路由做同样的可用性判断，见 [`reject_unusable_route`]；
 //! - 为"按来源自动分组"提供实例主机名判定，见 [`is_rsshub_host`]。
 //!
@@ -14,18 +14,18 @@
 //! 而且要等后台抓取失败后才知道。提前探测能把"选哪个实例"这件事在落库前解决掉。
 //!
 //! # 设计意图
-//! - **结果缓存**：命中过可用实例后，在 [`CACHE_TTL_OK`] 内直接复用，避免反复探测；
+//! - 结果缓存：命中过可用实例后，在 [`CACHE_TTL_OK`] 内直接复用，避免反复探测；
 //!   缓存键是"用户配置值 + 路由"——配置一改即失效，换了路由也重新探测
 //!   （探测结论与路由强绑定，只按配置缓存会让需要浏览器的路由被静默放行）。
-//! - **失败兜底不阻塞**：全部实例都测不通时**不报错**，退回首选实例照常落库——
+//! - 失败兜底不阻塞：全部实例都测不通时不报错，退回首选实例照常落库——
 //!   探测失败往往只是本地断网，此时拒绝添加反而挡住用户；真实抓取失败由既有
 //!   的后台回填链路（`feed-updated` 事件）负责提示。
-//! - **但「路由本身跑不了」必须当场报错**：缺浏览器、路由不存在这类问题与实例是否
+//! - 但「路由本身跑不了」必须当场报错：缺浏览器、路由不存在这类问题与实例是否
 //!   存活无关，换多少实例结果都一样。旧实现把它和「实例不可达」一起当成失败静默兜底，
 //!   于是订阅照常落库、之后永远抓不到内容——用户只会以为源坏了（见 [`RouteFailure`]）。
-//! - **失败结果短缓存**：兜底值只缓存 [`CACHE_TTL_FALLBACK`]，让实例恢复后能较快被重新探测到，
+//! - 失败结果短缓存：兜底值只缓存 [`CACHE_TTL_FALLBACK`]，让实例恢复后能较快被重新探测到，
 //!   同时避免"首选一直不可达"时每次添加都要把候选挨个等一遍。
-//! - **总预算**：一轮探测最多花 [`TOTAL_BUDGET`]，防止最坏情况下把添加操作拖到一分钟以上。
+//! - 总预算：一轮探测最多花 [`TOTAL_BUDGET`]，防止最坏情况下把添加操作拖到一分钟以上。
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -40,7 +40,7 @@ pub const DEFAULT_INSTANCE: &str = "https://rsshub.woodland.cafe";
 
 /// 首选实例不可达时按顺序尝试的备选实例
 ///
-/// 挑选依据同 [`DEFAULT_INSTANCE`]：**根路径返回 200 不代表能用**，必须打真实路由。
+/// 挑选依据同 [`DEFAULT_INSTANCE`]：根路径返回 200 不代表能用，必须打真实路由。
 /// 上一版清单里 `rss.qiuyuair.com`、`rsshub.uneasy.win` 在 TLS 握手阶段就被切断
 /// （直连与经代理表现完全相同，说明断点在目标侧），`rsshub.netlify.app` 是旧版本、
 /// 三条路由全 404——三者已剔除。
@@ -96,7 +96,7 @@ const UNAVAILABLE_TTL: Duration = Duration::from_secs(600);
 /// 「这条路由本身跑不了」的分类
 ///
 /// 与 [`ProbeOutcome::Unreachable`] 的区别是本模块最重要的一条分界线：
-/// 这里的两种都是**实例已经给了明确答复**，换实例重试没有意义；
+/// 这里的两种都是实例已经给了明确答复，换实例重试没有意义；
 /// 而 `Unreachable` 只是"此刻没答上来"，可能只是本地断网。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteFailure {
@@ -156,7 +156,7 @@ const BROWSER_ERROR_NEEDLES: [&str; 5] = [
 /// 状态码本身分不开这两件事。唯一能区分的是响应体：puppeteer / playwright 的启动失败
 /// 消息里必然出现 Chromium 相关的字样（`Could not find Chrome (ver. …)` 等）。
 /// 判错的代价不对称——把实例故障误判成路由故障会拦住用户添加，
-/// 所以这里只认**明确的**浏览器特征，认不出来就仍按实例故障处理。
+/// 所以这里只认明确的浏览器特征，认不出来就仍按实例故障处理。
 fn classify_error_response(status: u16, body: &str) -> ProbeOutcome {
     let lower = body.to_ascii_lowercase();
     if BROWSER_ERROR_NEEDLES.iter().any(|n| lower.contains(n)) {
@@ -168,7 +168,7 @@ fn classify_error_response(status: u16, body: &str) -> ProbeOutcome {
     ProbeOutcome::Unreachable
 }
 
-/// 汇总一轮探测：所有候选是否给出了**同一个**明确的路由级拒绝
+/// 汇总一轮探测：所有候选是否给出了同一个明确的路由级拒绝
 ///
 /// # 为什么要"全部且一致"
 /// 只要有一个实例没答上来（超时 / 断网），就不能断言"这条路由到哪儿都跑不了"；
@@ -192,7 +192,7 @@ fn unanimous_failure(outcomes: &[ProbeOutcome]) -> Option<RouteFailure> {
 /// 解析 RSSHub 错误页，提取「实例自己抓上游失败」的信息
 ///
 /// # 为什么值得单独解析
-/// RSSHub 的 503 有两种完全不同的处境：**实例自身故障**，或**实例活着但它去抓
+/// RSSHub 的 503 有两种完全不同的处境：实例自身故障，或**实例活着但它去抓
 /// 原站失败**。对用户而言二者的下一步完全不同——前者换实例或配代理，后者换多少
 /// 实例都一样（大家面对的是同一个上游）。错误页里的
 /// `Error: [GET] "https://…": <no response>` 是唯一能区分它们的证据。
@@ -263,7 +263,7 @@ pub struct UpstreamFailure {
 /// 在 [`unanimous_failure`] 之上，再判断这个一致结论是否足以拦住用户
 ///
 /// # 为什么预算耗尽只放行"缺浏览器"
-/// 预算耗尽意味着还有候选没探过。**缺浏览器是所有公共实例的共性**——它们都不装
+/// 预算耗尽意味着还有候选没探过。缺浏览器是所有公共实例的共性——它们都不装
 /// Chromium，没探到的实例不会给出不同答案，所以结论仍然可靠；而**"路由不存在"
 /// 可能因实例而异**（某个镜像也许正好有这条路由），没探过就说"哪儿都没有"是武断的。
 fn conclusive_failure(outcomes: &[ProbeOutcome], budget_exhausted: bool) -> Option<RouteFailure> {
@@ -382,7 +382,7 @@ pub fn split_host_path(url: &str) -> (String, String) {
 ///
 /// # 判定规则
 /// 1. 精确命中 [`candidate_instances`] 中的实例主机名（含用户自定义实例）；
-/// 2. 或以 `rsshub.` 开头且**总段数不超过 3**。
+/// 2. 或以 `rsshub.` 开头且总段数不超过 3。
 ///
 /// 第 2 条的段数限制是防误判的启发式：`rsshub.app`（2 段）、`rsshub.netlify.app`（3 段）
 /// 是实例形态，而 `rsshub.app.evil.com`（4 段）只是碰巧以 `rsshub.` 开头的普通站点，
@@ -410,7 +410,7 @@ pub fn is_rsshub_host(host: &str, configured: &str) -> bool {
 /// 上下文的地方调用。错误文案的生成点在 `rss`（不碰数据库），只能退而求其次：
 /// 认内置实例与 `rsshub.` 形态的域名。
 ///
-/// **宁可漏报，不可误报**：把一个普通源说成"RSSHub 实例连不上"比少一句提示更糟，
+/// 宁可漏报，不可误报：把一个普通源说成"RSSHub 实例连不上"比少一句提示更糟，
 /// 所以这里刻意不猜 `rss.` 这类自建常见前缀——那同样是很多站点的子域。
 pub fn looks_like_rsshub_host(host: &str) -> bool {
     let host = host.trim().trim_start_matches("www.").to_lowercase();
@@ -449,7 +449,7 @@ pub fn instance_hosts(configured: &str) -> Vec<String> {
 /// 因为响应体是区分"实例挂了"和"这条路由跑不了"的唯一依据。
 ///
 /// # 超时
-/// 用的是共享客户端（自身已设 6s 超时），外面**再套一层** `tokio::time::timeout`：
+/// 用的是共享客户端（自身已设 6s 超时），外面再套一层 `tokio::time::timeout`：
 /// 万一客户端构建失败退化成不带超时的默认客户端，"单个实例最多等 6 秒"这个前提
 /// 仍然成立——否则一次探测就能吃掉整个候选列表的时间预算。
 /// 客户端超时覆盖到读 body 为止，所以读 body 不会额外延长这个上限。
@@ -594,7 +594,7 @@ fn host_is_cooling(host: &str) -> bool {
 /// 本函数让抓取链路能把源自己搬到一个还活着的实例上，从此源不再被某个主机钉死。
 ///
 /// # 与 [`resolve`] 的分工
-/// `resolve` 服务"添加订阅时选实例"，会写自己那份缓存。这里**不碰那份缓存**：
+/// `resolve` 服务"添加订阅时选实例"，会写自己那份缓存。这里不碰那份缓存：
 /// 迁移是失败后的补救动作，把补救结论写进缓存会让后续添加误以为那条路由可用。
 ///
 /// # 为什么遇到 `RouteFailed` 立刻放弃
@@ -606,7 +606,7 @@ pub async fn relocate(url: &str, configured: &str) -> Result<Option<String>, Str
 
 /// [`relocate`] 的实现体：候选实例由调用方给出
 ///
-/// 单独拆出来是为了可测。迁移会**自动改写用户存的地址**，属于本模块风险最高的动作，
+/// 单独拆出来是为了可测。迁移会自动改写用户存的地址，属于本模块风险最高的动作，
 /// 只靠纯函数覆盖不到"到底有没有挑中那个真能返回内容的实例"——测试需要能塞进
 /// 两个假实例，而 `candidate_instances` 返回的是写死的公网清单。
 async fn relocate_among(
@@ -892,7 +892,7 @@ mod tests {
 
     /// 起一个"任何路由都 200"的假实例
     ///
-    /// 主机名刻意用 `localhost` 而不是 `127.0.0.1`：迁移逻辑按**主机名**比较
+    /// 主机名刻意用 `localhost` 而不是 `127.0.0.1`：迁移逻辑按主机名比较
     /// 「候选是不是原实例」，两个都用回环地址会被当成同一台而跳过。
     async fn spawn_serving_instance() -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -916,7 +916,7 @@ mod tests {
         format!("http://localhost:{}", addr.port())
     }
 
-    // ─── 上游失败解析 / 实例判定 / 迁移 ──────────────────────────────────────
+    // ─── 上游失败解析 / 实例判定 / 迁移
 
     /// RSSHub 错误页里的上游地址要能被提取出来
     #[test]
@@ -956,7 +956,7 @@ mod tests {
 
     /// 端到端：源所在实例连不上时，迁移必须挑中那个真能返回内容的实例
     ///
-    /// 这是本模块唯一会**自动改写用户地址**的行为，纯函数测不出"到底有没有挑对"。
+    /// 这是本模块唯一会自动改写用户地址的行为，纯函数测不出"到底有没有挑对"。
     #[tokio::test]
     async fn relocate_picks_a_live_instance() {
         // 死实例：回环地址的 1 号端口没有服务在监听，连接会被立刻拒绝

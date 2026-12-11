@@ -34,8 +34,6 @@ let instance: MarkdownIt | null = null
 
 /**
  * 取全局渲染实例（首次调用时装配）
- *
- * @returns 已注册全部自定义规则的 markdown-it 实例
  */
 function getMarkdownIt(): MarkdownIt {
   if (instance) return instance
@@ -60,13 +58,6 @@ function getMarkdownIt(): MarkdownIt {
   return md
 }
 
-/**
- * 渲染 Markdown 为 HTML
- *
- * @param src - 已剥掉 frontmatter 与整行注释的 Markdown 正文
- * @param env - 渲染上下文
- * @returns 可 `v-html` 的 HTML 字符串
- */
 export function render(src: string, env: RenderEnv): string {
   return getMarkdownIt().render(src, env)
 }

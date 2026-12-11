@@ -402,7 +402,6 @@ import { navigateToArticle } from '@/utils/navigateToArticle'
 import type { EventSentiment, FinancialData, CrossReferenceEntry, ArticlePreview, ResearchEventWithContext } from '@/types'
 
 const props = defineProps<{
-  /** 弹窗是否打开 */
   open: boolean
   /** 目标实体 ID（null = 未指定，打开即忽略） */
   entityId: number | null
@@ -458,8 +457,6 @@ const childrenEntities = computed(() =>
  * 走与外部入口相同的事件，而不是自己改 `uiStore.entityDashboardId`：
  * 弹窗的重新聚合由 `watch(open ? entityId : null)` 驱动，改 store 就够了；
  * 但入口保持单一，别处将来接入时不会漏掉"先打开再设 id"的语义。
- *
- * @param id - 目标实体 ID
  */
 function openRelated(id: number) {
   if (id === props.entityId) return
@@ -477,30 +474,25 @@ watch(
 
 /** 实体名称（首屏兜底显示「实体 #id」） */
 const entityName = ref('')
-/** 实体类型中文标签 */
 const entityTypeLabel = ref('')
 
-/** 加载中 */
 const loading = ref(false)
 /** 加载失败信息（空串 = 成功） */
 const error = ref('')
 
 /** 实体级情感（综合舆情区展示） */
 const sentiment = ref<EventSentiment | null>(null)
-/** 财务指标列表 */
 const financials = ref<FinancialData[]>([])
 /** 近期事件列表（用于迷你时间线 + 情感分布统计） */
 const events = ref<ResearchEventWithContext[]>([])
-/** 多源交叉验证条目 */
 const crossRefs = ref<CrossReferenceEntry[]>([])
-/** 关联文章列表 */
 const articles = ref<ArticlePreview[]>([])
 /** 重新抽取（补历史事件）按钮 loading */
 const reextracting = ref(false)
 /** 是否存在"名称匹配"文章（尚未经过 AI 抽取，可触发补抽） */
 const hasNameMatch = computed(() => articles.value.some((a) => a.match_type === 'name'))
 
-/* ── 关注（覆盖）与在跟的事 ─────────────────────────────────────────────
+/* ── 关注（覆盖）与在跟的事
    两块都放在仪表盘里，因为"看到这家公司的此刻"最容易想起"我还在等它什么"。
    但它们**各有自己的 store**：覆盖是台账，备忘录是待办，
    混在一个 store 里迟早会有人给备忘录加个"档位"字段。 */
@@ -509,7 +501,6 @@ const hasNameMatch = computed(() => articles.value.some((a) => a.match_type === 
 const coverageRow = computed(
   () => coverageStore.rows.find(r => r.entityId === props.entityId) ?? null,
 )
-/** 正在加入关注 */
 const following = ref(false)
 
 /** 档位中文名（与 CoveragePanel 同一套措辞，两处各写一份必然分叉） */
@@ -526,7 +517,7 @@ function tierLabel(tier: CoverageTier): string {
  * 一步加入关注
  *
  * 默认「观察」档、理由与退出条件留空：强制必填会让"加入"这一步变重，
- * 而"先加进来再想清楚"是正常的思考顺序。更要紧的是**起点时间戳只能靠写入采集**——
+ * 而"先加进来再想清楚"是正常的思考顺序。更要紧的是起点时间戳只能靠写入采集——
  * 等用户把表单填完再存，记下的"开始关注"永远晚于真实起点。
  */
 async function follow() {
@@ -550,15 +541,12 @@ async function follow() {
   }
 }
 
-/** 这个标的下还在跟的备忘录 */
 const watchNotes = computed(() => watchStore.notes.filter(n => n.status === 'open'))
-/** 记一条表单 */
 const addingNote = ref(false)
 const noteTitle = ref('')
 const noteDue = ref('')
 const noteError = ref('')
 const savingNote = ref(false)
-/** 正在落幕的备忘录 ID */
 const busyNoteId = ref(0)
 /** 编年史卡片实例（加入关注 / 落幕后要重拉） */
 const timelineRef = ref<InstanceType<typeof TimelineCard> | null>(null)
@@ -640,7 +628,6 @@ const counts = computed(() => {
   return c
 })
 
-/** 综合舆情徽标文案 */
 const sentimentLabel = computed(() => {
   const s = sentiment.value?.sentiment
   if (s === 'positive') return '利好'
@@ -649,7 +636,6 @@ const sentimentLabel = computed(() => {
   return '暂无舆情'
 })
 
-/** 综合舆情徽标样式类 */
 const sentimentClass = computed(() => {
   const s = sentiment.value?.sentiment
   if (s === 'positive') return 'positive'
@@ -673,7 +659,7 @@ function pad2(n: number): string {
  *
  * # 为什么在前端分组
  * `events` 已是 `getEntityEvents` 拉回的完整列表（含 event_type / display_date），
- * 分组只是换个展示顺序，**不需要任何新增查询**——这与项目「零新增请求」的边界一致。
+ * 分组只是换个展示顺序，不需要任何新增查询——这与项目「零新增请求」的边界一致。
  *
  * # 排序规则
  * 组间：保持后端返回的顺序（即按该类型的最新事件聚在一起，语义稳定，
@@ -736,7 +722,7 @@ function openArticle(ev: ResearchEventWithContext) {
 /**
  * 打开关联文章区的一条文章（同 `openArticle` 的跳转契约，只是入参形态不同）
  *
- * 关联文章走的是 `ArticlePreview`（含文章 id 与原文链接，但**不含 feed_id**——
+ * 关联文章走的是 `ArticlePreview`（含文章 id 与原文链接，但不含 feed_id——
  * 后端 `list_articles_by_entity` 只回预览字段）。因此这里只传文章 id：
  * 订阅源由 `navigateToArticle` 取详情后依据文章自身的 `feed_id` 切换，
  * 避免为一次跳转在预览结构上新增字段（预览结构是后端 SQL 定死的）。
@@ -749,7 +735,6 @@ function openArticleById(a: ArticlePreview) {
   void navigateToArticle(a.id)
 }
 
-/** 情感 → 中文标签 */
 const SENTIMENT_LABELS: Record<string, string> = {
   positive: '利好',
   negative: '利空',
