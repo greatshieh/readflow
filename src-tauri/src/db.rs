@@ -991,11 +991,13 @@ impl Entity {
         Ok(())
     }
 
-    /// 批量删除实体（单事务，名字逐条进屏蔽表）
+    /// 批量删除实体（单事务，名字进屏蔽表）
     ///
-    /// 语义与 [`Self::delete`] 完全一致：删行 + 记屏蔽 + 下级归属置空，只是把
-    /// 逐条 `delete` 收进同一个事务。逐条复用而非单条 SQL，是因为屏蔽表要求
-    /// "先取名字再删"——行没了就查不到该记什么，这个顺序不能压成一条语句。
+    /// 语义与 [`Self::delete`] 完全一致：删行 + 记屏蔽 + 下级归属置空，只是把整批
+    /// 收进同一个事务，并且每一步各一条语句而不是每个 ID 各一条。
+    ///
+    /// 屏蔽表要求"先取名字再删"——行没了就查不到该记什么，所以名字必须先整批取回，
+    /// 归一化在 Rust 里做（与建索引同口径，不能交给 SQL 的 lower/trim）。
     ///
     /// 不存在的 ID 直接跳过（与单条删除的幂等语义一致），不报错。
     pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
@@ -1003,56 +1005,97 @@ impl Entity {
             return Ok(0);
         }
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-        let mut removed = 0i64;
+        // 只拼占位符个数，值仍走 bind，不构成 SQL 注入口
+        let placeholders = std::iter::repeat("?")
+            .take(ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        // ① 先整批取名字：屏蔽表要的是删除前的名字
+        let sql = format!(
+            "SELECT name, entity_type FROM entities WHERE id IN ({})",
+            placeholders
+        );
+        let mut q = sqlx::query(&sql);
         for id in ids {
-            let row = sqlx::query_as::<_, (String, String)>(
-                "SELECT name, entity_type FROM entities WHERE id = ? LIMIT 1",
-            )
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-            let Some((name, entity_type)) = row else {
-                continue;
-            };
-            // 键必须走 normalize_entity_key：与建索引、与单条 delete 同口径。
-            // 这里重复一段 INSERT 而不复调 block_name，是因为后者吃的是连接池，
-            // 会在事务外单独提交，破坏"删除与屏蔽同时成立"的原子性。
-            let key = normalize_entity_key(&name);
-            if !key.is_empty() {
-                sqlx::query("INSERT OR IGNORE INTO entity_blocklist (name, entity_type) VALUES (?, ?)")
-                    .bind(&key)
-                    .bind(&entity_type)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
+            q = q.bind(*id);
+        }
+        let rows = q.fetch_all(&mut *tx).await.map_err(|e| e.to_string())?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        // ② 屏蔽表一次多行写入。这里重复一段 INSERT 而不复调 block_name，
+        // 是因为后者吃的是连接池，会在事务外单独提交，破坏"删除与屏蔽同时成立"的原子性。
+        let keys: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let name: String = row.get("name");
+                let entity_type: String = row.get("entity_type");
+                let key = normalize_entity_key(&name);
+                (!key.is_empty()).then_some((key, entity_type))
+            })
+            .collect();
+        if !keys.is_empty() {
+            let values = std::iter::repeat("(?, ?)")
+                .take(keys.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "INSERT OR IGNORE INTO entity_blocklist (name, entity_type) VALUES {}",
+                values
+            );
+            let mut q = sqlx::query(&sql);
+            for (key, entity_type) in &keys {
+                q = q.bind(key).bind(entity_type);
             }
-            sqlx::query("UPDATE entities SET parent_id = NULL WHERE parent_id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
-            // 与单条 delete 同口径：跟踪点先删、备忘录后删，都不依赖 CASCADE
-            sqlx::query(
-                "DELETE FROM watch_note_items \
-                 WHERE note_id IN (SELECT id FROM watch_notes WHERE entity_id = ?)",
-            )
-            .bind(id)
+            q.execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        }
+
+        // ③ 下级实体的归属置空：删掉一家公司不该连带删掉它的产品，
+        // 但也不能留下指向空行的 parent_id。外键开关是连接级配置，显式执行不依赖它。
+        let sql = format!(
+            "UPDATE entities SET parent_id = NULL WHERE parent_id IN ({})",
+            placeholders
+        );
+        let mut q = sqlx::query(&sql);
+        for id in ids {
+            q = q.bind(*id);
+        }
+        q.execute(&mut *tx).await.map_err(|e| e.to_string())?;
+
+        // ④ 与单条 delete 同口径：跟踪点先删、备忘录后删，都不依赖 CASCADE。
+        // 跟踪点靠 `note_id` 定位，备忘行没了这条 IN 子查询就查不到任何行，
+        // 孤儿点会永远留下且不报错。
+        let sql = format!(
+            "DELETE FROM watch_note_items WHERE note_id IN \
+             (SELECT id FROM watch_notes WHERE entity_id IN ({}))",
+            placeholders
+        );
+        let mut q = sqlx::query(&sql);
+        for id in ids {
+            q = q.bind(*id);
+        }
+        q.execute(&mut *tx).await.map_err(|e| e.to_string())?;
+
+        let sql = format!("DELETE FROM watch_notes WHERE entity_id IN ({})", placeholders);
+        let mut q = sqlx::query(&sql);
+        for id in ids {
+            q = q.bind(*id);
+        }
+        q.execute(&mut *tx).await.map_err(|e| e.to_string())?;
+
+        let sql = format!("DELETE FROM entities WHERE id IN ({})", placeholders);
+        let mut q = sqlx::query(&sql);
+        for id in ids {
+            q = q.bind(*id);
+        }
+        let removed = q
             .execute(&mut *tx)
             .await
-            .map_err(|e| e.to_string())?;
-            sqlx::query("DELETE FROM watch_notes WHERE entity_id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
-            removed += sqlx::query("DELETE FROM entities WHERE id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?
-                .rows_affected() as i64;
-        }
+            .map_err(|e| e.to_string())?
+            .rows_affected() as i64;
+
         tx.commit().await.map_err(|e| e.to_string())?;
         Ok(removed)
     }
@@ -4487,34 +4530,37 @@ impl Feed {
         Ok(())
     }
 
-    /// 批量删除订阅源（单事务）
+    /// 批量删除订阅源（单事务，一条语句）
     ///
-    /// 逐条删除而不是拼 `IN (...)`：`IN` 的占位符数量随选中数变化，SQLite 对
-    /// 绑定参数个数有上限，而这里每次都是同一条预编译语句。ids 量级是几十条，
-    /// 循环的往返代价可忽略。
+    /// 整批走 `IN (...)`：SQLite 的绑定参数上限是 32766，选中数远低于它。
     ///
-    /// # 为什么必须整体事务
-    /// 批量删除要么全成、要么全不成。中途失败却已删掉几个的话，列表里会留下
-    /// "用户以为删了、其实还在"的源，而这种不一致不会报错。
+    /// 必须整体事务：批量删除要么全成、要么全不成。中途失败却已删掉几个的话，
+    /// 列表里会留下"用户以为删了、其实还在"的源，而这种不一致不会报错。
     pub async fn batch_delete(pool: &SqlitePool, ids: &[i64]) -> Result<i64, String> {
         if ids.is_empty() {
             return Ok(0);
         }
+        // 只拼占位符个数，值仍走 bind，不构成 SQL 注入口
+        let placeholders = std::iter::repeat("?")
+            .take(ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!("DELETE FROM feeds WHERE id IN ({})", placeholders);
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-        let mut removed = 0i64;
+        let mut q = sqlx::query(&sql);
         for id in ids {
-            removed += sqlx::query("DELETE FROM feeds WHERE id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?
-                .rows_affected() as i64;
+            q = q.bind(*id);
         }
+        let removed = q
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .rows_affected() as i64;
         tx.commit().await.map_err(|e| e.to_string())?;
         Ok(removed)
     }
 
-    /// 批量把订阅源移动到指定文件夹（单事务）
+    /// 批量把订阅源移动到指定文件夹（单事务，一条语句）
     pub async fn batch_set_folder(
         pool: &SqlitePool,
         ids: &[i64],
@@ -4523,19 +4569,24 @@ impl Feed {
         if ids.is_empty() {
             return Ok(0);
         }
+        let placeholders = std::iter::repeat("?")
+            .take(ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "UPDATE feeds SET folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id IN ({})",
+            placeholders
+        );
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-        let mut updated = 0i64;
+        let mut q = sqlx::query(&sql).bind(folder_id);
         for id in ids {
-            updated += sqlx::query(
-                "UPDATE feeds SET folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            )
-            .bind(folder_id)
-            .bind(id)
+            q = q.bind(*id);
+        }
+        let updated = q
             .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?
             .rows_affected() as i64;
-        }
         tx.commit().await.map_err(|e| e.to_string())?;
         Ok(updated)
     }
