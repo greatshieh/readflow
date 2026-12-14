@@ -113,13 +113,6 @@ static AUTOMATION_MANAGER: LazyLock<Mutex<Option<Arc<scheduler::AutomationManage
 static DB_POOL: LazyLock<Mutex<Option<sqlx::SqlitePool>>> =
     LazyLock::new(|| Mutex::new(None));
 
-/// 正在运行的自动化任务 ID 集合（并发防护）
-///
-/// 实现已移至 [`research::RUNNING_TASKS`]：cron 回调（scheduler 模块）与
-/// 手动触发命令需共享同一份占位集合，而两者分属不同模块，
-/// 因此防重入状态放在 research 模块统一定义，此处不再重复维护。
-
-
 /// Tauri 应用入口：装配插件、异步初始化后台设施并注册全部命令
 ///
 /// # 启动流程
@@ -2588,7 +2581,7 @@ async fn ai_usage_summary() -> Result<AiUsageSummary, String> {
         }
     }
 
-    by_scene.sort_by(|a, b| b.calls.cmp(&a.calls));
+    by_scene.sort_by_key(|a| std::cmp::Reverse(a.calls));
     let calls = by_scene.iter().map(|s| s.calls).sum();
     let prompt_tokens = by_scene.iter().map(|s| s.prompt_tokens).sum();
     let completion_tokens = by_scene.iter().map(|s| s.completion_tokens).sum();
@@ -2812,7 +2805,7 @@ async fn entities_create(name: String, entity_type: String) -> Result<db::Entity
     // 不解的话会出现一种不报错的不一致——列表里明明有这个实体，
     // 归一化却因为屏蔽表而跳过它的事件，表现为"实体在、但永远收不到东西"。
     if let Some(existing) = db::Entity::find_by_name_or_alias(&pool, &name).await? {
-        let aliases = db::Entity::add_aliases(&pool, existing.id, &[name.clone()]).await?;
+        let aliases = db::Entity::add_aliases(&pool, existing.id, std::slice::from_ref(&name)).await?;
         db::Entity::unblock(&pool, &name).await?;
         return Ok(db::EntityCreateOutcome {
             id: existing.id,
@@ -2828,7 +2821,7 @@ async fn entities_create(name: String, entity_type: String) -> Result<db::Entity
     // 加实体是纯本地操作，不该被一次外部调用挡住。
     let suggestion = match ai::load_provider(&pool, "agnes").await {
         Ok(provider) => match research::aliases::load_briefs(&pool).await {
-            Ok(briefs) => research::aliases::resolve_names(&provider, &briefs, &[name.clone()])
+            Ok(briefs) => research::aliases::resolve_names(&provider, &briefs, std::slice::from_ref(&name))
                 .await
                 .ok()
                 .and_then(|v| v.into_iter().next()),
@@ -3338,7 +3331,7 @@ async fn research_extract_article(
     let inserted = research::normalize::normalize_and_store_events(
         &pool,
         article_id,
-        &events,
+        events,
         &provider.model,
         Some(&provider),
     )
@@ -4222,7 +4215,7 @@ async fn research_reports_list() -> Result<Vec<ReportMeta>, String> {
     }
 
     let mut metas: Vec<ReportMeta> = Vec::new();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("读取报告目录失败: {}", e))?;
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("读取报告目录失败: {}", e))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("遍历报告目录失败: {}", e))?;
         let path = entry.path();

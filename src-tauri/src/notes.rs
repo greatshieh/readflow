@@ -639,10 +639,7 @@ pub async fn scan(pool: &SqlitePool, full: bool) -> Result<ScanReport, String> {
 
     for (rel, abs, mtime) in &found {
         let hit = existing_map.remove(rel);
-        let need = match hit {
-            Some((_, old)) if !full && old == *mtime => false,
-            _ => true,
-        };
+        let need = !matches!(hit, Some((_, old)) if !full && old == *mtime);
         if !need {
             continue;
         }

@@ -844,7 +844,7 @@ fn render_report_html(
         by_type.entry(r.event_type.clone()).or_default().push(r);
     }
     let mut type_keys: Vec<String> = by_type.keys().cloned().collect();
-    type_keys.sort_by(|a, b| label_of(a).cmp(&label_of(b)));
+    type_keys.sort_by_key(|a| label_of(a));
 
     // 叙述 HTML（占位或内容）
     let (summary_html, commentary_html, recommendations_html) = match narration {

@@ -57,7 +57,7 @@ pub async fn fetch_daily(symbol: &str, token: &str, limit: usize) -> Vec<Quote> 
             Some(a) => a,
             None => continue,
         };
-        let trade_date = row.get(0).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let trade_date = row.first().and_then(|x| x.as_str()).unwrap_or("").to_string();
         let open = row.get(1).and_then(|x| x.as_f64()).unwrap_or(0.0);
         let high = row.get(2).and_then(|x| x.as_f64()).unwrap_or(0.0);
         let low = row.get(3).and_then(|x| x.as_f64()).unwrap_or(0.0);
@@ -87,7 +87,7 @@ pub async fn fetch_fundamentals(symbol: &str, token: &str) -> Option<Fundamental
     let items = data.get("items").and_then(|x| x.as_array())?;
     let last = items.last()?;
     let row = last.as_array()?;
-    let report_date = row.get(0).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let report_date = row.first().and_then(|x| x.as_str()).unwrap_or("").to_string();
     let pe_ttm = row.get(2).and_then(|x| x.as_f64()).unwrap_or(0.0);
     let pb = row.get(3).and_then(|x| x.as_f64()).unwrap_or(0.0);
     let ps_ttm = row.get(4).and_then(|x| x.as_f64()).unwrap_or(0.0);
@@ -128,7 +128,7 @@ pub async fn fetch_earnings_calendar(symbol: &str, token: &str, entity_id: i64) 
             Some(a) => a,
             None => continue,
         };
-        let ann = row.get(0).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let ann = row.first().and_then(|x| x.as_str()).unwrap_or("").to_string();
         let end = row.get(1).and_then(|x| x.as_str()).unwrap_or("").to_string();
         let end_type = row.get(2).and_then(|x| x.as_str()).unwrap_or("").to_string();
         out.push(EarningsCalendarItem {

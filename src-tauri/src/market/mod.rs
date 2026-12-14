@@ -365,7 +365,7 @@ fn normalize_date(raw: &str) -> Option<String> {
         .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '/' || *c == '年' || *c == '月' || *c == '日')
         .collect();
     let parts: Vec<&str> = head
-        .split(|c| c == '-' || c == '/' || c == '年' || c == '月' || c == '日')
+        .split(['-', '/', '年', '月', '日'])
         .filter(|s| !s.is_empty())
         .collect();
 

@@ -96,8 +96,9 @@ fn preset_types(domain: &str) -> &'static [&'static str] {
 
 /// 计算当前生效的事件类型枚举
 ///
-/// = 用户启用的预设领域（settings.`enabled_event_domains`）的类型并集
-///   + 自定义事件类型表（`custom_event_types`）的全部 value。
+/// 用户启用的预设领域（settings.`enabled_event_domains`）的类型并集，
+/// 再加上自定义事件类型表（`custom_event_types`）的全部 value。
+///
 /// 两者都为空时返回空向量——此时抽取不会产出任何被认可的事件，
 /// 调用方（设置页）应保证至少启用一个领域或添加自定义类型。
 pub(crate) async fn effective_event_types(pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -641,7 +642,7 @@ pub async fn extract_batch(
                     pool,
                     &mut entity_index,
                     article_id,
-                    &events,
+                    events,
                     &provider.model,
                     Some(provider),
                 )
@@ -780,7 +781,7 @@ pub async fn reextract_entity(pool: &SqlitePool, entity_id: i64) -> Result<Strin
                     pool,
                     &mut entity_index,
                     article_id,
-                    &events,
+                    events,
                     &provider.model,
                     Some(&provider),
                 )

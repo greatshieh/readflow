@@ -600,7 +600,7 @@ impl Entity {
 
         let existing: Vec<String> = serde_json::from_str(&entity.aliases).unwrap_or_default();
         // 旧主名放最前：别名胶囊按这个顺序排，用户一眼能看到"原来叫什么"
-        let aliases = collect_aliases(new_name, &[&[entity.name.clone()], &existing]);
+        let aliases = collect_aliases(new_name, &[std::slice::from_ref(&entity.name), &existing]);
         let aliases_json = serde_json::to_string(&aliases).unwrap_or_else(|_| "[]".to_string());
 
         let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
@@ -2052,7 +2052,7 @@ impl ResearchEvent {
         // 合并两段，按 id 去重（event 优先，name 命中但已有事件的不重复列出）
         let mut seen = std::collections::HashSet::new();
         let mut merged: Vec<ArticlePreview> = Vec::new();
-        for a in from_events.into_iter().chain(from_name.into_iter()) {
+        for a in from_events.into_iter().chain(from_name) {
             if seen.insert(a.id) {
                 merged.push(a);
             }
@@ -2388,7 +2388,7 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, sqlx::Error> 
     // 这样做可以提前暴露目录权限问题，避免后续 connect() 报 "unable to open database"
     if !std::path::Path::new(&db_path).exists() {
         std::fs::File::create(&db_path)
-            .map_err(|e| sqlx::Error::Io(e.into()))?;
+            .map_err(sqlx::Error::Io)?;
     }
     
     let database_url = format!("sqlite://{}", db_path);
@@ -5296,6 +5296,7 @@ impl Article {
     /// - 已存在（刷新命中）→ 只更新内容类字段（`link` / `title` / `summary` /
     ///   `content` / `author` / `published_at`），不动用户的本地状态
     ///   （`is_read` / `is_bookmarked`）与 AI 产物（`ai_summary` / `ai_translation`）。
+    ///
     /// 这样刷新既能把最新的正文/摘要同步进来（例如后端改为保留富文本 HTML），
     /// 又不会让"已读"变回"未读"或丢失收藏与 AI 摘要。
     pub async fn batch_insert(
@@ -5513,10 +5514,6 @@ impl Setting {
 
 // ─── 统计与备份
 
-/// 汇总全库统计信息
-///
-/// 用四条独立的 `COUNT(*)` 一次性取出订阅源数、文章总数、已读/未读数、收藏数，
-/// 全部为聚合查询、开销可忽略，结果组装为 [`Stats`] 供前端"数据"标签页展示。
 // ─── 过滤规则（规则引擎）
 
 /// 过滤规则模型
@@ -6269,6 +6266,10 @@ fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
+/// 汇总全库统计信息
+///
+/// 用四条独立的 `COUNT(*)` 一次性取出订阅源数、文章总数、已读/未读数、收藏数，
+/// 全部为聚合查询、开销可忽略，结果组装为 [`Stats`] 供前端"数据"标签页展示。
 pub async fn get_stats(pool: &SqlitePool) -> Result<Stats, String> {
     // 订阅源总数
     let feeds: i64 = sqlx::query("SELECT COUNT(*) FROM feeds")
@@ -6773,6 +6774,7 @@ pub struct VacuumReport {
 /// # 为什么必须由用户主动触发
 /// - 需要独占锁：执行期间其他连接的读写全部阻塞，界面会卡住
 /// - 需要约 2 倍库大小的临时空间：VACUUM 先写临时文件再替换
+///
 /// 因此不放进每日清理流程，只作为数据管理页的一个按钮。
 ///
 /// # 安全顺序

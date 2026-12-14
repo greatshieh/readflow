@@ -607,25 +607,22 @@ pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
         let date_overdue_days: Option<i64> = row.get("date_overdue_days");
         let cycle_elapsed_days: Option<i64> = row.get("cycle_elapsed_days");
 
-        let falsifier = match row.get::<Option<i64>, _>("f_id") {
-            Some(fid) => Some(Falsifier {
-                id: fid,
-                thesis_id,
-                statement: row.get::<Option<String>, _>("f_statement").unwrap_or_default(),
-                window_kind: row.get::<Option<String>, _>("f_window_kind").unwrap_or_default(),
-                due_at: row.get("f_due_at"),
-                every_n_days: row.get("f_every_n_days"),
-                keywords: serde_json::from_str(&row.get::<Option<String>, _>("f_keywords").unwrap_or_default())
-                    .unwrap_or_default(),
-                event_type: row.get::<Option<String>, _>("f_event_type").unwrap_or_default(),
-                entity_id: row.get("f_entity_id"),
-                verdict: row.get::<Option<String>, _>("f_verdict").unwrap_or_else(|| "pending".into()),
-                verdict_evidence_id: row.get("f_verdict_evidence_id"),
-                created_at: row.get::<Option<String>, _>("f_created_at").unwrap_or_default(),
-                updated_at: row.get::<Option<String>, _>("f_updated_at").unwrap_or_default(),
-            }),
-            None => None,
-        };
+        let falsifier = row.get::<Option<i64>, _>("f_id").map(|fid| Falsifier {
+            id: fid,
+            thesis_id,
+            statement: row.get::<Option<String>, _>("f_statement").unwrap_or_default(),
+            window_kind: row.get::<Option<String>, _>("f_window_kind").unwrap_or_default(),
+            due_at: row.get("f_due_at"),
+            every_n_days: row.get("f_every_n_days"),
+            keywords: serde_json::from_str(&row.get::<Option<String>, _>("f_keywords").unwrap_or_default())
+                .unwrap_or_default(),
+            event_type: row.get::<Option<String>, _>("f_event_type").unwrap_or_default(),
+            entity_id: row.get("f_entity_id"),
+            verdict: row.get::<Option<String>, _>("f_verdict").unwrap_or_else(|| "pending".into()),
+            verdict_evidence_id: row.get("f_verdict_evidence_id"),
+            created_at: row.get::<Option<String>, _>("f_created_at").unwrap_or_default(),
+            updated_at: row.get::<Option<String>, _>("f_updated_at").unwrap_or_default(),
+        });
 
         let overdue_days = falsifier.as_ref().and_then(|f| {
             due_overdue_days(
@@ -691,7 +688,7 @@ pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
     }
 
     // A 区：逾期越久越前面
-    due.sort_by(|a, b| b.overdue_days.unwrap_or(0).cmp(&a.overdue_days.unwrap_or(0)));
+    due.sort_by_key(|a| std::cmp::Reverse(a.overdue_days.unwrap_or(0)));
     // B 区：严重级优先；同级时命中条数多的优先（问题更集中）
     health_cards.sort_by(|a, b| {
         let ra = a.hits.iter().map(|h| health::severity_rank(&h.severity)).min().unwrap_or(9);
@@ -701,7 +698,7 @@ pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
             .then(b.age_days.cmp(&a.age_days))
     });
     // C 区：越老越前面（老的判断更可能已经过时）
-    missing.sort_by(|a, b| b.age_days.cmp(&a.age_days));
+    missing.sort_by_key(|a| std::cmp::Reverse(a.age_days));
 
     let next_check_at: Option<String> = sqlx::query_scalar("SELECT date('now', '+7 days')")
         .fetch_optional(pool)

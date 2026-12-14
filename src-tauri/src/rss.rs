@@ -652,7 +652,7 @@ fn parse_rss_feed(content: &str) -> Result<ParsedFeed, String> {
             // 没有 pub_date 或格式无法识别时用当前时间兜底，保证条目仍会入库
             published_at: item
                 .pub_date()
-                .map(|s| parse_date(s))
+                .map(parse_date)
                 .unwrap_or_else(Utc::now),
             enclosure_url,
             enclosure_type,
@@ -1015,7 +1015,7 @@ pub async fn store_items(
     // 加载失败（极少见）降级为空规则集/未分类，保证刷新流程不中断。
     let filters = crate::db::FilterRule::list_enabled(pool).await.unwrap_or_default();
     let folder_id = crate::db::Feed::folder_id_of(pool, feed_id).await.unwrap_or(0);
-    Article::batch_insert(pool, feed_id, feed_name, folder_id, &filters, &items.to_vec()).await
+    Article::batch_insert(pool, feed_id, feed_name, folder_id, &filters, items).await
 }
 
 #[cfg(test)]

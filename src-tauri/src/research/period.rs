@@ -258,7 +258,7 @@ fn natural_window(kind: PeriodKind, now: DateTime<Local>) -> PeriodWindow {
         Local
             .from_local_datetime(&d.and_hms_opt(0, 0, 0).expect("00:00 必然合法"))
             .single()
-            .unwrap_or_else(|| now)
+            .unwrap_or(now)
             .with_timezone(&Utc)
     };
 

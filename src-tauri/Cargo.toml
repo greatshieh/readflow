@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A local-first AI RSS reader"
 authors = ["greatshieh"]
 license = "MIT"
-rust-version = "1.70"
+rust-version = "1.80"
 edition = "2021"
 
 [profile.release]

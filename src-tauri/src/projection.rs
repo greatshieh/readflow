@@ -191,7 +191,7 @@ pub fn project_document_with(
 /// 标记文本只在本模块产生，业务代码不手写 `<!-- readflow:begin:... -->`——
 /// 一旦有两处各自拼标记，格式分叉就只是时间问题。
 pub fn assemble(frontmatter: &str, blocks: &[(&str, &str)]) -> String {
-    let fm = frontmatter.trim_end_matches(|c| c == '\n' || c == '\r');
+    let fm = frontmatter.trim_end_matches(['\n', '\r']);
     let mut out = String::with_capacity(1024);
     out.push_str("---\n");
     out.push_str(fm);
@@ -319,7 +319,7 @@ fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
     };
     let mut offset = 0usize;
     for line in rest.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(|c| c == '\r' || c == '\n');
+        let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed == "---" {
             return (Some(&rest[..offset]), &rest[offset + line.len()..]);
         }

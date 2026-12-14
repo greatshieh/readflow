@@ -113,8 +113,8 @@ pub async fn export_to_vault(pool: &SqlitePool, article_id: i64) -> Result<Strin
 
 /// 拼装完整 Markdown 文本
 ///
-/// 结构：`---` YAML frontmatter（readflow_id / title / source / url / author / published / tags）
-/// + 三个标记块：`summary`（AI 摘要 callout，可缺）+ `content`（原文节）+ `translation`
+/// 结构：`---` YAML frontmatter（readflow_id / title / source / url / author / published / tags），
+/// 后面跟三个标记块：`summary`（AI 摘要 callout，可缺）、`content`（原文节）、`translation`
 /// （译文节，可缺）。原文恒有、译文可选——二者同处一篇笔记，便于对照阅读。
 ///
 /// # 为什么要包标记块
