@@ -387,13 +387,15 @@ pub(crate) async fn refresh_all_feeds(
                 emit_feed_progress(
                     pool,
                     app,
-                    feed.id,
-                    &feed.name,
-                    new_count,
-                    done,
-                    total,
-                    None,
-                    migrated.then(|| used_url.clone()),
+                    FeedProgressUpdate {
+                        feed_id: feed.id,
+                        feed_name: &feed.name,
+                        new_count,
+                        done,
+                        total,
+                        error: None,
+                        url: migrated.then(|| used_url.clone()),
+                    },
                 )
                 .await;
             }
@@ -414,13 +416,15 @@ pub(crate) async fn refresh_all_feeds(
                 emit_feed_progress(
                     pool,
                     app,
-                    feed.id,
-                    &feed.name,
-                    0,
-                    done,
-                    total,
-                    Some(e),
-                    None,
+                    FeedProgressUpdate {
+                        feed_id: feed.id,
+                        feed_name: &feed.name,
+                        new_count: 0,
+                        done,
+                        total,
+                        error: Some(e),
+                        url: None,
+                    },
                 )
                 .await;
             }
@@ -616,6 +620,20 @@ mod new_article_notify_tests {
     }
 }
 
+/// 单个源处理完毕后的进度上报内容（`unread_count` 由 [`emit_feed_progress`] 现算）
+///
+/// 收成结构体：`new_count` / `done` / `total` 都是整数，靠位置传参时错位不会报错，
+/// 只会让前端进度条显示一个对不上的数。
+pub(crate) struct FeedProgressUpdate<'a> {
+    pub feed_id: i64,
+    pub feed_name: &'a str,
+    pub new_count: i64,
+    pub done: usize,
+    pub total: usize,
+    pub error: Option<String>,
+    pub url: Option<String>,
+}
+
 /// 重算单个源的未读数、写回 feeds 表并向前端广播进度事件
 ///
 /// 同时被 [`refresh_all_feeds`]（逐源循环）与 `feeds_refresh_one` 命令（单源刷新）
@@ -627,14 +645,17 @@ mod new_article_notify_tests {
 pub(crate) async fn emit_feed_progress(
     pool: &SqlitePool,
     app: Option<&AppHandle>,
-    feed_id: i64,
-    feed_name: &str,
-    new_count: i64,
-    done: usize,
-    total: usize,
-    error: Option<String>,
-    url: Option<String>,
+    update: FeedProgressUpdate<'_>,
 ) {
+    let FeedProgressUpdate {
+        feed_id,
+        feed_name,
+        new_count,
+        done,
+        total,
+        error,
+        url,
+    } = update;
     // 先 COUNT 再回写（而非 UPDATE + 查询），两条语句都极轻量：
     // 该源文章数通常为几十到几百，单次 COUNT 的代价可忽略
     let unread: i64 = match sqlx::query_scalar(

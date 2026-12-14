@@ -78,9 +78,9 @@ use tauri::{AppHandle, Emitter, Manager};
 // DialogExt 为 `AppHandle` 提供 `.dialog()`，用于弹系统「另存为」对话框（见 [`pick_save_path`]）
 use tauri_plugin_dialog::DialogExt;
 pub use db::{
-    Feed, Article, ArticleSort, Setting, FilterRule, Folder, Highlight, Entity, ResearchEvent,
-    AutomationTask, EventWithContext, Tag, EntityGraph, GraphNode, GraphEdge, FeedAiConfig,
-    EventSentiment, FinancialData,
+    Feed, Article, ArticleSort, ArticleListQuery, Setting, FilterRule, FilterRuleInput, Folder,
+    Highlight, Entity, ResearchEvent, AutomationTask, EventWithContext, Tag, EntityGraph, GraphNode,
+    GraphEdge, FeedAiConfig, EventSentiment, FinancialData,
 };
 use std::sync::LazyLock;
 use chrono::Utc;
@@ -986,6 +986,11 @@ async fn filters_list() -> Result<Vec<FilterRule>, String> {
     FilterRule::list_all(&pool).await
 }
 
+/// 新建过滤规则
+///
+/// 参数保持扁平：Tauri 命令的参数名即前端 invoke 的键名，收成结构体等于
+/// 要求前端改传嵌套对象，两端一起改却换不来任何收益。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn filters_create(
     name: String,
@@ -1000,10 +1005,23 @@ async fn filters_create(
     priority: i64,
 ) -> Result<i64, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
-    FilterRule::create(&pool, &name, &scope, scope_id, &field, &op, &value, &action, &action_arg, enabled, priority).await
+    let input = FilterRuleInput {
+        name: &name,
+        scope: &scope,
+        scope_id,
+        field: &field,
+        op: &op,
+        value: &value,
+        action: &action,
+        action_arg: &action_arg,
+        enabled,
+        priority,
+    };
+    FilterRule::create(&pool, input).await
 }
 
 /// 更新过滤规则（按 id 全量覆盖可改字段）
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn filters_update(
     id: i64,
@@ -1019,7 +1037,19 @@ async fn filters_update(
     priority: i64,
 ) -> Result<(), String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
-    FilterRule::update(&pool, id, &name, &scope, scope_id, &field, &op, &value, &action, &action_arg, enabled, priority).await
+    let input = FilterRuleInput {
+        name: &name,
+        scope: &scope,
+        scope_id,
+        field: &field,
+        op: &op,
+        value: &value,
+        action: &action,
+        action_arg: &action_arg,
+        enabled,
+        priority,
+    };
+    FilterRule::update(&pool, id, input).await
 }
 
 #[tauri::command]
@@ -1404,6 +1434,10 @@ async fn feeds_refresh(app: tauri::AppHandle) -> Result<i64, String> {
 // ─── Article Commands
 
 /// 获取指定订阅源的文章列表（分页 + 排序）
+///
+/// 参数保持扁平：Tauri 命令的参数名即前端 invoke 的键名，收成结构体等于
+/// 要求前端改传嵌套对象，两端一起改却换不来任何收益。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn articles_list(
     feed_id: Option<i64>,
@@ -1417,7 +1451,17 @@ async fn articles_list(
 ) -> Result<Vec<Article>, String> {
     let pool = db_pool().await.map_err(|e| e.to_string())?;
     let sort = ArticleSort::from_key(sort.as_deref().unwrap_or("latest"));
-    Article::list_by_feed(&pool, feed_id, tag_id, bookmarked, unread, sort, limit, offset, user_preference.as_deref()).await
+    let query = ArticleListQuery {
+        feed_id,
+        tag_id,
+        bookmarked,
+        unread,
+        sort,
+        limit,
+        offset,
+        user_preference: user_preference.as_deref(),
+    };
+    Article::list_by_feed(&pool, query).await
 }
 
 #[tauri::command]
@@ -1814,6 +1858,10 @@ async fn doc_annotations_list(
 ///
 /// `docId` 与 `noteId` 二选一。`page` / `rects` 只有 PDF 用；`prefix` / `suffix`
 /// 只有笔记用（引文锚点的前后文）。另一边不传即可。
+///
+/// 参数保持扁平：Tauri 命令的参数名即前端 invoke 的键名，收成结构体等于
+/// 要求前端改传嵌套对象，两端一起改却换不来任何收益。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn doc_annotation_add(
     doc_id: Option<i64>,
@@ -1957,13 +2005,15 @@ async fn feeds_refresh_one(feed_id: i64, app: tauri::AppHandle) -> Result<i64, S
             scheduler::emit_feed_progress(
                 &pool,
                 Some(&app),
-                feed.id,
-                &feed.name,
-                count,
-                1,
-                1,
-                None,
-                migrated.then(|| used_url.clone()),
+                scheduler::FeedProgressUpdate {
+                    feed_id: feed.id,
+                    feed_name: &feed.name,
+                    new_count: count,
+                    done: 1,
+                    total: 1,
+                    error: None,
+                    url: migrated.then(|| used_url.clone()),
+                },
             )
             .await;
             Ok(count)
@@ -1982,13 +2032,15 @@ async fn feeds_refresh_one(feed_id: i64, app: tauri::AppHandle) -> Result<i64, S
             scheduler::emit_feed_progress(
                 &pool,
                 Some(&app),
-                feed.id,
-                &feed.name,
-                0,
-                1,
-                1,
-                Some(e.clone()),
-                None,
+                scheduler::FeedProgressUpdate {
+                    feed_id: feed.id,
+                    feed_name: &feed.name,
+                    new_count: 0,
+                    done: 1,
+                    total: 1,
+                    error: Some(e.clone()),
+                    url: None,
+                },
             )
             .await;
             Err(format!("抓取 {} 失败: {}", feed.name, e))
@@ -4307,6 +4359,10 @@ async fn report_period_coverage(
 ///
 /// 生成期间按阶段 emit `report:progress`，前端只渲染真实进度、不做假进度条。
 /// 同一期重复生成会覆盖上一份（`UNIQUE` 约束），UI 必须先确认。
+///
+/// 参数保持扁平：Tauri 命令的参数名即前端 invoke 的键名，收成结构体等于
+/// 要求前端改传嵌套对象，两端一起改却换不来任何收益。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn report_period_generate(
     app: AppHandle,

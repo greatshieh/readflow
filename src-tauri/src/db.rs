@@ -4836,6 +4836,38 @@ impl ArticleSort {
     }
 }
 
+/// 文章列表的筛选与分页条件
+///
+/// 收成结构体而非一串位置参数：这些条件全是同类型的 `Option`，靠位置传参时
+/// `feed_id` 与 `tag_id` 互换、`unread` 与 `bookmarked` 互换都不会报错，
+/// 只会安静地查错范围。排序与分页没有安全默认值，故由 [`ArticleListQuery::new`] 必填。
+pub struct ArticleListQuery<'a> {
+    pub feed_id: Option<i64>,
+    pub tag_id: Option<i64>,
+    pub bookmarked: Option<bool>,
+    pub unread: Option<bool>,
+    pub sort: ArticleSort,
+    pub limit: i64,
+    pub offset: i64,
+    pub user_preference: Option<&'a str>,
+}
+
+impl<'a> ArticleListQuery<'a> {
+    /// 不限任何范围、只指定排序与分页
+    pub fn new(sort: ArticleSort, limit: i64, offset: i64) -> Self {
+        Self {
+            feed_id: None,
+            tag_id: None,
+            bookmarked: None,
+            unread: None,
+            sort,
+            limit,
+            offset,
+            user_preference: None,
+        }
+    }
+}
+
 impl Article {
     /// 列出文章（支持分页、排序，以及按订阅源 / 标签 / 书签 / 未读筛选）
     ///
@@ -4852,15 +4884,18 @@ impl Article {
     /// SQLite 在 `DESC` 排序中把 NULL 排在最末，因此缺少 `published_at` 的条目会沉到列表底部。
     pub async fn list_by_feed(
         pool: &SqlitePool,
-        feed_id: Option<i64>,
-        tag_id: Option<i64>,
-        bookmarked: Option<bool>,
-        unread: Option<bool>,
-        sort: ArticleSort,
-        limit: i64,
-        offset: i64,
-        user_preference: Option<&str>,
+        query: ArticleListQuery<'_>,
     ) -> Result<Vec<Article>, String> {
+        let ArticleListQuery {
+            feed_id,
+            tag_id,
+            bookmarked,
+            unread,
+            sort,
+            limit,
+            offset,
+            user_preference,
+        } = query;
         // ORDER BY 片段来自 ArticleSort 的常量表，拼进 SQL 不构成注入口；
         // WHERE 片段同理——只拼列名与占位符，任何用户输入都走 bind
         let order = sort.order_by();
@@ -5550,6 +5585,34 @@ pub struct FilterRule {
     pub created_at: DateTime<Utc>,
 }
 
+/// 新建 / 更新规则时的可写字段
+///
+/// 收成结构体而非十个位置参数：`field` / `op` / `action` / `action_arg` 都是
+/// 同类型的 `&str`，相邻两项传反不会报错，只会让规则安静地匹配错东西。
+pub struct FilterRuleInput<'a> {
+    pub name: &'a str,
+    pub scope: &'a str,
+    pub scope_id: i64,
+    pub field: &'a str,
+    pub op: &'a str,
+    pub value: &'a str,
+    pub action: &'a str,
+    pub action_arg: &'a str,
+    pub enabled: bool,
+    pub priority: i64,
+}
+
+impl<'a> FilterRuleInput<'a> {
+    /// 实际落库的 `action_arg`：非 tag 动作一律置空
+    fn effective_action_arg(&self) -> &'a str {
+        if self.action == "tag" {
+            self.action_arg
+        } else {
+            ""
+        }
+    }
+}
+
 impl FilterRule {
     /// 列出全部规则（含停用），供设置页管理
     pub async fn list_all(pool: &SqlitePool) -> Result<Vec<FilterRule>, String> {
@@ -5571,34 +5634,22 @@ impl FilterRule {
         .map_err(|e| e.to_string())
     }
 
-    pub async fn create(
-        pool: &SqlitePool,
-        name: &str,
-        scope: &str,
-        scope_id: i64,
-        field: &str,
-        op: &str,
-        value: &str,
-        action: &str,
-        action_arg: &str,
-        enabled: bool,
-        priority: i64,
-    ) -> Result<i64, String> {
+    pub async fn create(pool: &SqlitePool, input: FilterRuleInput<'_>) -> Result<i64, String> {
         let result = sqlx::query(
             "INSERT INTO filters (name, scope, scope_id, field, op, value, action, action_arg, enabled, priority) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(name)
-        .bind(scope)
-        .bind(scope_id)
-        .bind(field)
-        .bind(op)
-        .bind(value)
-        .bind(action)
+        .bind(input.name)
+        .bind(input.scope)
+        .bind(input.scope_id)
+        .bind(input.field)
+        .bind(input.op)
+        .bind(input.value)
+        .bind(input.action)
         // 非 tag 动作统一落库为空串：避免残留上一次编辑时填的标签名
-        .bind(if action == "tag" { action_arg } else { "" })
-        .bind(enabled as i32)
-        .bind(priority)
+        .bind(input.effective_action_arg())
+        .bind(input.enabled as i32)
+        .bind(input.priority)
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -5609,31 +5660,22 @@ impl FilterRule {
     pub async fn update(
         pool: &SqlitePool,
         id: i64,
-        name: &str,
-        scope: &str,
-        scope_id: i64,
-        field: &str,
-        op: &str,
-        value: &str,
-        action: &str,
-        action_arg: &str,
-        enabled: bool,
-        priority: i64,
+        input: FilterRuleInput<'_>,
     ) -> Result<(), String> {
         sqlx::query(
             "UPDATE filters SET name = ?, scope = ?, scope_id = ?, field = ?, op = ?, \
              value = ?, action = ?, action_arg = ?, enabled = ?, priority = ? WHERE id = ?",
         )
-        .bind(name)
-        .bind(scope)
-        .bind(scope_id)
-        .bind(field)
-        .bind(op)
-        .bind(value)
-        .bind(action)
-        .bind(if action == "tag" { action_arg } else { "" })
-        .bind(enabled as i32)
-        .bind(priority)
+        .bind(input.name)
+        .bind(input.scope)
+        .bind(input.scope_id)
+        .bind(input.field)
+        .bind(input.op)
+        .bind(input.value)
+        .bind(input.action)
+        .bind(input.effective_action_arg())
+        .bind(input.enabled as i32)
+        .bind(input.priority)
         .bind(id)
         .execute(pool)
         .await
@@ -8031,7 +8073,19 @@ mod tests {
         let id = Tag::create(&pool, "AI", "").await.expect("创建失败");
         Tag::set_for_article(&pool, art, &[id]).await.expect("打标失败");
         let rule = FilterRule::create(
-            &pool, "规则", "all", 0, "title", "contains", "x", "tag", "AI", true, 0,
+            &pool,
+            FilterRuleInput {
+                name: "规则",
+                scope: "all",
+                scope_id: 0,
+                field: "title",
+                op: "contains",
+                value: "x",
+                action: "tag",
+                action_arg: "AI",
+                enabled: true,
+                priority: 0,
+            },
         )
         .await
         .expect("建规则失败");
@@ -8060,7 +8114,19 @@ mod tests {
         let pool = setup_digest().await;
         let id = Tag::create(&pool, "旧名", "").await.expect("创建失败");
         let rule = FilterRule::create(
-            &pool, "规则", "all", 0, "title", "contains", "x", "tag", "旧名", true, 0,
+            &pool,
+            FilterRuleInput {
+                name: "规则",
+                scope: "all",
+                scope_id: 0,
+                field: "title",
+                op: "contains",
+                value: "x",
+                action: "tag",
+                action_arg: "旧名",
+                enabled: true,
+                priority: 0,
+            },
         )
         .await
         .expect("建规则失败");
@@ -8145,7 +8211,7 @@ mod tests {
         let other = insert_scored_article(&pool, "无标签", "摘要", 0).await;
         Tag::set_for_article(&pool, tagged, &[tag]).await.expect("打标失败");
 
-        let list = Article::list_by_feed(&pool, None, Some(tag), None, None, ArticleSort::Latest, 50, 0, None)
+        let list = Article::list_by_feed(&pool, ArticleListQuery { tag_id: Some(tag), ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
             .await
             .expect("列表查询失败");
         assert_eq!(list.len(), 1, "只应返回带该标签的文章");
@@ -8182,7 +8248,7 @@ mod tests {
         let now = Article::toggle_bookmark(&pool, marked).await.expect("收藏失败");
         assert!(now, "切换后应处于已收藏状态");
 
-        let only = Article::list_by_feed(&pool, None, None, Some(true), None, ArticleSort::Latest, 50, 0, None)
+        let only = Article::list_by_feed(&pool, ArticleListQuery { bookmarked: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
             .await
             .expect("书签查询失败");
         assert_eq!(only.len(), 1, "书签范围只应返回 1 篇");
@@ -8193,7 +8259,7 @@ mod tests {
         // 这里刻意断言 `Some(false)` 也返回全部——若有人日后把 false 译成
         // `is_bookmarked = 0`，本断言会立刻失败，从而挡住这次语义分叉。
         for flag in [None, Some(false)] {
-            let all = Article::list_by_feed(&pool, None, None, flag, None, ArticleSort::Latest, 50, 0, None)
+            let all = Article::list_by_feed(&pool, ArticleListQuery { bookmarked: flag, ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
                 .await
                 .expect("全量查询失败");
             assert_eq!(all.len(), 3, "flag={:?} 时不应过滤书签", flag);
@@ -8220,21 +8286,27 @@ mod tests {
             .expect("设置跳过失败");
 
         // 'like'：只返回被喜欢的 1 篇
-        let only_liked = Article::list_by_feed(&pool, None, None, None, None, ArticleSort::Latest, 50, 0, Some("like"))
+        let only_liked = Article::list_by_feed(&pool, ArticleListQuery {
+            user_preference: Some("like"),
+            ..ArticleListQuery::new(ArticleSort::Latest, 50, 0)
+        })
             .await
             .expect("like 查询失败");
         assert_eq!(only_liked.len(), 1, "like 范围只应返回 1 篇");
         assert_eq!(only_liked[0].id, liked);
 
         // 'skip'：只返回被跳过的 1 篇（对称语义；未标记篇不得混入）
-        let only_skipped = Article::list_by_feed(&pool, None, None, None, None, ArticleSort::Latest, 50, 0, Some("skip"))
+        let only_skipped = Article::list_by_feed(&pool, ArticleListQuery {
+            user_preference: Some("skip"),
+            ..ArticleListQuery::new(ArticleSort::Latest, 50, 0)
+        })
             .await
             .expect("skip 查询失败");
         assert_eq!(only_skipped.len(), 1, "skip 范围只应返回 1 篇");
         assert_eq!(only_skipped[0].id, skipped, "未标记与被喜欢的文章不得出现在 skip 范围");
 
         // None（不过滤）：3 篇全部返回
-        let all = Article::list_by_feed(&pool, None, None, None, None, ArticleSort::Latest, 50, 0, None)
+        let all = Article::list_by_feed(&pool, ArticleListQuery::new(ArticleSort::Latest, 50, 0))
             .await
             .expect("全量查询失败");
         assert_eq!(all.len(), 3, "未指定偏好不应过滤任何文章");
@@ -8243,12 +8315,15 @@ mod tests {
         Article::set_user_preference(&pool, skipped, "")
             .await
             .expect("取消标记失败");
-        let after_clear = Article::list_by_feed(&pool, None, None, None, None, ArticleSort::Latest, 50, 0, Some("skip"))
+        let after_clear = Article::list_by_feed(&pool, ArticleListQuery {
+            user_preference: Some("skip"),
+            ..ArticleListQuery::new(ArticleSort::Latest, 50, 0)
+        })
             .await
             .expect("取消后查询失败");
         assert!(after_clear.is_empty(), "取消标记后 skip 范围应为空");
         // 全量仍在（未标记不等于消失）
-        let still = Article::list_by_feed(&pool, None, None, None, None, ArticleSort::Latest, 50, 0, None)
+        let still = Article::list_by_feed(&pool, ArticleListQuery::new(ArticleSort::Latest, 50, 0))
             .await
             .expect("全量查询失败");
         assert_eq!(still.len(), 3);
@@ -8269,18 +8344,18 @@ mod tests {
         Article::toggle_bookmark(&pool, hit).await.expect("收藏失败");
         Article::toggle_bookmark(&pool, bm_only).await.expect("收藏失败");
 
-        let both = Article::list_by_feed(&pool, None, Some(tag), Some(true), None, ArticleSort::Latest, 50, 0, None)
+        let both = Article::list_by_feed(&pool, ArticleListQuery { tag_id: Some(tag), bookmarked: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
             .await
             .expect("组合查询失败");
         assert_eq!(both.len(), 1, "两个范围应取交集（AND）");
         assert_eq!(both[0].id, hit);
 
         // limit 作用在过滤之后：书签共 2 篇，取第 1 页 1 条后应仍有下一页
-        let page1 = Article::list_by_feed(&pool, None, None, Some(true), None, ArticleSort::Latest, 1, 0, None)
+        let page1 = Article::list_by_feed(&pool, ArticleListQuery { bookmarked: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 1, 0) })
             .await
             .expect("分页查询失败");
         assert_eq!(page1.len(), 1, "每页 1 条");
-        let page2 = Article::list_by_feed(&pool, None, None, Some(true), None, ArticleSort::Latest, 1, 1, None)
+        let page2 = Article::list_by_feed(&pool, ArticleListQuery { bookmarked: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 1, 1) })
             .await
             .expect("分页查询失败");
         assert_eq!(page2.len(), 1, "第 2 页应还有 1 条（证明 limit 在过滤之后）");
@@ -8297,7 +8372,7 @@ mod tests {
         Article::set_read(&pool, read, true).await.expect("标记已读失败");
 
         let only =
-            Article::list_by_feed(&pool, None, None, None, Some(true), ArticleSort::Latest, 50, 0, None)
+            Article::list_by_feed(&pool, ArticleListQuery { unread: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
                 .await
                 .expect("未读查询失败");
         assert_eq!(only.len(), 2, "未读范围只应返回 2 篇");
@@ -8312,7 +8387,7 @@ mod tests {
         // 若有人日后把 false 译成 `is_read = 1`，本断言会立刻失败，挡住这次语义分叉。
         for flag in [None, Some(false)] {
             let all =
-                Article::list_by_feed(&pool, None, None, None, flag, ArticleSort::Latest, 50, 0, None)
+                Article::list_by_feed(&pool, ArticleListQuery { unread: flag, ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
                     .await
                     .expect("全量查询失败");
             assert_eq!(all.len(), 3, "flag={:?} 时不应过滤未读", flag);
@@ -8338,7 +8413,7 @@ mod tests {
             .expect("标记已读失败");
 
         let both =
-            Article::list_by_feed(&pool, None, Some(tag), None, Some(true), ArticleSort::Latest, 50, 0, None)
+            Article::list_by_feed(&pool, ArticleListQuery { tag_id: Some(tag), unread: Some(true), ..ArticleListQuery::new(ArticleSort::Latest, 50, 0) })
                 .await
                 .expect("组合查询失败");
         assert_eq!(both.len(), 1, "未读 ∩ 标签 应只有 1 篇");
