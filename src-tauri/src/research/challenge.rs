@@ -63,6 +63,12 @@ pub struct EvidenceBrief {
     pub note: String,
     /// 来源档：announcement / kol / report / repost / local / 空串
     pub grade: String,
+    /// 证据性质：company_claim / third_party / inference / 空串（未判定）
+    ///
+    /// 与 `grade` 正交：档位答「来源有多一手」，这一列答「这句话是不是当事人自己说的」。
+    /// 渲染进提示词是为了让质疑席能区分「公司这么说过」和「事实如此」——
+    /// 不渲染，这一列就只是个装饰字段。
+    pub claim_kind: String,
     /// 来源名（媒体 / 作者）
     pub source_name: String,
 }
@@ -244,7 +250,7 @@ pub async fn material(pool: &SqlitePool, thesis_id: i64) -> Result<ChallengeMate
 
     let evidence_rows = sqlx::query(
         r#"SELECT e.id, e.kind, e.ref_id, e.stance, e.note,
-                  e.snapshot_text,
+                  e.claim_kind, e.snapshot_text,
                   COALESCE(ag.grade, '') AS grade,
                   COALESCE(s.source_name, '') AS source_name
            FROM thesis_evidence e
@@ -274,6 +280,7 @@ pub async fn material(pool: &SqlitePool, thesis_id: i64) -> Result<ChallengeMate
             text: one_line(&text, EVIDENCE_CLIP),
             note: one_line(&row.get::<String, _>("note"), 120),
             grade: row.get("grade"),
+            claim_kind: row.get("claim_kind"),
             source_name: row.get("source_name"),
         };
         match row.get::<String, _>("stance").as_str() {
@@ -404,6 +411,19 @@ pub async fn material(pool: &SqlitePool, thesis_id: i64) -> Result<ChallengeMate
     })
 }
 
+/// 证据性质在提示词里的说法
+///
+/// 空值写「未判定」而不是省略：省略会让模型以为"这条没有性质问题"，
+/// 而实际上只是用户没标——两者在质疑时该有的警惕不一样。
+fn claim_label(claim_kind: &str) -> &'static str {
+    match claim_kind {
+        "company_claim" => "公司自己说的",
+        "third_party" => "独立第三方",
+        "inference" => "用户自己推的",
+        _ => "未判定",
+    }
+}
+
 pub(crate) fn render_material(m: &ChallengeMaterial) -> String {
     let mut s = String::new();
     s.push_str("## 待审查的判断\n");
@@ -426,8 +446,9 @@ pub(crate) fn render_material(m: &ChallengeMaterial) -> String {
     }
     for e in &m.support {
         s.push_str(&format!(
-            "- 证据#{}｜档位 {}｜来源 {}｜{}\n",
+            "- 证据#{}｜性质 {}｜档位 {}｜来源 {}｜{}\n",
             e.id,
+            claim_label(&e.claim_kind),
             if e.grade.is_empty() { "未判定" } else { &e.grade },
             if e.source_name.is_empty() { "未知" } else { &e.source_name },
             e.text
@@ -439,7 +460,12 @@ pub(crate) fn render_material(m: &ChallengeMaterial) -> String {
         s.push_str("（一条反证都没有——这通常说明收集时只看了支持面）\n");
     }
     for e in m.oppose.iter().chain(m.mixed.iter()) {
-        s.push_str(&format!("- 证据#{}｜{}\n", e.id, e.text));
+        s.push_str(&format!(
+            "- 证据#{}｜性质 {}｜{}\n",
+            e.id,
+            claim_label(&e.claim_kind),
+            e.text
+        ));
     }
 
     s.push_str("\n## 该标的近期事件\n");
@@ -507,6 +533,7 @@ fn build_prompt(m: &ChallengeMaterial) -> String {
 3. 只回答"如果判断错了，最可能因为什么"。不要评估股价、不要给买卖或加减仓建议、不要预测涨跌，也不要写"建议关注风险"这类空话。
 4. 素材不足以支撑某一类时，那一类照常输出，title 写"素材不足以下判断"，detail 说明还缺什么材料。
 5. detail 里不要重复 title。
+6. 性质标为「公司自己说的」的材料，只证明**公司这么说过**，不证明事实如此——把它当事实用就是一类错误，写进 caliber 或 counter-example 时要点明。性质为「未判定」的不要假定它是独立证据。
 "#,
     );
     s

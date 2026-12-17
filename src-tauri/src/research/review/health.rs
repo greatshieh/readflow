@@ -1,4 +1,4 @@
-//! 论点健康度判定（H1–H6）
+//! 论点健康度判定（H1–H7）
 //!
 //! # 为什么是纯函数
 //! 判定全部在 Rust 里做，SQL 只负责把"天数"和"计数"算成整数。这样边界值单测可以
@@ -36,13 +36,15 @@ pub struct HealthMetrics {
     pub event_count_30d: i64,
     /// 变更记录条数（含"建立论点"那一条）
     pub revision_count: i64,
+    /// 有没有写判据（`thesis_falsifiers` 有行）
+    pub has_falsifier: bool,
 }
 
 /// 一条命中的健康规则
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthHit {
-    /// 规则编号 "H1".."H6"
+    /// 规则编号 "H1".."H7"
     pub rule: String,
     /// 严重级 high / mid / low
     pub severity: String,
@@ -220,12 +222,37 @@ pub fn h6(m: &HealthMetrics) -> Option<HealthHit> {
     }
 }
 
-/// 判定 H1–H6
+/// H7：已有结论，但没写判据
+///
+/// `status ∈ {confirmed, refuted} && !has_falsifier`。
+///
+/// 判据回答的是「当初凭什么说这条会错」。结论已经下了却没写判据，
+/// 半年后无从复盘——它也进不了校准分母（见 [`crate::research::calibration`]）。
+/// 这不是"结构有偏"，是"结论不可复盘"，所以单独一条规则。
+///
+/// 严重级给 `high`：提醒链路按 severity 挑要推的卡片（`remind::has_high_hit`），
+/// 而这条恰恰是"结论已经下了、现在不补就永远补不上"的那类。
+/// `active` 不命中——还没结论，谈不上不可复盘。
+pub fn h7(m: &HealthMetrics) -> Option<HealthHit> {
+    if (m.status == "confirmed" || m.status == "refuted") && !m.has_falsifier {
+        Some(hit(
+            "H7",
+            "high",
+            true,
+            "已经下了结论，却没写判据——补一句「什么情况下这条算错」，否则这次判断无从复盘"
+                .to_string(),
+        ))
+    } else {
+        None
+    }
+}
+
+/// 判定 H1–H7
 ///
 /// # 返回
-/// 命中的规则列表，顺序固定为 H1..H6（便于前端稳定排列与测试断言）
+/// 命中的规则列表，顺序固定为 H1..H7（便于前端稳定排列与测试断言）
 pub fn evaluate(m: &HealthMetrics) -> Vec<HealthHit> {
-    [h1(m), h2(m), h3(m), h4(m), h5(m), h6(m)]
+    [h1(m), h2(m), h3(m), h4(m), h5(m), h6(m), h7(m)]
         .into_iter()
         .flatten()
         .collect()
@@ -248,6 +275,7 @@ mod tests {
             last_evidence_days: Some(5),
             event_count_30d: 1,
             revision_count: 2,
+            has_falsifier: true,
         }
     }
 
@@ -408,6 +436,40 @@ mod tests {
         assert!(h6(&m).is_none(), "不满 90 天不报");
     }
 
+    // ─── H7：有结论但没判据
+
+    #[test]
+    fn h7_fires_only_when_concluded_without_falsifier() {
+        let mut m = base();
+        m.has_falsifier = false;
+
+        m.status = "confirmed".into();
+        assert_eq!(h7(&m).expect("已确认无判据该命中").rule, "H7");
+        m.status = "refuted".into();
+        assert!(h7(&m).is_some(), "已否定同样不可复盘");
+
+        // 还没结论：谈不上不可复盘，不该催
+        m.status = "active".into();
+        assert!(h7(&m).is_none());
+        m.status = "archived".into();
+        assert!(h7(&m).is_none());
+
+        // 有判据：这条规则不该出现
+        m.status = "confirmed".into();
+        m.has_falsifier = true;
+        assert!(h7(&m).is_none());
+    }
+
+    #[test]
+    fn h7_is_pushed_unlike_h6() {
+        let mut m = base();
+        m.status = "confirmed".into();
+        m.has_falsifier = false;
+        let hit = h7(&m).expect("该命中");
+        assert_eq!(hit.severity, "high", "提醒链路按 severity 挑卡片，要推就得是 high");
+        assert!(hit.push);
+    }
+
     // ─── 组合与排序
 
     #[test]
@@ -420,7 +482,7 @@ mod tests {
         m.age_days = 30;
         let hits = evaluate(&m);
         let rules: Vec<&str> = hits.iter().map(|h| h.rule.as_str()).collect();
-        assert_eq!(rules, vec!["H1", "H3"], "顺序固定 H1..H6，前端据此稳定排列");
+        assert_eq!(rules, vec!["H1", "H3"], "顺序固定 H1..H7，前端据此稳定排列");
     }
 
     #[test]

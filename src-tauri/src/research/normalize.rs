@@ -85,6 +85,23 @@ impl EntityIndex {
         self.by_key.get(&key).map(|idx| &self.entities[*idx])
     }
 
+    /// 这个名字在索引里**已经存在**吗（不建库、不改状态，纯查询）
+    ///
+    /// 抽取链路用它做风险分流：未命中的名字意味着这次抽取会凭空造出一个新实体，
+    /// 而新实体一旦落库，实体图谱 / 覆盖清单 / 论点标的全部受牵连。
+    /// 所以这类事件要先进审核包，而不是直接入库。
+    ///
+    /// 与 [`Self::get`] 分开是因为调用方只需要"有没有"，不需要把整行 `Entity` 拉出来；
+    /// 刻意不做成 `pub fn get` 是为了不把内部实体行暴露给抽取分流这一处。
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// 取出这个名字对应的实体行（风险分流要拿 `id` 比覆盖清单、要拿 `name` 写理由）
+    pub(crate) fn lookup(&self, name: &str) -> Option<&Entity> {
+        self.get(name)
+    }
+
     fn push(&mut self, entity: Entity) {
         let idx = self.entities.len();
         register(&mut self.by_key, &entity.name, idx);

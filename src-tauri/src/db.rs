@@ -3280,6 +3280,12 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             kind TEXT NOT NULL,                    -- event / highlight / article
             ref_id INTEGER NOT NULL,
             stance TEXT NOT NULL,                  -- support / oppose / mixed
+            -- 证据性质：这句话是谁说的。company_claim 当事人自己说 / third_party 独立第三方 /
+            -- inference 我自己推的 / 空 = 未判定。
+            -- 与 `article_grades` 的来源档正交：档位回答「来源有多一手」，
+            -- 这一列回答「这句话是不是当事人自己说的」——一条大V转述的公司口径
+            -- 与一条独立实测在库里不该等价。空值不等于最低档。
+            claim_kind TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '',         -- 我为什么认/不认它
             snapshot_text TEXT NOT NULL DEFAULT '',-- 快照正文：源被删后仍可读（长期可用性的底线）
             snapshot_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -3350,6 +3356,9 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             thesis_id INTEGER NOT NULL,
             model TEXT NOT NULL DEFAULT '',
+            -- 质疑席用的模型名。加列之前存的历史行读出来是 NULL，history() 用
+            -- COALESCE 兜成空串——空串表示"这条记录早于跨模型改造"，不是"同模型"。
+            challenger_model TEXT NOT NULL DEFAULT '',
             legs_left INTEGER NOT NULL DEFAULT 0,
             legs_total INTEGER NOT NULL DEFAULT 0,
             verdict TEXT NOT NULL DEFAULT '',
@@ -3409,6 +3418,59 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     )
     .execute(pool)
     .await?;
+
+    // ─── 抽取审核包（2026-12-16）
+    //
+    // 批量抽取是 cron 在后台跑的，用户不在场。抽出的事件直接进 `research_events`、
+    // 新建的实体直接进 `entities`、别名直接合并进已有实体——之后用户看到的每一个
+    // 数字、每一条时间线、每一份报告，都建立在这批没人看过的中间产物上。
+    //
+    // 与 `local.rs` 的预览机制是同一件事的两个入口：那边是用户主动点「预览」，
+    // 这边是后台任务自动跑。所以**不能复用那边的内存 stash**——那是
+    // `OnceLock<Mutex<HashMap>>` + 30 分钟 TTL，cron 跑完到用户第二天开机之间
+    // 隔着一次重启，内存 stash 必然丢。审核包必须活过一次重启，所以落表。
+    //
+    // ⚠️ 刻意**不给 `articles` 加列**（比如 `extract_staged_at`）：
+    //    去重靠候选查询里的 `NOT EXISTS (SELECT 1 FROM extract_staging …)` 就够了，
+    //    加列要手工 ALTER，且多一份"文章状态"与"暂存行状态"两处真相。
+    //    代价是候选查询多一个子查询——批量抽取本来就整批读一次，可接受。
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS extract_staging (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL,
+            -- 一次批量任务一个键，界面按它分组（"这批抽了什么"）
+            batch_key TEXT NOT NULL,
+            -- ExtractedEvent 的 JSON 原文。整条存而不拆列：它只在批准那一刻
+            -- 反序列化一次，拆列要维护 schema 又要写双向转换，收益为零。
+            payload TEXT NOT NULL,
+            -- 风险类别：new_entity / covered_entity / strong_sentiment / metric_no_period
+            risk_kind TEXT NOT NULL,
+            -- 给人看的理由（候选实体名 / 覆盖档位 / 情感值 / 缺期间的指标名）
+            risk_detail TEXT NOT NULL DEFAULT '',
+            -- pending 待审 / accepted 已批准 / rejected 已拒绝 / expired 过期未处置
+            status TEXT NOT NULL DEFAULT 'pending',
+            model TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            decided_at DATETIME,
+            FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )"#,
+    )
+    .execute(pool)
+    .await?;
+    // 候选查询按 article_id 反查（防重抽），界面按状态列
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_staging_article ON extract_staging(article_id, status)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_staging_status ON extract_staging(status, created_at DESC)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_staging_batch ON extract_staging(batch_key)")
+        .execute(pool)
+        .await?;
 
     // ─── 周复盘（阶段二）
     //

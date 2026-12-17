@@ -191,6 +191,15 @@
               其中 {{ debate.challenger.untraced }} 条质疑的出处没能在素材里核对上。
             </template>
           </p>
+          <!-- 同模型必须说清楚：质疑席和立论席是同一个模型时，它的"不同意"更容易
+               顺着立论的框架走。静默不提示等于让用户以为跨模型评审在起作用。 -->
+          <p v-if="debate.sameModel" class="td-debate-same">
+            质疑者与立论者用的是同一个模型（{{ debate.model }}）。同一个模型的偏好一致，
+            质疑更容易顺着立论的框架走——在「设置 → AI」里配一个质疑模型可以让它更独立。
+          </p>
+          <p v-else class="td-debate-cross">
+            立论与裁决：{{ debate.model }} · 质疑：{{ debate.challengerModel }}
+          </p>
           <p v-if="debatePrev" class="td-debate-prev">
             上次（{{ (debatePrev.createdAt || '').slice(0, 10) }}）：
             {{ debatePrev.legsLeft }}/{{ debatePrev.legsTotal }} 条站着
@@ -198,6 +207,12 @@
               → 这次 {{ debate.judge.legsLeft }}/{{ debate.judge.legsTotal }}
             </template>
             <template v-else>→ 这次没有变化</template>
+            <!-- 模型换过时对比就不可比了：剩几条腿变了可能只是因为换了模型，
+                 不是判断变好或变坏。不标出来用户会读成"我的判断在进步"。 -->
+            <span v-if="debatePrev.challengerModel !== debate.challengerModel" class="td-debate-modelchg">
+              （质疑模型由 {{ debatePrev.challengerModel || '未记录' }} 换成
+              {{ debate.challengerModel }}，这次对比不代表判断变好或变坏）
+            </span>
           </p>
 
           <ul class="td-debate-legs">
@@ -290,6 +305,22 @@
               <div v-if="ev.note" class="td-ev-note">我的备注：{{ ev.note }}</div>
               <div class="td-ev-foot">
                 <span class="td-ev-kind">{{ KIND_LABEL[ev.kind] }}</span>
+                <span class="dot-sep">·</span>
+                <!-- 性质就地改：重新挂同一条来源会就地更新，不新增行。
+                     留「未判定」是合法状态，不催用户选——判断"这句话是谁说的"
+                     本身就需要材料。 -->
+                <select
+                  class="td-ev-claim"
+                  :class="{ 'is-set': ev.claimKind !== '' }"
+                  :value="ev.claimKind"
+                  :aria-label="`证据性质：${CLAIM_KIND_LABEL[ev.claimKind]}`"
+                  title="这句话是谁说的：公司自己说的只证明公司这么说过"
+                  @change="onClaimChange(ev, $event)"
+                >
+                  <option v-for="o in CLAIM_KIND_OPTIONS" :key="o.value" :value="o.value">
+                    {{ o.label }}
+                  </option>
+                </select>
                 <template v-if="ev.articleId !== null">
                   <span class="dot-sep">·</span>
                   <button class="td-ev-open" type="button" @click="openArticle(ev.articleId)">
@@ -390,6 +421,10 @@ import {
   useThesesStore,
   KIND_LABEL,
   STATUS_META,
+  CLAIM_KIND_LABEL,
+  CLAIM_KIND_OPTIONS,
+  type Evidence,
+  type EvidenceClaimKind,
   type EvidenceStance,
   type Revision,
   type ThesisStatus,
@@ -491,6 +526,10 @@ interface DebateAttack {
 interface DebateReport {
   thesisId: number
   model: string
+  /** 质疑席实际用的模型名（未配置第二模型时与 model 相同） */
+  challengerModel: string
+  /** 质疑席与立论席是否同模型——true 时界面必须提示，不能静默 */
+  sameModel: boolean
   proponent: { text: string; assumptions: KeyAssumption[] }
   challenger: {
     attacks: DebateAttack[]
@@ -513,6 +552,8 @@ interface DebateReport {
 interface DebateHistoryItem {
   id: number
   model: string
+  /** 质疑席模型名；空串表示这条记录早于跨模型改造 */
+  challengerModel: string
   legsLeft: number
   legsTotal: number
   verdict: string
@@ -744,12 +785,25 @@ async function removeEvidence(id: number) {
   await store.removeEvidence(id)
 }
 
+/**
+ * 改一条已挂证据的性质
+ *
+ * 走独立的轻量入口而不是「重新挂同一条来源」：源可能已被保留策略清理，
+ * 那时重新挂载会报错，而改一个标记不该依赖源还在。
+ */
+async function onClaimChange(ev: Evidence, e: Event) {
+  const claimKind = (e.target as HTMLSelectElement).value as EvidenceClaimKind
+  if (claimKind === ev.claimKind) return
+  await store.setClaimKind(ev.id, claimKind)
+}
+
 async function attachTimeline(refId: number, stance: EvidenceStance) {
   await store.addEvidence({
     thesisId: props.thesisId,
     kind: 'event',
     refId,
     stance,
+    // 不传性质：这次没提就不写，挂在下面的证据行里再标也一样
   })
 }
 
@@ -1117,6 +1171,26 @@ onMounted(() => {
 .td-ev-kind {
   flex-shrink: 0;
 }
+/* 性质选择器：默认「未判定」用三级灰，标了才用正文色——
+   没标是常态，不该在每条证据底下都亮一个控件。 */
+.td-ev-claim {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  max-width: 9em;
+}
+.td-ev-claim.is-set {
+  color: var(--text-secondary);
+}
+.td-ev-claim:hover,
+.td-ev-claim:focus-visible {
+  color: var(--text-primary);
+}
 .td-ev-open {
   border: none;
   background: none;
@@ -1316,6 +1390,30 @@ onMounted(() => {
   margin: 0;
   font-size: var(--fs-modal-meta);
   color: var(--text-tertiary);
+}
+
+/* 同模型提示：这是"功能没完全生效"的告知，不是错误，所以用提示色不用错误色 */
+.td-debate-same {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-body);
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  border-left: 2px solid var(--panel-border);
+  background: var(--surface-muted);
+}
+
+/* 跨模型时的一行模型署名：确认配置生效了 */
+.td-debate-cross {
+  margin: 0;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.td-debate-modelchg {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
 }
 
 .td-debate-legs {

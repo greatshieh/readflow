@@ -25,6 +25,7 @@
 //! - [`debate`]：三席审查——立论 / 质疑 / 裁决，三次串行且信息不对称
 //! - [`conflicts`]：数字冲突——同一指标两个来源说得不一样
 //! - [`watch`]：待跟踪备忘录——还没有判断、但到时候要看一眼的事
+//! - [`staging`]：抽取审核包——后台批量抽取的产物先进这里，人看过再入库
 //!
 //! 本模块同时承载自动化任务的统一执行器（[`run_task_once`]）：
 //! cron 调度与手动触发共用同一条执行路径，运行结果统一回写任务行。
@@ -42,6 +43,7 @@ pub mod period;
 pub mod report;
 pub mod review;
 pub mod search;
+pub mod staging;
 pub mod thesis;
 pub mod verify;
 pub mod watch;
@@ -233,15 +235,27 @@ async fn run_batch_task(pool: &sqlx::SqlitePool, task: &AutomationTask) -> TaskO
         }
     };
 
+    // 顺带清理超期未处置的待审事件：批量任务是唯一的定时入口，
+    // 挂在这里过期才有人管。清理只标记不入库，失败只记日志不挡本轮抽取。
+    if let Err(e) = staging::expire_stale(pool).await {
+        eprintln!("[research] 清理超期待审事件失败: {e}");
+    }
+
     match extract::extract_batch(pool, &provider, min_score, batch_limit).await {
-        Ok((processed, events, all_events)) => {
+        Ok((processed, events, staged, all_events)) => {
             // 事件预警（P0-D 强情感 + P1-F 实体规则）：把本批命中的事件推系统通知。
             // 两条预警共用三重门 + 子开关 + 进程内限频，内部各自按门槛筛选，
-            // 直接调用即可，无需在此判断。
+            // 直接调用即可，无需在此判断。进审核包的事件不在 `all_events` 里，
+            // 所以不会为没审过的材料推预警。
             crate::notify::send_event_alert(pool, &all_events).await;
             crate::notify::send_rule_alerts(pool, &all_events).await;
+            let staged_note = if staged > 0 {
+                format!("，另有 {staged} 条进审核包待审")
+            } else {
+                String::new()
+            };
             TaskOutcome::Success(format!(
-                "处理 {} 篇文章，新增 {} 条事件（阈值 {}，模型 {}）",
+                "处理 {} 篇文章，新增 {} 条事件{staged_note}（阈值 {}，模型 {}）",
                 processed, events, min_score, provider.model
             ))
         }

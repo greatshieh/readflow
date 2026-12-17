@@ -125,12 +125,17 @@ export interface DriftItem {
  * 口径（后端 `research::calibration` 写死，前端不要自己重算）：
  * 判据 `verified` = 原判断错，`refuted` = 原判断对；已有最终结论（confirmed /
  * refuted）时以结论为准；`active` 一律记为未判定。
+ *
+ * 「有结论但没写判据」的判断既不算对也不算错，单列在 `noFalsifier`：
+ * 它答不出「当初凭什么说这条会错」，掺进分母等于往曲线里加一批无法复盘的样本。
  */
 export interface Calibration {
   decided: number
   correct: number
   wrong: number
   undecided: number
+  /** 有结论但没写判据的条数：不进对/错分母，也不给比率 */
+  noFalsifier: number
   accuracy: number | null
   /** 已判定不足 minSample 条时必为 true，界面必须显示提示 */
   sampleWarning: boolean

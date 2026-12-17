@@ -416,6 +416,12 @@ pub fn run() {
             // 研究事件提取命令
             research_extract_article,
             research_extract_batch,
+            // 抽取审核包
+            staging_list,
+            staging_pending_count,
+            staging_accept,
+            staging_reject,
+            staging_expire,
             // 自定义事件类型命令（预设领域 + 自定义类型，构成"生效事件类型枚举"）
             list_custom_event_types,
             add_custom_event_type,
@@ -462,6 +468,7 @@ pub fn run() {
             thesis_delete,
             thesis_add_evidence,
             thesis_remove_evidence,
+            thesis_evidence_claim_kind,
             thesis_evidence_of,
             // 周复盘（阶段二）
             thesis_falsifier_save,
@@ -3411,6 +3418,59 @@ async fn research_extract_batch() -> Result<String, String> {
     research::run_task_once(&pool, &task).await
 }
 
+// ─── 抽取审核包命令
+//
+// 后台批量抽取命中的高风险事件先进 `extract_staging`，人看过再入库。
+// 三个出口（批准 / 拒绝 / 过期）都会置 `ai_extracted_at`，否则同一篇文章
+// 每轮 cron 都会重新进一次审核包。
+
+/// 列出待审事件（默认只列 `pending`）
+#[tauri::command]
+async fn staging_list(
+    status: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<research::staging::StagedItem>, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::staging::list(&pool, status.as_deref(), limit).await
+}
+
+/// 待审条数（工作台角标用）
+#[tauri::command]
+async fn staging_pending_count() -> Result<i64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::staging::pending_count(&pool).await
+}
+
+/// 批准若干条待审事件：走与批量抽取同一条归一化路径入库
+///
+/// `provider_id` 用于归一化阶段解析未知实体名（"这个名字是不是某个已有实体的另一种写法"）。
+/// 缺省用主提供商 `agnes`——与手动单篇提取同一口径；给不出可用配置时降级为
+/// "按新实体处理"，不会失败，但批准一条"新标的"事件时可能造出重复实体。
+#[tauri::command]
+async fn staging_accept(
+    ids: Vec<i64>,
+    provider_id: Option<String>,
+) -> Result<u64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    let provider_id = provider_id.unwrap_or_else(|| "agnes".to_string());
+    let provider = ai::load_provider(&pool, &provider_id).await.ok();
+    research::staging::accept(&pool, &ids, provider.as_ref()).await
+}
+
+/// 拒绝若干条：业务表零变化，但会置 `ai_extracted_at`
+#[tauri::command]
+async fn staging_reject(ids: Vec<i64>) -> Result<u64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::staging::reject(&pool, &ids).await
+}
+
+/// 清理超期未处置的待审事件（不自动入库，只标记）
+#[tauri::command]
+async fn staging_expire() -> Result<u64, String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::staging::expire_stale(&pool).await
+}
+
 // ─── 本机资料命令
 
 /// 把一篇笔记纳入研究时间线（物化成影子文章）
@@ -3738,6 +3798,18 @@ async fn thesis_remove_evidence(evidence_id: i64) -> Result<(), String> {
     research::thesis::remove_evidence(&pool, evidence_id).await
 }
 
+/// 只改一条证据的性质（这句话是谁说的）
+///
+/// 独立于挂载入口：源被清理后重新挂载会失败，而改标记不该依赖源还在。
+#[tauri::command]
+async fn thesis_evidence_claim_kind(
+    evidence_id: i64,
+    claim_kind: String,
+) -> Result<(), String> {
+    let pool = db_pool().await.map_err(|e| e.to_string())?;
+    research::thesis::set_claim_kind(&pool, evidence_id, &claim_kind).await
+}
+
 /// 反查某条来源被挂到了哪些论点（阅读时判断"这条我评过没有"）
 ///
 /// 返回 `[thesis_id, stance]` 二元组列表。
@@ -3824,6 +3896,9 @@ async fn thesis_challenge(
 /// 三次模型调用，不写业务表（记录进 `thesis_debates` 旁路表）。
 /// 任一席失败即整体失败，不返回半成品——只有裁决没有立论的结果
 /// 会被用户误读成"已经审过了"。
+///
+/// 质疑席用设置里的第二模型（`ai_challenger_*`），未配置时回退主模型。
+/// 回退时 `same_model = true` 一路带到界面：静默降级会让用户以为跨模型评审在起作用。
 #[tauri::command]
 async fn thesis_debate(
     thesis_id: i64,
@@ -3833,7 +3908,10 @@ async fn thesis_debate(
     let provider = ai::load_provider(&pool, &provider_id)
         .await
         .map_err(|_| format!("AI 提供商「{}」未配置完整，请在「设置 → AI」中补齐 URL / Key / 模型", provider_id))?;
-    research::debate::run(&pool, &provider, thesis_id).await
+    // 第二模型是可选的：读库失败要报错（数据库问题不能伪装成"没配置"），
+    // 三项任一为空则返回 None（那是用户的选择，不是故障）
+    let challenger = ai::load_optional_provider(&pool, "challenger").await?;
+    research::debate::run(&pool, &provider, challenger.as_ref(), thesis_id).await
 }
 
 /// 历史审查记录：用于对比"上次剩几条腿、这次剩几条"

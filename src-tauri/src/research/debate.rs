@@ -165,8 +165,18 @@ pub struct Judgement {
 pub struct DebateReport {
     /// 论点 ID
     pub thesis_id: i64,
-    /// 模型名
+    /// 模型名（立论席与裁决席）
     pub model: String,
+    /// 质疑席实际用的模型名
+    ///
+    /// 未配置第二模型时与 `model` 相同。单独存一列是为了事后能回答
+    /// 「换模型之后剩几条腿」——不记就只能靠记忆比对。
+    pub challenger_model: String,
+    /// 质疑席是否与立论席同模型
+    ///
+    /// **不能静默降级**：未配置第二模型时回退到主模型，但这个标志必须一路带到界面。
+    /// 否则用户以为跨模型评审在起作用，而实际上质疑者与立论者是同一个模型的两种语气。
+    pub same_model: bool,
     /// 第一席
     pub proponent: Argument,
     /// 第二席
@@ -189,6 +199,8 @@ pub struct DebateHistoryItem {
     pub id: i64,
     /// 模型名
     pub model: String,
+    /// 质疑席模型名（空串表示这条记录是加这一列之前存的）
+    pub challenger_model: String,
     /// 还站着的假设条数
     pub legs_left: i64,
     /// 假设总数
@@ -672,9 +684,25 @@ fn verdict_line(j: &Judgement) -> String {
     format!("{} 条假设剩 {} 条站着", j.legs_total, j.legs_left)
 }
 
+/// 跑一次三席审查
+///
+/// `challenger` 是质疑席用的第二模型；`None` 表示未配置，回退到 `provider`。
+/// 回退是允许的（不是每个用户都有第二个 API key），但结果里的 `same_model`
+/// 必须如实置位，界面据此提示「质疑者与立论者是同一个模型」。
+///
+/// # 为什么只换质疑席
+/// 质疑席的职责就是不同意。同一个模型的偏好一致：立论者认定的关键假设，
+/// 换同一个模型去打断，天然更容易顺着它的框架走——这是结构性缺陷，不是调参能解决的。
+/// 裁决席不换：它看不到素材、输入最小，换模型收益小而成本翻倍，
+/// 且 `T_JUDGE` 的可复现性要在新模型上重新验证。
+///
+/// # 为什么配了第二模型就不许静默回退
+/// 第二模型配置存在但请求失败（401 / 超时）时直接报错，不回退主模型。
+/// 静默回退等于"配了但没生效"，而用户不会知道——比明确失败更糟。
 pub async fn run(
     pool: &SqlitePool,
     provider: &AIProvider,
+    challenger_provider: Option<&AIProvider>,
     thesis_id: i64,
 ) -> Result<DebateReport, String> {
     let m = material(pool, thesis_id).await?;
@@ -688,6 +716,8 @@ pub async fn run(
     }
 
     let allowed = allowed_refs(&m);
+    // 质疑席用哪个模型：配了就用配的，没配就用主模型
+    let challenger_p = challenger_provider.unwrap_or(provider);
 
     // 第一席：立论
     let raw_proponent =
@@ -696,8 +726,11 @@ pub async fn run(
     let proponent = parse_argument(&raw_proponent)?;
 
     // 第二席：质疑（看得见立论全文，看不见裁决）
+    //
+    // ⚠️ 这一席的失败不允许回退主模型重试：用户配了第二模型却悄悄用回主模型，
+    //    得到的是一份"看起来跨模型、实际同模型"的结果，比直接报错更难发现。
     let raw_challenger = chat_completion(
-        provider,
+        challenger_p,
         &build_cross_prompt(&m, &proponent),
         Some(T_CHALLENGER),
         "三席审查·质疑",
@@ -718,6 +751,8 @@ pub async fn run(
     let report = DebateReport {
         thesis_id,
         model: provider.model.clone(),
+        challenger_model: challenger_p.model.clone(),
+        same_model: challenger_provider.is_none(),
         proponent,
         challenger,
         judge,
@@ -733,15 +768,20 @@ pub async fn run(
 /// 落库
 ///
 /// 存整份 payload 而不拆列：三轮原文是给人看、也给下一次模型看的，
-/// 拆列后既要维护 schema 又要写反序列化，收益为零。可查询的只有三个对比字段。
+/// 拆列后既要维护 schema 又要写反序列化，收益为零。可查询的只有对比字段。
+///
+/// `challenger_model` 单独存一列而不是只靠 payload：它要参与
+/// 「换模型之后剩几条腿」的对比，而 payload 里的 JSON 没法在 SQL 里比。
 pub async fn save(pool: &SqlitePool, report: &DebateReport) -> Result<i64, String> {
     let payload = serde_json::to_string(report).map_err(|e| format!("序列化审查结果失败：{e}"))?;
     let res = sqlx::query(
-        "INSERT INTO thesis_debates (thesis_id, model, legs_left, legs_total, verdict, payload)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO thesis_debates
+           (thesis_id, model, challenger_model, legs_left, legs_total, verdict, payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(report.thesis_id)
     .bind(&report.model)
+    .bind(&report.challenger_model)
     .bind(report.judge.legs_left)
     .bind(report.judge.legs_total)
     .bind(verdict_line(&report.judge))
@@ -762,8 +802,11 @@ pub async fn history(
     limit: u32,
 ) -> Result<Vec<DebateHistoryItem>, String> {
     let limit = limit.clamp(1, 50) as i64;
+    // COALESCE 兜住旧库：加列之前存的历史行没有 challenger_model，
+    // 直接 get 会 panic 而不是返回空串——历史记录读不出来比少一个字段严重得多。
     let rows = sqlx::query(
-        "SELECT id, model, legs_left, legs_total, verdict, created_at
+        "SELECT id, model, COALESCE(challenger_model, '') AS challenger_model,
+                legs_left, legs_total, verdict, created_at
          FROM thesis_debates WHERE thesis_id = ?
          ORDER BY created_at DESC, id DESC LIMIT ?",
     )
@@ -778,6 +821,7 @@ pub async fn history(
         .map(|r| DebateHistoryItem {
             id: r.get("id"),
             model: r.get("model"),
+            challenger_model: r.get("challenger_model"),
             legs_left: r.get("legs_left"),
             legs_total: r.get("legs_total"),
             verdict: r.get("verdict"),
@@ -928,7 +972,9 @@ mod tests {
             model: "m".into(),
         };
         // 没有证据、没有事件：必须在调用模型之前就拒，否则是白花钱
-        let err = run(&pool, &provider, 1).await.expect_err("空素材必须报错");
+        let err = run(&pool, &provider, None, 1)
+            .await
+            .expect_err("空素材必须报错");
         assert!(err.contains("没有可辩的材料"), "实际：{err}");
     }
 
@@ -945,6 +991,8 @@ mod tests {
         let report = DebateReport {
             thesis_id: 1,
             model: "m".into(),
+            challenger_model: "c".into(),
+            same_model: false,
             proponent: Argument {
                 text: "储能出货高增".into(),
                 assumptions: sample_assumptions(),
@@ -975,5 +1023,28 @@ mod tests {
         assert_eq!(items[0].legs_left, 1);
         assert_eq!(items[0].legs_total, 2);
         assert!(items[0].verdict.contains("剩 1 条"));
+        // 质疑席模型要能读回来：它是"换模型后剩几条腿"对比的唯一依据
+        assert_eq!(items[0].challenger_model, "c");
+    }
+
+    /// 旧库的历史行没有 `challenger_model` 列的值，读出来必须是空串而不是 panic
+    ///
+    /// 这条不是形式主义：`sqlx` 的 `Row::get` 遇到 NULL 会 panic，
+    /// 一旦炸在历史列表上，用户看到的是"打开论点详情就白屏"，而不是少一个字段。
+    #[tokio::test]
+    async fn legacy_row_without_challenger_model_reads_as_empty() {
+        let pool = pool().await;
+        // 显式只写旧列，模拟加列之前存下的历史记录
+        sqlx::query(
+            "INSERT INTO thesis_debates
+               (thesis_id, model, legs_left, legs_total, verdict, payload)
+             VALUES (1, 'm', 2, 3, '3 条假设剩 2 条站着', '{}')",
+        )
+        .execute(&pool)
+        .await
+        .expect("插入旧行应成功");
+        let items = history(&pool, 1, 10).await.expect("读取应成功");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].challenger_model, "", "旧行应读成空串");
     }
 }

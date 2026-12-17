@@ -42,6 +42,30 @@ type EvidenceKind = 'event' | 'highlight' | 'article'
 /** 证据立场：支持 / 反驳 / 存疑 */
 export type EvidenceStance = 'support' | 'oppose' | 'mixed'
 
+/**
+ * 证据性质：这句话是谁说的
+ *
+ * 空串 = 未判定，是合法状态而不是"最低档"——与来源档同一口径。
+ * 不让 AI 自动判：这条语义的全部价值在于可信，判错一次就污染了。
+ */
+export type EvidenceClaimKind = 'company_claim' | 'third_party' | 'inference' | ''
+
+/** 性质的中文名（详情页与挂载处共用，避免两处各写一份） */
+export const CLAIM_KIND_LABEL: Record<EvidenceClaimKind, string> = {
+  company_claim: '公司自己说的',
+  third_party: '独立第三方',
+  inference: '我自己推的',
+  '': '未判定',
+}
+
+/** 性质选项（顺序 = 从"最该打折"到"最该信"） */
+export const CLAIM_KIND_OPTIONS: Array<{ value: EvidenceClaimKind; label: string }> = [
+  { value: '', label: '未判定' },
+  { value: 'company_claim', label: '公司自己说的' },
+  { value: 'third_party', label: '独立第三方' },
+  { value: 'inference', label: '我自己推的' },
+]
+
 /** 论点（与后端 `Thesis` 一一对应，字段名必须一致） */
 interface Thesis {
   id: number
@@ -57,11 +81,13 @@ interface Thesis {
   updatedAt: string
 }
 
-interface Evidence {
+export interface Evidence {
   id: number
   kind: EvidenceKind
   refId: number
   stance: EvidenceStance
+  /** 性质：空串 = 未判定 */
+  claimKind: EvidenceClaimKind
   note: string
   snapshotText: string
   snapshotAt: string
@@ -119,6 +145,11 @@ interface NewEvidenceInput {
   kind: EvidenceKind
   refId: number
   stance: EvidenceStance
+  /**
+   * 性质：不给 = 这次没提（重新挂载时后端保持原值），
+   * 给空串 = 明确清成未判定。两者不能混为一谈。
+   */
+  claimKind?: EvidenceClaimKind
   note?: string
 }
 
@@ -286,6 +317,10 @@ export const useThesesStore = defineStore('theses', () => {
    * 挂一条证据
    *
    * 同一来源重复挂载时后端会就地改立场（用户改主意是正常行为）。
+   *
+   * `claim_kind` 只在调用方明确给了值时才发：后端靠"有没有这个键"区分
+   * 「这次没提，保持原值」与「明确清成未判定」。发 `undefined` 会被 JSON 丢掉，
+   * 正好是"没提"；发空串才是清空。
    */
   async function addEvidence(input: NewEvidenceInput) {
     await invoke<number>('thesis_add_evidence', {
@@ -294,6 +329,7 @@ export const useThesesStore = defineStore('theses', () => {
         kind: input.kind,
         ref_id: input.refId,
         stance: input.stance,
+        claim_kind: input.claimKind,
         note: input.note ?? '',
       },
     })
@@ -302,6 +338,17 @@ export const useThesesStore = defineStore('theses', () => {
 
   async function removeEvidence(evidenceId: number) {
     await invoke<void>('thesis_remove_evidence', { evidenceId })
+    await refreshCurrent()
+  }
+
+  /**
+   * 只改一条证据的性质
+   *
+   * 不走 `addEvidence`：那条路要重新读源，而源可能已被保留策略清理，
+   * 那时重新挂载会直接报错——改一个标记不该依赖源还在。
+   */
+  async function setClaimKind(evidenceId: number, claimKind: EvidenceClaimKind) {
+    await invoke<void>('thesis_evidence_claim_kind', { evidenceId, claimKind })
     await refreshCurrent()
   }
 
@@ -354,6 +401,7 @@ export const useThesesStore = defineStore('theses', () => {
     remove,
     addEvidence,
     removeEvidence,
+    setClaimKind,
     evidenceOf,
     divergenceById,
     loadDivergence,

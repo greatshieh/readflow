@@ -30,6 +30,11 @@ const STATUSES: [&str; 4] = ["active", "confirmed", "refuted", "archived"];
 const KINDS: [&str; 3] = ["event", "highlight", "article"];
 /// 证据立场取值
 const STANCES: [&str; 3] = ["support", "oppose", "mixed"];
+/// 证据性质取值（空串 = 未判定，单独处理，不放进枚举里充数）
+///
+/// 这三档回答「这句话是谁说的」，与 `article_grades` 的来源档正交：
+/// 档位说来源有多一手，这里说这句话是不是当事人自己说的。
+const CLAIM_KINDS: [&str; 3] = ["company_claim", "third_party", "inference"];
 
 /// 论点（列表与详情共用）
 ///
@@ -75,6 +80,8 @@ pub struct Evidence {
     pub ref_id: i64,
     /// 立场：support / oppose / mixed
     pub stance: String,
+    /// 证据性质：company_claim / third_party / inference / 空 = 未判定
+    pub claim_kind: String,
     /// 我为什么认/不认它
     pub note: String,
     /// 快照正文（源被删后这是唯一可读内容）
@@ -154,6 +161,12 @@ pub struct NewEvidence {
     pub ref_id: i64,
     /// 立场
     pub stance: String,
+    /// 证据性质（`company_claim` / `third_party` / `inference` / 空 = 未判定）
+    ///
+    /// 不给默认值强制选：未判定是合法状态，强制选会让「先挂上再说」变成
+    /// 「必须先判断这句话是谁说的」，而那条判断本身就是需要材料的事。
+    #[serde(default)]
+    pub claim_kind: Option<String>,
     /// 备注
     pub note: Option<String>,
 }
@@ -294,7 +307,7 @@ pub async fn get_detail(pool: &SqlitePool, id: i64) -> Result<ThesisDetail, Stri
     // 用 LEFT JOIN 而不是 INNER：源数据被删后证据仍要能看到（靠 snapshot_text）。
     let ev_rows = sqlx::query(
         r#"
-        SELECT v.id, v.kind, v.ref_id, v.stance, v.note, v.snapshot_text,
+        SELECT v.id, v.kind, v.ref_id, v.stance, v.claim_kind, v.note, v.snapshot_text,
                v.snapshot_at, v.created_at,
                CASE v.kind
                  WHEN 'event'     THEN (SELECT re.article_id FROM research_events re WHERE re.id = v.ref_id)
@@ -324,6 +337,7 @@ pub async fn get_detail(pool: &SqlitePool, id: i64) -> Result<ThesisDetail, Stri
             kind: r.get("kind"),
             ref_id: r.get("ref_id"),
             stance: r.get("stance"),
+            claim_kind: r.get("claim_kind"),
             note: r.get("note"),
             snapshot_text: r.get("snapshot_text"),
             snapshot_at: r.get("snapshot_at"),
@@ -825,6 +839,16 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), String> {
 pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, String> {
     let kind = check(&input.kind, &KINDS, "证据类型")?.to_string();
     let stance = check(&input.stance, &STANCES, "证据立场")?.to_string();
+    // 性质保留三态：`None` = 这次没提（不改）、`Some("")` = 明确清成未判定、`Some(v)` = 设定。
+    // 少了 `None` 这一态，重新挂同一条证据改立场时会顺手把性质抹掉——
+    // 用户只是想改立场，性质是上次认真判断过的。
+    let claim_kind: Option<String> = match input.claim_kind.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        // 非法值报错而不降级：这一列会被质疑席的提示词与编年史的措辞消费，
+        // 猜一个默认值等于让证据悄悄换一个身份。
+        Some(v) => Some(check(v, &CLAIM_KINDS, "证据性质")?.to_string()),
+    };
     let note = input.note.unwrap_or_default();
 
     // 论点必须存在（悬空证据没有任何意义）
@@ -852,14 +876,22 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
     .map_err(|e| format!("查询已有证据失败：{e}"))?;
 
     if let Some(eid) = existing {
-        sqlx::query("UPDATE thesis_evidence SET stance = ?, note = ?, snapshot_text = ?, snapshot_at = CURRENT_TIMESTAMP WHERE id = ?")
-            .bind(&stance)
-            .bind(&note)
-            .bind(&snapshot)
-            .bind(eid)
-            .execute(pool)
-            .await
-            .map_err(|e| format!("更新证据失败：{e}"))?;
+        // 改立场 / 备注时性质跟着改是正常行为（"我原来以为这是独立实测，
+        // 后来发现是公司自己的口径"）；没给性质就保持原值。
+        sqlx::query(
+            "UPDATE thesis_evidence
+             SET stance = ?, note = ?, snapshot_text = ?, snapshot_at = CURRENT_TIMESTAMP,
+                 claim_kind = COALESCE(?, claim_kind)
+             WHERE id = ?",
+        )
+        .bind(&stance)
+        .bind(&note)
+        .bind(&snapshot)
+        .bind(claim_kind.as_deref())
+        .bind(eid)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("更新证据失败：{e}"))?;
         // 证据变了，论点"最近动过"的时间要跟着走（列表按 updated_at 排序）
         touch(pool, input.thesis_id).await?;
         // 老证据可能还没有 source 行（本表建出来之前挂的），`INSERT OR IGNORE` 顺手补齐；
@@ -875,13 +907,14 @@ pub async fn add_evidence(pool: &SqlitePool, input: NewEvidence) -> Result<i64, 
     }
 
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO thesis_evidence (thesis_id, kind, ref_id, stance, note, snapshot_text) \
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO thesis_evidence (thesis_id, kind, ref_id, stance, claim_kind, note, snapshot_text) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(input.thesis_id)
     .bind(&kind)
     .bind(input.ref_id)
     .bind(&stance)
+    .bind(claim_kind.as_deref().unwrap_or(""))
     .bind(&note)
     .bind(&snapshot)
     .fetch_one(pool)
@@ -992,6 +1025,47 @@ pub async fn remove_evidence(pool: &SqlitePool, evidence_id: i64) -> Result<(), 
             &format!("摘掉证据#{evidence_id}"),
         );
     }
+    Ok(())
+}
+
+/// 只改一条证据的性质
+///
+/// 刻意不复用 [`add_evidence`]：那条路径要重新读源、刷新快照、覆盖备注，
+/// 而源可能已经被保留策略清理掉了（快照正是为此存在）——那时候重新挂载会直接报错，
+/// 用户就再也改不了性质。改一个标记不该依赖源还在。
+///
+/// 空串是合法的「未判定」；给了枚举外的值一律报错，不静默降级
+/// （与 `add_evidence` 同一口径：这一列会被质疑席提示词与编年史措辞消费）。
+pub async fn set_claim_kind(
+    pool: &SqlitePool,
+    evidence_id: i64,
+    claim_kind: &str,
+) -> Result<(), String> {
+    let value = match claim_kind.trim() {
+        "" => String::new(),
+        v => check(v, &CLAIM_KINDS, "证据性质")?.to_string(),
+    };
+    let thesis_id: Option<i64> =
+        sqlx::query_scalar("SELECT thesis_id FROM thesis_evidence WHERE id = ?")
+            .bind(evidence_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("查询证据失败：{e}"))?;
+    let Some(tid) = thesis_id else {
+        return Err("这条证据已不存在".into());
+    };
+    sqlx::query("UPDATE thesis_evidence SET claim_kind = ? WHERE id = ?")
+        .bind(&value)
+        .bind(evidence_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("更新证据性质失败：{e}"))?;
+    touch(pool, tid).await?;
+    let _ = crate::audit::record(
+        "evidence",
+        &format!("thesis:{tid}"),
+        &format!("改证据#{evidence_id} 性质={}", if value.is_empty() { "未判定" } else { &value }),
+    );
     Ok(())
 }
 
@@ -1172,6 +1246,7 @@ mod tests {
             r#"CREATE TABLE thesis_evidence (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, thesis_id INTEGER NOT NULL, kind TEXT NOT NULL,
                 ref_id INTEGER NOT NULL, stance TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+                claim_kind TEXT NOT NULL DEFAULT '',
                 snapshot_text TEXT NOT NULL DEFAULT '',
                 snapshot_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1392,6 +1467,7 @@ mod tests {
                 ref_id: ev,
                 stance: "support".into(),
                 note: Some("投产节奏快于预期".into()),
+                claim_kind: None,
             },
         )
         .await
@@ -1440,6 +1516,7 @@ mod tests {
                     ref_id: ev,
                     stance: stance.into(),
                     note: None,
+                    claim_kind: None,
                 },
             )
             .await
@@ -1463,14 +1540,14 @@ mod tests {
 
         let first = add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
         )
         .await
         .expect("首次挂载失败");
         // 改主意：从支持改为反驳
         let second = add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "oppose".into(), note: Some("看错了".into()) },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "oppose".into(), note: Some("看错了".into()), claim_kind: None },
         )
         .await
         .expect("二次挂载失败");
@@ -1491,7 +1568,7 @@ mod tests {
             .expect("新建失败");
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "mixed".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "mixed".into(), note: None, claim_kind: None },
         )
         .await
         .expect("挂证据失败");
@@ -1716,7 +1793,7 @@ mod tests {
             .expect("新建失败");
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
         )
         .await
         .expect("挂证据失败");
@@ -1752,6 +1829,7 @@ mod tests {
             kind: "event".into(),
             ref_id: 9,
             stance: "oppose".into(),
+            claim_kind: String::new(),
             note: String::new(),
             snapshot_text: "事实".into(),
             snapshot_at: "2026-10-30 22:00".into(),
@@ -1776,7 +1854,7 @@ mod tests {
             .expect("新建失败");
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
         )
         .await
         .expect("挂证据失败");
@@ -1813,7 +1891,7 @@ mod tests {
             .expect("新建失败");
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
         )
         .await
         .expect("挂证据失败");
@@ -1850,7 +1928,7 @@ mod tests {
             .expect("新建失败");
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
         )
         .await
         .expect("首次挂载失败");
@@ -1864,7 +1942,7 @@ mod tests {
         // 改立场：走到 add_evidence 的 UPDATE 分支
         add_evidence(
             &pool,
-            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "oppose".into(), note: None },
+            NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "oppose".into(), note: None, claim_kind: None },
         )
         .await
         .expect("改立场失败");
@@ -1895,7 +1973,7 @@ mod tests {
         for aid in [aid1, aid2] {
             add_evidence(
                 &pool,
-                NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None },
+                NewEvidence { thesis_id: id, kind: "article".into(), ref_id: aid, stance: "support".into(), note: None, claim_kind: None },
             )
             .await
             .expect("挂证据失败");
@@ -1971,6 +2049,7 @@ mod tests {
                 ref_id: ev_ids[0],
                 stance: "support".into(),
                 note: Some("订单可见度提升".into()),
+                claim_kind: None,
             },
         )
         .await
@@ -1983,6 +2062,7 @@ mod tests {
                 ref_id: ev_ids[1],
                 stance: "oppose".into(),
                 note: Some("价格战开始".into()),
+                claim_kind: None,
             },
         )
         .await
@@ -2032,5 +2112,147 @@ mod tests {
             !md2.contains("还没有写判据"),
             "有判据后不该再出现空态提示：\n{md2}"
         );
+    }
+
+    #[tokio::test]
+    async fn illegal_claim_kind_is_rejected_not_downgraded() {
+        let pool = test_pool().await;
+        let (eid, aid) = seed(&pool).await;
+        let id = create(&pool, NewThesis { statement: "判断".into(), entity_id: eid, confidence: None })
+            .await
+            .expect("新建失败");
+
+        let err = add_evidence(
+            &pool,
+            NewEvidence {
+                thesis_id: id,
+                kind: "article".into(),
+                ref_id: aid,
+                stance: "support".into(),
+                note: None,
+                claim_kind: Some("公司说的".into()),
+            },
+        )
+        .await
+        .expect_err("非法性质必须报错");
+        assert!(err.contains("证据性质"), "实际：{err}");
+        // 报错意味着一条都没写进去：降级成空值会让证据悄悄换一个身份
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM thesis_evidence")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn claim_kind_has_three_states_on_re_attach() {
+        let pool = test_pool().await;
+        let (eid, aid) = seed(&pool).await;
+        let id = create(&pool, NewThesis { statement: "判断".into(), entity_id: eid, confidence: None })
+            .await
+            .expect("新建失败");
+
+        add_evidence(
+            &pool,
+            NewEvidence {
+                thesis_id: id,
+                kind: "article".into(),
+                ref_id: aid,
+                stance: "support".into(),
+                note: None,
+                claim_kind: Some("company_claim".into()),
+            },
+        )
+        .await
+        .expect("挂载失败");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].claim_kind, "company_claim");
+
+        // ① 不提性质（None）：只改立场，性质必须保住。
+        //    用户改主意时顺手抹掉上次认真判断过的性质，是静默的信息丢失。
+        add_evidence(
+            &pool,
+            NewEvidence {
+                thesis_id: id,
+                kind: "article".into(),
+                ref_id: aid,
+                stance: "oppose".into(),
+                note: None,
+                claim_kind: None,
+            },
+        )
+        .await
+        .expect("二次挂载失败");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].stance, "oppose");
+        assert_eq!(d.evidence[0].claim_kind, "company_claim", "不改性质时不能丢");
+
+        // ② 明确清空（Some("")）：用户主动撤回判定
+        add_evidence(
+            &pool,
+            NewEvidence {
+                thesis_id: id,
+                kind: "article".into(),
+                ref_id: aid,
+                stance: "oppose".into(),
+                note: None,
+                claim_kind: Some(String::new()),
+            },
+        )
+        .await
+        .expect("三次挂载失败");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].claim_kind, "", "明确清空要真的清掉");
+    }
+
+    /// 源被清理后仍能改性质
+    ///
+    /// 快照存在的意义就是"源没了证据还在"；如果改性质要重新读源，
+    /// 这条证据就再也标不了了——而恰恰是这种时候最想标。
+    #[tokio::test]
+    async fn claim_kind_can_be_set_after_source_deleted() {
+        let pool = test_pool().await;
+        let (eid, aid) = seed(&pool).await;
+        let id = create(&pool, NewThesis { statement: "判断".into(), entity_id: eid, confidence: None })
+            .await
+            .expect("新建失败");
+        let evid = add_evidence(
+            &pool,
+            NewEvidence {
+                thesis_id: id,
+                kind: "article".into(),
+                ref_id: aid,
+                stance: "support".into(),
+                note: Some("备注要留住".into()),
+                claim_kind: None,
+            },
+        )
+        .await
+        .expect("挂载失败");
+
+        sqlx::query("DELETE FROM articles WHERE id = ?")
+            .bind(aid)
+            .execute(&pool)
+            .await
+            .expect("删源文章失败");
+
+        set_claim_kind(&pool, evid, "third_party").await.expect("改性质失败");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].claim_kind, "third_party");
+        assert_eq!(d.evidence[0].note, "备注要留住", "改性质不能顺手抹掉备注");
+
+        // 清空也是合法操作
+        set_claim_kind(&pool, evid, "").await.expect("清空失败");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].claim_kind, "");
+
+        // 枚举外的值报错，且不写库
+        let err = set_claim_kind(&pool, evid, "公司说的").await.expect_err("非法值必须报错");
+        assert!(err.contains("证据性质"), "实际：{err}");
+        let d = get_detail(&pool, id).await.expect("详情失败");
+        assert_eq!(d.evidence[0].claim_kind, "", "报错就不能改库");
+
+        // 不存在的证据报错，而不是静默成功
+        assert!(set_claim_kind(&pool, 9999, "inference").await.is_err());
     }
 }

@@ -645,6 +645,7 @@ pub async fn overview(pool: &SqlitePool) -> Result<ReviewOverview, String> {
             last_evidence_days,
             event_count_30d,
             revision_count,
+            has_falsifier: falsifier.is_some(),
         };
         let hits = health::evaluate(&metrics);
 

@@ -1,7 +1,7 @@
 //! 判断校准与漂移
 //!
 //! # 这个模块回答什么
-//! 已有的 H1–H6（[`super::review::health`]）是逐条诊断：这条判断有没有毛病。
+//! 已有的 H1–H7（[`super::review::health`]）是逐条诊断：这条判断有没有毛病。
 //! 本模块是总体校准：我一共判断了几次、对了几次、我的把握程度有没有信息量。
 //! 两者不替代——诊断看单条，校准看人。
 //!
@@ -16,6 +16,13 @@
 //! # 为什么不把 `active` 当错
 //! 还在跟的判断既没被证实也没被推翻，把它记成"错"会让所有长期跟踪的标的
 //! 都变成失败案例，校准曲线立刻失去意义。未判定就是未判定。
+//!
+//! # 为什么「有结论但没写判据」不进分母
+//! 判据是可选的（`thesis::create` 只要求判断句非空），但它回答的是
+//! 「当初凭什么说这条会错」——没写判据的结论答不出这一问，半年后无从复盘。
+//! 把它算进对/错分母，等于往校准曲线里掺一批无法复盘的样本。
+//! 所以这类论点单列一档 [`Calibration::no_falsifier`]，**不给比率**（样本纪律）。
+//! 注意改的是"哪些论点进分母"，不是 [`resolve_outcome`] 的口径——两件事别混。
 //!
 //! # 样本纪律
 //! 已判定不足 [`MIN_SAMPLE`] 条时，所有比率都标为「样本不足」。抄的是
@@ -154,6 +161,8 @@ pub struct Calibration {
     pub wrong: i64,
     /// 未判定条数（active / archived）
     pub undecided: i64,
+    /// 有结论但没写判据的条数（不进对/错分母，也不给比率）
+    pub no_falsifier: i64,
     /// 总体准确率；None = 还没有已判定的判断
     pub accuracy: Option<f64>,
     /// 样本是否不足（不足时前端必须显示提示，不许只显示比率）
@@ -208,6 +217,8 @@ struct RowData {
     status: String,
     confidence: i64,
     verdict: Option<String>,
+    /// 有没有判据行（`thesis_falsifiers` 无行 = 没写判据）
+    has_falsifier: bool,
     best_grade: String,
     evidence_count: i64,
     support_count: i64,
@@ -232,6 +243,7 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
                   t.status,
                   t.confidence,
                   f.verdict,
+                  (f.thesis_id IS NOT NULL) AS has_falsifier,
                   COALESCE((
                     SELECT ag.grade FROM thesis_evidence e
                     JOIN thesis_evidence_source s ON s.evidence_id = e.id
@@ -274,6 +286,7 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
     let mut decided = 0i64;
     let mut correct = 0i64;
     let mut wrong = 0i64;
+    let mut no_falsifier = 0i64;
     let mut by_conf: HashMap<i64, Slice> = HashMap::new();
     let mut by_grade: HashMap<String, Slice> = HashMap::new();
     let mut by_entity: HashMap<i64, Slice> = HashMap::new();
@@ -287,6 +300,7 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
             status: row.get("status"),
             confidence: row.get("confidence"),
             verdict: row.get("verdict"),
+            has_falsifier: row.get::<bool, _>("has_falsifier"),
             best_grade: row.get::<String, _>("best_grade"),
             evidence_count: row.get("evidence_count"),
             support_count: row.get("support_count"),
@@ -301,6 +315,14 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
 
         let outcome = resolve_outcome(&item.status, item.verdict.as_deref());
         if outcome == Outcome::Undecided {
+            data.push(item);
+            continue;
+        }
+
+        // 有结论但没写判据：单列一档，不进分母。
+        // 仍要进 `data`——漂移诊断是逐条看的，与分母无关。
+        if !item.has_falsifier {
+            no_falsifier += 1;
             data.push(item);
             continue;
         }
@@ -417,7 +439,9 @@ pub async fn compute(pool: &SqlitePool) -> Result<Calibration, String> {
         decided,
         correct,
         wrong,
-        undecided: data.len() as i64 - decided,
+        // `no_falsifier` 那批既不算已判定也不算未判定，单独一档
+        undecided: data.len() as i64 - decided - no_falsifier,
+        no_falsifier,
         accuracy,
         sample_warning: decided < MIN_SAMPLE,
         min_sample: MIN_SAMPLE,
@@ -568,8 +592,10 @@ mod tests {
     #[tokio::test]
     async fn counts_by_status_and_verdict() {
         let pool = pool().await;
-        let _a = thesis(&pool, 1, "confirmed", 4).await;
-        let _b = thesis(&pool, 1, "refuted", 2).await;
+        let a = thesis(&pool, 1, "confirmed", 4).await;
+        falsifier(&pool, a, "pending").await; // status 优先于判据
+        let b = thesis(&pool, 1, "refuted", 2).await;
+        falsifier(&pool, b, "pending").await;
         let c = thesis(&pool, 1, "active", 5).await;
         falsifier(&pool, c, "verified").await; // 判据成立 → 错
         let d = thesis(&pool, 1, "active", 3).await;
@@ -581,13 +607,60 @@ mod tests {
         assert_eq!(cal.correct, 1);
         assert_eq!(cal.wrong, 2);
         assert_eq!(cal.undecided, 2, "pending 与 archived 都未判定");
+        assert_eq!(cal.no_falsifier, 0);
         assert!((cal.accuracy.expect("应有准确率") - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    /// 有结论但没写判据：单列一档，不进对/错分母
+    ///
+    /// 判据回答「当初凭什么说这条会错」。没写判据的结论无从复盘，
+    /// 掺进分母会让校准曲线失真——但也不能记成错，它是"无法复盘"不是"判断错了"。
+    #[tokio::test]
+    async fn decided_without_falsifier_is_excluded_from_denominator() {
+        let pool = pool().await;
+        // 有判据且已确认
+        let a = thesis(&pool, 1, "confirmed", 4).await;
+        falsifier(&pool, a, "pending").await;
+        // 无判据且已确认
+        let _b = thesis(&pool, 1, "confirmed", 4).await;
+        // 还在跟
+        let _c = thesis(&pool, 1, "active", 3).await;
+
+        let cal = compute(&pool).await.expect("计算失败");
+        assert_eq!(cal.decided, 1, "分母只含有判据的那条");
+        assert_eq!(cal.correct, 1);
+        assert_eq!(cal.wrong, 0);
+        assert_eq!(cal.no_falsifier, 1);
+        assert_eq!(cal.undecided, 1);
+        assert_eq!(cal.accuracy, Some(1.0), "分母是 1 不是 2");
+
+        // 补上判据后重算：无判据归零，分母变 2
+        let b: i64 = sqlx::query_scalar("SELECT id FROM theses WHERE status = 'confirmed' AND id <> ?")
+            .bind(a)
+            .fetch_one(&pool)
+            .await
+            .expect("查论点失败");
+        falsifier(&pool, b, "pending").await;
+        let cal = compute(&pool).await.expect("计算失败");
+        assert_eq!(cal.no_falsifier, 0);
+        assert_eq!(cal.decided, 2);
+    }
+
+    /// `active` 且无判据不算「无判据」——还没结论，谈不上不可复盘
+    #[tokio::test]
+    async fn active_without_falsifier_stays_undecided() {
+        let pool = pool().await;
+        thesis(&pool, 1, "active", 3).await;
+        let cal = compute(&pool).await.expect("计算失败");
+        assert_eq!(cal.no_falsifier, 0);
+        assert_eq!(cal.undecided, 1);
     }
 
     #[tokio::test]
     async fn confidence_buckets_always_have_five() {
         let pool = pool().await;
-        thesis(&pool, 1, "confirmed", 4).await;
+        let t = thesis(&pool, 1, "confirmed", 4).await;
+        falsifier(&pool, t, "pending").await;
         let cal = compute(&pool).await.expect("计算失败");
         let keys: Vec<&str> = cal.by_confidence.iter().map(|s| s.key.as_str()).collect();
         assert_eq!(keys, vec!["1", "2", "3", "4", "5"], "五档恒出现");
@@ -599,7 +672,8 @@ mod tests {
     #[tokio::test]
     async fn sample_warning_below_threshold() {
         let pool = pool().await;
-        thesis(&pool, 1, "confirmed", 3).await;
+        let t = thesis(&pool, 1, "confirmed", 3).await;
+        falsifier(&pool, t, "pending").await;
         let cal = compute(&pool).await.expect("计算失败");
         assert!(cal.sample_warning, "1 条判定必须标样本不足");
         assert_eq!(cal.min_sample, MIN_SAMPLE);
@@ -610,6 +684,7 @@ mod tests {
         let pool = pool().await;
         let cal = compute(&pool).await.expect("空库不该报错");
         assert_eq!(cal.decided, 0);
+        assert_eq!(cal.no_falsifier, 0);
         assert_eq!(cal.accuracy, None);
         assert!(cal.sample_warning);
         assert_eq!(cal.by_confidence.len(), 5);
@@ -620,9 +695,12 @@ mod tests {
     async fn entity_slice_needs_two_decided() {
         let pool = pool().await;
         // 实体 1：两条已判定；实体 2：一条
-        thesis(&pool, 1, "confirmed", 3).await;
-        thesis(&pool, 1, "refuted", 3).await;
-        thesis(&pool, 2, "refuted", 3).await;
+        let a = thesis(&pool, 1, "confirmed", 3).await;
+        falsifier(&pool, a, "pending").await;
+        let b = thesis(&pool, 1, "refuted", 3).await;
+        falsifier(&pool, b, "pending").await;
+        let c = thesis(&pool, 2, "refuted", 3).await;
+        falsifier(&pool, c, "pending").await;
         let cal = compute(&pool).await.expect("计算失败");
         assert_eq!(cal.by_entity.len(), 1, "单条样本的实体不进榜");
         assert_eq!(cal.by_entity[0].label, "宁德时代");

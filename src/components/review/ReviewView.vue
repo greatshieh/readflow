@@ -121,12 +121,14 @@
       </p>
 
       <!-- 一条都没判定时不摆三张全「—」的表：那看起来像坏了。
-           说清"怎么才会有内容"，比展示一张空统计更有用。 -->
-      <p v-if="cal.decided === 0" class="rv-cal-total">
+           说清"怎么才会有内容"，比展示一张空统计更有用。
+           `noFalsifier` 也要一起看：那些结论已经下了、只是没写判据的判断
+           不进分母，此时 decided 为 0 却并不是"什么都没判定过"。 -->
+      <p v-if="cal.decided === 0 && cal.noFalsifier === 0" class="rv-cal-total">
         还没有已判定的判断。把一条判断标成「已证实 / 已推翻」，或给它的判据下一个结论，
         这里才会开始有内容。
       </p>
-      <template v-else>
+      <template v-else-if="cal.decided > 0">
         <p class="rv-cal-total">
           已判定 <strong>{{ cal.decided }}</strong> 条：成立
           <strong class="rv-ok">{{ cal.correct }}</strong> / 推翻
@@ -158,6 +160,14 @@
           </div>
         </div>
       </template>
+
+      <!-- 无判据档：不给比率，也不并进"未判定"——它是另一种东西。
+           说清"为什么不计入"，否则用户会以为统计漏了它。 -->
+      <p v-if="cal.noFalsifier > 0" class="rv-cal-warn">
+        另有 {{ cal.noFalsifier }} 条已经下了结论、却没写判据，没有计入上面的对错统计：
+        判据回答的是「当初凭什么说这条会错」，没写就无从复盘，掺进分母只会让比率失真。
+        补一句判据，这条就会回到统计里。
+      </p>
 
       <div v-if="cal.drift.length" class="rv-cal-drift">
         <h4 class="rv-cal-card-title">

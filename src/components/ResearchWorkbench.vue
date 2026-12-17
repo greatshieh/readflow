@@ -51,6 +51,15 @@
           论点
           <span v-if="thesesStore.stats.challenged > 0" class="side-dot" aria-hidden="true"></span>
         </button>
+        <!-- 「待审」放在论点之后：它是抽取链路的把关口，不是台账。
+             角标是数字而不是小红点——用户要能一眼看出"攒了多少条没看"，
+             小红点只说"有"，攒到 40 条和有 1 条的紧迫程度完全不同。 -->
+        <button class="side-tab" :class="{ active: tab === 'staging' }" @click="tab = 'staging'">
+          待审
+          <span v-if="stagingStore.pendingCount > 0" class="side-count">
+            {{ stagingStore.pendingCount }}
+          </span>
+        </button>
 
         <!-- 「工作流」不是页签组：复盘是独立主屏视图（有会话状态，PRD-05 §1），
              组装是只读预览弹窗（§0）。列在这里是因为用户会到工作台里找它们；
@@ -130,6 +139,8 @@
         @open-article="onOpenThesisArticle"
         @goto-review="onGotoReview"
       />
+      <!-- 待审：后台抽取的高风险事件。它自带 .m-body 根，与其余页签同构 -->
+      <StagingPanel v-show="tab === 'staging'" />
     </div>
 
     <!-- 组装预览：叠在工作台之上（BaseModal 的 dialogStack 支持多层，Esc 先关上层）。
@@ -187,6 +198,7 @@ import ResearchEntitiesTab from './ResearchEntitiesTab.vue'
 import ResearchTopicsTab from './ResearchTopicsTab.vue'
 import CoveragePanel from './coverage/CoveragePanel.vue'
 import ThesisPanel from './thesis/ThesisPanel.vue'
+import StagingPanel from './staging/StagingPanel.vue'
 import ReportSegmentBar from './report/ReportSegmentBar.vue'
 import MarkdownPreviewModal from './MarkdownPreviewModal.vue'
 import { useResearchStore } from '@/stores/research'
@@ -195,6 +207,7 @@ import { useUiStore } from '@/stores/ui'
 import { useReportPeriodStore, FocusReportError } from '@/stores/reportPeriod'
 import { useOriginTrailStore, type OriginReturnTicket } from '@/stores/originTrail'
 import { useThesesStore } from '@/stores/theses'
+import { useStagingStore } from '@/stores/staging'
 import { useTopicsStore } from '@/stores/topics'
 import { consumeThesisOpen, THESIS_JUMP_EVENT, type ThesisSegment } from '@/utils/thesisJump'
 import { originStaleText, thesisLabel, type ThesisLabelInput } from '@/utils/originLabel'
@@ -212,6 +225,7 @@ const uiStore = useUiStore()
 const reportStore = useReportPeriodStore()
 const originTrail = useOriginTrailStore()
 const thesesStore = useThesesStore()
+const stagingStore = useStagingStore()
 const topicsStore = useTopicsStore()
 const toast = useToastStore()
 
@@ -224,8 +238,8 @@ const topicsTabRef = ref<InstanceType<typeof ResearchTopicsTab> | null>(null)
 
 /** 当前 tab：timeline = 事件时间线；reports = 报告（含周期报告与研究报告两段）；
  *  entities = 实体管理（配置：盯谁）；coverage = 覆盖（台账：为什么盯、何时退出）；
- *  theses = 论点台账 */
-const tab = ref<'timeline' | 'reports' | 'entities' | 'topics' | 'coverage' | 'theses'>('timeline')
+ *  theses = 论点台账；staging = 抽取审核包（后台抽取的高风险事件） */
+const tab = ref<'timeline' | 'reports' | 'entities' | 'topics' | 'coverage' | 'theses' | 'staging'>('timeline')
 
 /**
  * 论点页签内的分段：判断 / 待跟
@@ -338,6 +352,7 @@ const tabTitle = computed(() => {
     // 覆盖页签内部不再自带标题（CoveragePanel 已删掉那行 h3），页签名只在这里出现一次
     coverage: '覆盖',
     theses: '论点',
+    staging: '待审',
   }
   return titles[tab.value] ?? '研究工作台'
 })
@@ -408,6 +423,8 @@ onMounted(async () => {
   // 论点页签的小红点依赖 stats，而 stats 来自列表 → 进入时先拉一次，
   // 否则用户看不到"有反证要处理"这个信号（列表页签他自己会再拉，成本很小）
   if (thesesStore.list.length === 0) void thesesStore.loadList()
+  // 待审角标同理：只拉条数不拉全量，用户没点进去就不该为几十条事件付一次查询
+  void stagingStore.loadCount()
   // 时间线的主题筛选下拉要用主题库。不 await：主题是辅助筛选维度，
   // 它晚几百毫秒到不该拖住返回时的页签恢复（恢复比这几行更急）。
   if (topicsStore.topics.length === 0) void topicsStore.load()
@@ -765,6 +782,18 @@ async function openCompose(thesisId?: number) {
   border-radius: 50%;
   background: var(--danger);
   vertical-align: middle;
+}
+
+/* 「待审」的条数角标。
+   与论点的 `.side-dot` 刻意不同：那个数（有几条反证）只是"该去看一眼"的信号，
+   而待审是一个**队列**——1 条和 40 条的处理方式完全不同（前者顺手点掉，
+   后者要专门留时间），只给一个点等于把最该被看见的量藏起来。
+   数字不做成实色徽标：左列只有 148px，实色块会把「待审」两个字挤到换行。 */
+.side-count {
+  margin-left: var(--sp-05);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
 }
 
 /* 右列：页签内容区。页签组件的根元素（class="m-body"）会带上本组件的

@@ -84,6 +84,84 @@
       </div>
     </section>
 
+    <!-- ── 质疑模型（三席审查专用，可选）──────────────────────────────────
+         三项全填才生效；留空则质疑席回退到默认模型，界面会如实标出"同模型"。 -->
+    <section class="s-section">
+      <div class="s-section-head">
+        质疑模型
+        <span class="row-status" :class="{ 'is-set': challengerConfigured }">
+          {{ challengerConfigured ? '已配置' : '未配置（与默认模型相同）' }}
+        </span>
+      </div>
+      <div class="s-card">
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">用途</div>
+            <div class="srow-desc">
+              只用于「审判断」的质疑席。同一个模型的偏好一致，质疑者更容易顺着立论者的框架走；
+              换一个模型家族的质疑更独立。三项全填才生效，留空则与默认模型相同。
+            </div>
+          </div>
+        </div>
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">模型</div>
+            <div class="srow-desc">质疑席使用的模型名</div>
+          </div>
+          <div class="srow-ctl srow-ctl--w">
+            <input
+              class="s-input"
+              v-model="challengerModel.value"
+              placeholder="如 gpt-5.5 / gemini-2.5-pro"
+              @blur="challengerModel.flush()"
+            />
+          </div>
+        </div>
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">API Base URL</div>
+            <div class="srow-desc">无需包含 /chat/completions，系统自动补全端点</div>
+          </div>
+          <div class="srow-ctl srow-ctl--w">
+            <input
+              class="s-input"
+              v-model="challengerUrl.value"
+              placeholder="https://api.example.com/v1"
+              @blur="challengerUrl.flush()"
+            />
+          </div>
+        </div>
+        <div class="srow">
+          <div class="srow-info">
+            <div class="srow-title">
+              API Key
+              <span class="row-status" :class="{ 'is-set': hasChallengerKey }">
+                {{ hasChallengerKey ? '已配置' : '未配置' }}
+              </span>
+            </div>
+            <div class="srow-desc">仅存本机 SQLite；已配置时留空即不修改</div>
+          </div>
+          <div class="srow-ctl srow-ctl--w">
+            <input
+              class="s-input"
+              type="password"
+              v-model="challengerKey"
+              :placeholder="hasChallengerKey ? '已保存（留空则不修改）' : 'sk-...'"
+              autocomplete="off"
+              @blur="commitChallengerKey"
+              @keyup.enter="commitChallengerKey"
+            />
+          </div>
+        </div>
+        <!-- 填了一部分但不完整：后端按"未配置"处理，这里必须说明，否则用户以为配上了 -->
+        <div v-if="challengerPartial" class="srow">
+          <div class="srow-info">
+            <div class="srow-desc">三项没有填全：缺任意一项都按「未配置」处理，质疑席仍会用默认模型。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ── 本月用量 ─────────────────────────────────────────────────────── -->
     <section class="s-section">
       <div class="s-section-head">
@@ -185,6 +263,58 @@ async function commitApiKey(): Promise<void> {
     apiKey.value = ''
   } catch {
     // 失败时保留输入内容，让用户能直接重试或改正
+  }
+}
+
+/* ─── 质疑模型（三席审查的第二模型，可选） */
+
+/**
+ * 质疑席的模型与 Base URL
+ *
+ * 键名前缀 `ai_challenger_` 与后端 `load_optional_provider(pool, "challenger")` 对应：
+ * 三项全非空才算配置成功，缺任一项按"未配置"处理（不是故障）。
+ */
+const challengerModel = useSettingText('ai_challenger_model', '')
+const challengerUrl = useSettingText('ai_challenger_url', '')
+
+/** 质疑模型 API Key（同样只写不读） */
+const challengerKey = ref('')
+
+const hasChallengerKey = computed(
+  () => (settingsStore.getSetting('ai_challenger_key') ?? '').trim().length > 0
+)
+
+/** 三项全非空 → 质疑席真的会用第二模型 */
+const challengerConfigured = computed(
+  () =>
+    challengerModel.value.trim().length > 0 &&
+    challengerUrl.value.trim().length > 0 &&
+    hasChallengerKey.value
+)
+
+/**
+ * 填了一部分但没填全
+ *
+ * 这个状态必须显式告知：后端把"缺一项"当未配置，用户看到自己填了两格会以为生效了，
+ * 而实际质疑席还在用默认模型——静默的"配了但没生效"比明确失败更难发现。
+ */
+const challengerPartial = computed(() => {
+  const filled = [
+    challengerModel.value.trim().length > 0,
+    challengerUrl.value.trim().length > 0,
+    hasChallengerKey.value,
+  ].filter(Boolean).length
+  return filled > 0 && filled < 3
+})
+
+async function commitChallengerKey(): Promise<void> {
+  const next = challengerKey.value.trim()
+  if (!next) return
+  try {
+    await settingsStore.setSetting('ai_challenger_key', next)
+    challengerKey.value = ''
+  } catch {
+    // 同上：失败保留输入
   }
 }
 

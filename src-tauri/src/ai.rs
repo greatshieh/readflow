@@ -895,6 +895,40 @@ pub async fn load_provider(
     })
 }
 
+/// 按 provider_id 装配**可选**的第二模型配置（三项全非空才返回 `Some`）
+///
+/// 与 [`load_provider`] 的区别就在失败语义：那个缺一项即 `Err`（主模型没配好是故障），
+/// 这个缺项返回 `None`（第二模型没配是"没启用"，不是故障）。
+///
+/// # 为什么必须是全有或全无
+/// 只配了 URL 没配 Key 时若返回 `Some`，调用方会拿一个注定 401 的配置去请求；
+/// 而"未配置"与"配置了但坏了"对用户的意义完全不同：前者是选择，后者是故障，
+/// 后者必须报错而不是静默回退到主模型——静默回退等于配了但没生效，用户不会知道。
+///
+/// 读库失败仍返回 `Err`：那是数据库本身的问题，不能伪装成"没配置"。
+pub async fn load_optional_provider(
+    pool: &SqlitePool,
+    provider_id: &str,
+) -> Result<Option<AIProvider>, String> {
+    let get = |suffix: &str| {
+        let pool = pool.clone();
+        let key = format!("ai_{}_{}", provider_id, suffix);
+        async move { crate::db::Setting::get(&pool, &key).await }
+    };
+    // 三项都必须非空：任何一项缺失都按"未配置"处理
+    let url = get("url").await?.filter(|v| !v.trim().is_empty());
+    let key = get("key").await?.filter(|v| !v.trim().is_empty());
+    let model = get("model").await?.filter(|v| !v.trim().is_empty());
+    match (url, key, model) {
+        (Some(api_url), Some(api_key), Some(model)) => Ok(Some(AIProvider {
+            api_url,
+            api_key,
+            model,
+        })),
+        _ => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

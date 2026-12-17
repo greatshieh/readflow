@@ -573,15 +573,10 @@ pub async fn mark_extracted(pool: &SqlitePool, article_id: i64) -> Result<(), St
     Ok(())
 }
 
-/// 批量提取：对命中粗筛阈值且尚未尝试提取的文章逐篇处理
+/// 强情感判定：非中性且置信度 ≥ 0.7
 ///
-/// 粗筛闸门有两条：`entity_score >= min_score`（命中关注实体）与
-/// `ai_extracted_at IS NULL`（未尝试过）。后者必须写在 SQL 里而不是取完再在内存里过滤：
-/// 若"先按时间取最新 N 篇、再把已提取的剔掉"，最新 N 篇提完之后本任务就会永远
-/// 处理 0 篇——更早的未提取文章再也挤不进候选窗口。写进 WHERE 后 LIMIT 才真正
-/// 落在"待处理的最新 N 篇"上。
-///
-/// 单篇失败（网络抖动 / 文章异常 / 归一化入库失败）只记日志继续下一篇，不中断整批。
+/// 阈值与 [`crate::agent::signals`] 的信号显著性同口径——两套阈值会让
+/// 「信号榜算了它、审核包没拦它」出现裂缝，所以判定只有这一处实现。
 pub(crate) fn is_significant(e: &ExtractedEvent) -> bool {
     matches!(
         e.sentiment.as_deref(),
@@ -589,23 +584,55 @@ pub(crate) fn is_significant(e: &ExtractedEvent) -> bool {
     ) && e.sentiment_confidence.unwrap_or(0.0) >= 0.7
 }
 
-pub async fn extract_batch(
+/// 批量抽取的候选文章（只取 id）
+///
+/// 抽成独立函数只为能单测：`extract_batch` 本身要调模型，测不了；
+/// 而这个查询里的 `NOT EXISTS extract_staging` 是「批准后不再重复付费」的
+/// 唯一保障，改错不会有任何报错，只表现为账单。
+///
+/// # 两条闸门
+/// - `ai_extracted_at IS NULL`：没尝试过。必须写在 SQL 里而不是取完再在内存里过滤——
+///   若"先按时间取最新 N 篇、再把已提取的剔掉"，最新 N 篇提完之后本任务就会永远
+///   处理 0 篇，更早的未提取文章再也挤不进候选窗口。
+/// - `NOT EXISTS extract_staging`：有暂存行的文章已经抽过、只是有事件在等人审，
+///   **不能再抽一遍**（重抽会重复付费，而且会把同一批事件在暂存表里堆两遍）。
+///   三条出口（批准 / 拒绝 / 过期）都会置 `ai_extracted_at`，
+///   所以排除任意状态的暂存行与排除 pending 等价，但写起来不依赖状态。
+pub(crate) async fn batch_candidates(
     pool: &SqlitePool,
-    provider: &ai::AIProvider,
     min_score: i64,
     limit: i64,
-) -> Result<(usize, u64, Vec<ExtractedEvent>), String> {
+) -> Result<Vec<i64>, String> {
     // 只取 id：后续 extract_article 会按 id 自行取回整行，这里没必要把正文一并拉进内存
-    let candidates = sqlx::query_scalar::<_, i64>(
+    sqlx::query_scalar::<_, i64>(
         "SELECT id FROM articles \
          WHERE entity_score >= ? AND ai_extracted_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM extract_staging s WHERE s.article_id = articles.id) \
          ORDER BY published_at DESC LIMIT ?",
     )
     .bind(min_score)
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+}
+
+/// 批量提取：对命中粗筛阈值且尚未尝试提取的文章逐篇处理
+///
+/// 抽出的事件按风险分流（见 [`super::staging`]）：低风险直接入库，
+/// 高风险（新建实体 / 覆盖清单内实体 / 强情感 / 缺期间的指标）进审核包等人审。
+///
+/// 单篇失败（网络抖动 / 文章异常 / 归一化入库失败）只记日志继续下一篇，不中断整批。
+///
+/// 返回 `(处理篇数, 直接入库事件数, 进审核包事件数, 已入库事件列表)`。
+/// 最后一项只含**已入库**的事件：进审核包的事件还没人看过，不该拿去推预警。
+pub async fn extract_batch(
+    pool: &SqlitePool,
+    provider: &ai::AIProvider,
+    min_score: i64,
+    limit: i64,
+) -> Result<(usize, u64, u64, Vec<ExtractedEvent>), String> {
+    let candidates = batch_candidates(pool, min_score, limit).await?;
 
     // 整批抽取共用同一套生效枚举：预设领域并集 + 自定义类型，
     // 只算一次避免每篇重复读库；空枚举会让所有事件被 validate 丢弃（无类型可归类）。
@@ -620,12 +647,27 @@ pub async fn extract_batch(
 
     let mut processed = 0usize;
     let mut total_events: u64 = 0;
-    // 收集本批抽取出的全部事件：P0-D 强情感预警与 P1-F 实体规则预警都在
-    // notify 侧按各自门槛二次筛选，这里只负责原样回传，避免重复往返查库
+    let mut staged_events: u64 = 0;
+    // 收集本批**已直接入库**的事件：P0-D 强情感预警与 P1-F 实体规则预警都在
+    // notify 侧按各自门槛二次筛选，这里只负责原样回传，避免重复往返查库。
+    // 进审核包的事件**不进这个列表**：它们还没入库、还没人看过，
+    // 为它们推预警等于让用户按没审过的材料做反应。
     let mut all_events: Vec<ExtractedEvent> = Vec::new();
     // 归一化用的实体索引整批读一次：载入它要把实体表整读一遍并逐个解析别名 JSON，
     // 每篇重建等于把这件事做 N 遍。本批新建的实体由索引就地登记，后续文章照样命中。
     let mut entity_index = super::normalize::EntityIndex::load(pool).await?;
+    // 覆盖清单整批读一次（判定"这条事件指向我在盯的标的"）。与实体索引同理，
+    // 抽取期间它不会变。
+    let covered: std::collections::HashSet<i64> =
+        sqlx::query_scalar::<_, i64>("SELECT entity_id FROM coverage")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .collect();
+    // 一次批量任务一个 batch_key：界面按它把暂存事件分组（"这批抽了什么"）
+    let batch_key = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+
     for article_id in candidates {
         match extract_article(
             pool, article_id, provider, None, &effective, &known, &topic_block,
@@ -637,28 +679,72 @@ pub async fn extract_batch(
                 // 归属先于事件入库：即使事件一条都没写进去（归一化失败），
                 // "这篇文章属于哪个主题"仍然成立，不该跟着一起丢
                 attach_topics(pool, article_id, &outcome.topics).await;
+
+                // 风险分流必须在**入库之前**判定完：归一化会把本篇新建的实体
+                // 就地登记进索引，事后再判"这个名字库里有没有"就永远判不出新建了。
+                let mut direct: Vec<ExtractedEvent> = Vec::new();
+                let mut risky: Vec<ExtractedEvent> = Vec::new();
+                let mut risks: Vec<super::staging::Risk> = Vec::new();
+                for e in events {
+                    match super::staging::assess(e, &entity_index, &covered) {
+                        Some(r) => {
+                            risky.push(e.clone());
+                            risks.push(r);
+                        }
+                        None => direct.push(e.clone()),
+                    }
+                }
+
+                // 暂存先写：写失败就整篇跳过、不入库也不置标记，下一轮重试。
+                // 反过来（先入库再暂存）会出现"低风险事件已入库、高风险事件丢了"
+                // 的半成品，而这类事件恰恰是最该被看见的。
+                if !risky.is_empty() {
+                    if let Err(e) = super::staging::stage(
+                        pool,
+                        article_id,
+                        &batch_key,
+                        &risky,
+                        &risks,
+                        &provider.model,
+                    )
+                    .await
+                    {
+                        eprintln!("[research] 文章 {} 写入审核包失败，整篇跳过: {}", article_id, e);
+                        continue;
+                    }
+                    staged_events += risky.len() as u64;
+                }
+
                 // 入库失败只影响本篇：标记留在未置位状态，下一轮会重试
                 match super::normalize::normalize_and_store_events_with_index(
                     pool,
                     &mut entity_index,
                     article_id,
-                    events,
+                    &direct,
                     &provider.model,
                     Some(provider),
                 )
                 .await
                 {
                     Ok(inserted) => {
-                        // 标记放在最后：先落事件再置位，中途失败时不会出现
-                        // "标记为已提取但事件一条没进库"的静默丢失
-                        if let Err(e) = mark_extracted(pool, article_id).await {
-                            eprintln!("[research] 文章 {} 标记提取时间失败: {}", article_id, e);
+                        // 有暂存行时**不置** `ai_extracted_at`：置了也没关系（候选查询
+                        // 另有 NOT EXISTS 闸门），但不置更贴近语义——这篇文章还没处置完。
+                        // 三条出口（批准 / 拒绝 / 过期）都会补上这个标记。
+                        if risky.is_empty() {
+                            // 标记放在最后：先落事件再置位，中途失败时不会出现
+                            // "标记为已提取但事件一条没进库"的静默丢失
+                            if let Err(e) = mark_extracted(pool, article_id).await {
+                                eprintln!(
+                                    "[research] 文章 {} 标记提取时间失败: {}",
+                                    article_id, e
+                                );
+                            }
                         }
                         processed += 1;
                         total_events += inserted;
-                        // 原样收集本篇全部事件，预警的二道筛（强情感 / 实体规则）
+                        // 原样收集本篇已入库的事件，预警的二道筛（强情感 / 实体规则）
                         // 统一下沉到 notify 侧，这里不内置任何门槛
-                        for e in events {
+                        for e in &direct {
                             all_events.push(e.clone());
                         }
                     }
@@ -671,7 +757,7 @@ pub async fn extract_batch(
             Err(e) => eprintln!("[research] 文章 {} 提取失败，跳过: {}", article_id, e),
         }
     }
-    Ok((processed, total_events, all_events))
+    Ok((processed, total_events, staged_events, all_events))
 }
 
 /// 实体名称 + 别名（供文本匹配文章时取关键词）
@@ -1049,5 +1135,82 @@ mod tests {
         assert!(prompt.contains("- 固态电池：电解质与量产线"), "清单原文应带进提示词");
         assert!(prompt.contains("不得新建"), "必须写明禁止新建");
         assert!(prompt.contains("顶层 topics"), "必须说明写到哪个字段");
+    }
+
+    /// 候选查询：有暂存行的文章不再被抽
+    ///
+    /// 这条锁的是「批准后不再重复付费」的唯一保障。改错不会有任何报错：
+    /// 表现是同一篇文章每轮 cron 重新抽一遍、暂存表里同一批事件堆两遍，
+    /// 而账单只在月底被看见。
+    #[tokio::test]
+    async fn batch_candidates_skip_articles_already_staged() {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("建内存库失败");
+        crate::db::create_tables(&pool).await.expect("建表失败");
+        sqlx::query("INSERT INTO feeds (name, url) VALUES ('测试源', 'https://e.com/f')")
+            .execute(&pool)
+            .await
+            .expect("插订阅源失败");
+
+        // 三篇：未处理 / 已抽过 / 有暂存行
+        let insert = |guid: &'static str, score: i64, extracted: bool| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "INSERT INTO articles (feed_id, guid, link, title, entity_score, ai_extracted_at)
+                     VALUES (1, ?, 'https://e.com/a', '标题', ?, CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END)
+                     RETURNING id",
+                )
+                .bind(guid)
+                .bind(score)
+                .bind(extracted)
+                .fetch_one(&pool)
+                .await
+                .expect("插文章失败")
+            }
+        };
+        let fresh = insert("g1", 80, false).await;
+        let done = insert("g2", 80, true).await;
+        let staged = insert("g3", 80, false).await;
+        // 分数不够的不该进来
+        insert("g4", 10, false).await;
+
+        let risk = crate::research::staging::Risk {
+            kind: crate::research::staging::risk::NEW_ENTITY,
+            detail: "d".into(),
+        };
+        crate::research::staging::stage(&pool, staged, "b1", &[sample_event()], &[risk], "m")
+            .await
+            .expect("写暂存失败");
+
+        let ids = batch_candidates(&pool, 40, 50).await.expect("查候选失败");
+        assert!(ids.contains(&fresh), "未处理的文章应在候选里");
+        assert!(!ids.contains(&done), "已抽过的不该重抽");
+        assert!(!ids.contains(&staged), "有暂存行的不该重抽（重复付费）");
+
+        // 处置完之后文章被标记，同样不会回来——三条出口都置 ai_extracted_at
+        let row = crate::research::staging::list(&pool, None, None).await.expect("读暂存失败");
+        crate::research::staging::reject(&pool, &[row[0].id]).await.expect("拒绝失败");
+        let after = batch_candidates(&pool, 40, 50).await.expect("查候选失败");
+        assert!(!after.contains(&staged), "拒绝后也不该回来：用户说过不要");
+    }
+
+    fn sample_event() -> ExtractedEvent {
+        ExtractedEvent {
+            canonical_name: "某新公司".into(),
+            aliases: vec![],
+            entity_type: "company".into(),
+            event_type: "product".into(),
+            event_date: "2026-12-01".into(),
+            fact: "发布了新产品".into(),
+            evidence: "原文片段".into(),
+            sentiment: None,
+            sentiment_confidence: None,
+            financial_metrics: None,
+            financial_period: None,
+            article_title: None,
+            article_link: None,
+        }
     }
 }

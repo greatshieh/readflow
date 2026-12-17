@@ -373,11 +373,13 @@ pub async fn remove(pool: &SqlitePool, entity_id: i64) -> Result<(), String> {
 
 /// 编年史取数：一条 `UNION ALL` 出八个来源
 ///
-/// # 为什么每段只取四个泛用文本列（`a`/`b`/`c`/`d`）
+/// # 为什么每段只取五个泛用文本列（`a`/`b`/`c`/`d`/`e`）
 /// 各段的语义完全不同（档位、置信、立场、结论……），但措辞是产品口径，
 /// 口径要收敛在 Rust 里（`tier_label` / `field_label` / `verdict_label` 各只有一份）。
 /// 若在 SQL 里拼中文，这套措辞就会分裂成两份：页面改了一处、编年史没改，
 /// 用户会看到同一个档位在两处叫不同名字。
+/// 第五列 `e` 目前只有证据段在用（`claim_kind`），其余分支补空串——
+/// 列数必须一致，加一列比把性质塞进 `d` 里再拆回来干净。
 ///
 /// # 为什么用 CTE + 外层 JOIN
 /// 八个分支的列数必须一致，而"这条变更属于哪句话判断"只有部分分支有。
@@ -390,43 +392,44 @@ pub async fn remove(pool: &SqlitePool, entity_id: i64) -> Result<(), String> {
 const TIMELINE_SQL: &str = r#"
 WITH ev AS (
     SELECT h.created_at AS at, 'coverage' AS kind,
-           h.tier_from AS a, h.tier_to AS b, h.note AS c, '' AS d,
+           h.tier_from AS a, h.tier_to AS b, h.note AS c, '' AS d, '' AS e,
            NULL AS thesis_id
       FROM coverage_history h WHERE h.entity_id = ?1
     UNION ALL
-    SELECT t.created_at, 'thesis', t.statement, CAST(t.confidence AS TEXT), t.status, '', t.id
+    SELECT t.created_at, 'thesis', t.statement, CAST(t.confidence AS TEXT), t.status, '', '', t.id
       FROM theses t WHERE t.entity_id = ?1
     UNION ALL
-    SELECT r.created_at, 'revision', r.field, r.from_value, r.to_value, r.reason, r.thesis_id
+    SELECT r.created_at, 'revision', r.field, r.from_value, r.to_value, r.reason, '', r.thesis_id
       FROM thesis_revisions r JOIN theses t ON t.id = r.thesis_id WHERE t.entity_id = ?1
     UNION ALL
-    SELECT ri.created_at, 'review', ri.action, ri.from_value, ri.to_value, ri.reason, ri.thesis_id
+    SELECT ri.created_at, 'review', ri.action, ri.from_value, ri.to_value, ri.reason, '', ri.thesis_id
       FROM thesis_review_items ri JOIN theses t ON t.id = ri.thesis_id WHERE t.entity_id = ?1
     UNION ALL
     SELECT v.created_at, 'evidence', v.stance, v.snapshot_text,
-           COALESCE(src.source_name, ''), COALESCE(NULLIF(src.published_at, ''), ''), v.thesis_id
+           COALESCE(src.source_name, ''), COALESCE(NULLIF(src.published_at, ''), ''),
+           v.claim_kind, v.thesis_id
       FROM thesis_evidence v
       JOIN theses t ON t.id = v.thesis_id
       LEFT JOIN thesis_evidence_source src ON src.evidence_id = v.id
      WHERE t.entity_id = ?1
     UNION ALL
     SELECT d.created_at, 'debate', d.verdict, CAST(d.legs_left AS TEXT),
-           CAST(d.legs_total AS TEXT), d.model, d.thesis_id
+           CAST(d.legs_total AS TEXT), d.model, '', d.thesis_id
       FROM thesis_debates d JOIN theses t ON t.id = d.thesis_id WHERE t.entity_id = ?1
     UNION ALL
-    SELECT w.created_at, 'watch', w.title, w.detail, COALESCE(w.due_at, ''), '', NULL
+    SELECT w.created_at, 'watch', w.title, w.detail, COALESCE(w.due_at, ''), '', '', NULL
       FROM watch_notes w WHERE w.entity_id = ?1
     UNION ALL
-    SELECT w.closed_at, 'watch_close', w.title, w.status, w.resolved_note, '', w.thesis_id
+    SELECT w.closed_at, 'watch_close', w.title, w.status, w.resolved_note, '', '', w.thesis_id
       FROM watch_notes w WHERE w.entity_id = ?1 AND w.closed_at IS NOT NULL
     UNION ALL
     -- 跟踪点「看过了」：一轮跟踪里逐点看完的痕迹。
     -- 只取 `resolved_at IS NOT NULL`——还没看的点没有时刻可上时间线。
-    SELECT i.resolved_at, 'watch_item', i.text, i.resolved_note, w.title, '', i.thesis_id
+    SELECT i.resolved_at, 'watch_item', i.text, i.resolved_note, w.title, '', '', i.thesis_id
       FROM watch_note_items i JOIN watch_notes w ON w.id = i.note_id
      WHERE w.entity_id = ?1 AND i.resolved_at IS NOT NULL
 )
-SELECT ev.at, ev.kind, ev.a, ev.b, ev.c, ev.d, ev.thesis_id,
+SELECT ev.at, ev.kind, ev.a, ev.b, ev.c, ev.d, ev.e, ev.thesis_id,
        COALESCE(t.statement, '') AS thesis_statement
 FROM ev LEFT JOIN theses t ON t.id = ev.thesis_id
 ORDER BY ev.at DESC, ev.kind ASC
@@ -470,7 +473,8 @@ pub async fn timeline(pool: &SqlitePool, entity_id: i64) -> Result<Timeline, Str
             let b: String = r.get("b");
             let c: String = r.get("c");
             let d: String = r.get("d");
-            let (title, detail) = render_timeline_item(&kind, &a, &b, &c, &d);
+            let e: String = r.get("e");
+            let (title, detail) = render_timeline_item(&kind, &a, &b, &c, &d, &e);
             TimelineItem {
                 at: r.get("at"),
                 kind,
@@ -537,7 +541,14 @@ pub async fn timeline(pool: &SqlitePool, entity_id: i64) -> Result<Timeline, Str
 ///
 /// 全部措辞集中在这里：编年史是给人读的，同一个档位、同一个字段名在页面上
 /// 出现一次就要一致，分散到 SQL 或前端各写一份必然分叉。
-fn render_timeline_item(kind: &str, a: &str, b: &str, c: &str, d: &str) -> (String, String) {
+fn render_timeline_item(
+    kind: &str,
+    a: &str,
+    b: &str,
+    c: &str,
+    d: &str,
+    e: &str,
+) -> (String, String) {
     let reason_tail = |r: &str| -> String {
         if r.trim().is_empty() {
             String::new()
@@ -593,20 +604,25 @@ fn render_timeline_item(kind: &str, a: &str, b: &str, c: &str, d: &str) -> (Stri
             (title, reason_tail(d).trim_start_matches('；').to_string())
         }
         "evidence" => {
-            // a = stance，b = snapshot，c = 来源名，d = 发布日期
+            // a = stance，b = snapshot，c = 来源名，d = 发布日期，e = claim_kind
             let source = if c.trim().is_empty() {
                 "来源未记录".to_string()
             } else {
                 c.trim().to_string()
             };
+            // 性质只改引述的措辞，不改立场：同一句话是"公司自己说的"还是
+            // "独立来源说的"，半年后回看的可信度不一样，但当初的判断方向不变。
+            // 空值不加强调——没标不等于最低档，凭空写个"未判定"会让回看的人
+            // 误以为当初掂量过。
+            let quote = match e {
+                "company_claim" => format!("公司称「{}」", one_line(b, 100)),
+                "third_party" => format!("据独立来源「{}」", one_line(b, 100)),
+                "inference" => format!("我的推断「{}」", one_line(b, 100)),
+                _ => format!("「{}」", one_line(b, 100)),
+            };
             (
                 format!("挂{}证据", stance_label(a)),
-                format!(
-                    "{} · {} · 「{}」",
-                    date_part(d),
-                    source,
-                    one_line(b, 100)
-                ),
+                format!("{} · {} · {}", date_part(d), source, quote),
             )
         }
         "debate" => {
@@ -1623,5 +1639,44 @@ mod tests {
         .execute(pool)
         .await
         .expect("插判据失败");
+    }
+
+    /// 编年史的证据措辞要跟着性质走
+    ///
+    /// 「公司称」与「据独立来源」在半年后回看时可信度不一样；
+    /// 空值不加强调——没标不等于最低档，凭空写个"未判定"会让人以为当初掂量过。
+    #[tokio::test]
+    async fn timeline_evidence_wording_follows_claim_kind() {
+        let pool = test_pool().await;
+        let eid = seed_entity(&pool, "宁德时代").await;
+        let tid = seed_thesis(&pool, eid, "判断").await;
+
+        for (i, claim) in ["company_claim", "third_party", ""].into_iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO thesis_evidence (thesis_id, kind, ref_id, stance, claim_kind, snapshot_text) \
+                 VALUES (?, 'highlight', ?, 'support', ?, '公司口径')",
+            )
+            .bind(tid)
+            .bind(i as i64 + 1)
+            .bind(claim)
+            .execute(&pool)
+            .await
+            .expect("插证据失败");
+        }
+
+        let tl = timeline(&pool, eid).await.unwrap();
+        let details: Vec<&str> = tl
+            .items
+            .iter()
+            .filter(|i| i.kind == "evidence")
+            .map(|i| i.detail.as_str())
+            .collect();
+        assert_eq!(details.len(), 3);
+        assert!(details.iter().any(|d| d.contains("公司称「公司口径」")));
+        assert!(details.iter().any(|d| d.contains("据独立来源「公司口径」")));
+        // 空值那条不加任何性质前缀，但快照原文仍在
+        assert!(details
+            .iter()
+            .any(|d| d.contains("· 「公司口径」") && !d.contains("公司称") && !d.contains("据独立来源")));
     }
 }
