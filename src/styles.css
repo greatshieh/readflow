@@ -1,0 +1,2323 @@
+/* Global styles */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:root {
+  /* ── 主色 ────────────────────────────────────────────────
+     全局唯一电光蓝，不提供预设选择；明暗两套取值直接在此定义。
+     四件套语义：primary=主色；primary-hover=深一档；
+     primary-soft=极浅底色（选中态 / 徽标底）；primary-tint=半透明叠色（选区 / 悬浮高亮）
+
+     陷阱：primary-tint 是**10% 透明的主色**，只能当 background / border 用。
+     它的旧名是 --primary-fg，名字里的 "fg" 曾诱导三处把它写成 `color:`——
+     结果是紫底上放一层 10% 透明的紫字，文字近乎不可见。
+     实心主色块上的文字色一律用 --tone-fg。 */
+  --primary: #3e8bff;
+  --primary-hover: #2563eb;
+  --primary-soft: #e8f0fe;
+  --primary-tint: rgba(62, 139, 255, 0.12);
+  /* 主色的**文字档**：压在 --primary-soft（选中页签、命令面板高亮行、TOC 当前项）
+     或 12% tint 上时的颜色。--primary 本身在 --primary-soft 上约 3.6:1，
+     在这两处又不方便加深底色，于是把字加深一档：--primary-hover 到位约 4.9:1。
+     与 --warning-text / --success-text 同一套规矩：500 级当底，-text 当字。 */
+  --primary-text: var(--primary-hover);
+  /* 实心主按钮的底色。与 --primary 分开的原因只有一个：**白字的对比度**。
+     --primary 要同时承担"浅底上的蓝字"（需要够深）和"深底上的蓝字"（需要够亮），
+     深色主题下它被提亮到 #5b9bff，配白字只有 3.1:1，不达 AA。
+     故实心填充单独取值，明暗两套统一用 #2563eb，白字都过 4.5:1。
+     #2563eb + 白 = 5.15:1。 */
+  --primary-solid: #2563eb;
+  --primary-solid-hover: #1d4ed8;
+
+  /* ── 关于「第二色相」：已移除，不要再加回来 ─────────────────────
+     这里曾有一组极光令牌（--aurora-a/b/c + --grad-brand + --grad-hairline），
+     用靛紫 → 淡紫 → 青蓝的三段跨色相渐变做"身份标识"，铺在未读竖条、
+     空态徽章环、概览顶线、列宽抓手上，并用于空态标题的渐变文字。
+
+     移除原因（不是审美口味，是可读性）：
+     ① 跨色相渐变在 1~3px 宽的细条上只剩过渡区，读作「边缘在发亮」而非品牌色；
+     ② 三段里最亮的 #a78bfa 落在浅底上对比度只有 2.72:1，作为文字不达标；
+     ③ 一个界面里出现紫、淡紫、青三个色相，等于没有主色。
+
+     现在**只有 --primary 一个色相**，且只在四处使用：主按钮、选中态、
+     待处理数字、未读标记。要在别处用色，先问"这里是否需要它比周围重要"。 */
+
+  /* ── 色调板（彩色标记的唯一色值来源）──
+     徽章、类型标签、状态点这些"传达状态而非品牌"的元素此前各自写死 hex，
+     同一个"成功绿"在设置页与研究面板里取值不同。这里收敛成一份色调板：
+     组件一律引用 `--tone-*` / 语义别名，不再出现字面色值。 */
+  --tone-green: #10b981;
+  --tone-indigo: #6366f1;
+  --tone-amber: #f59e0b;
+  --tone-red: #e5484d;
+  --tone-sky: #0ea5e9;
+  --tone-violet: #8b5cf6;
+  --tone-slate: #64748b;
+  /* 实色块（徽章 / 类型标签 / 主按钮）上的文字色：恒定取白，深浅主题通用 */
+  --tone-fg: #ffffff;
+  /* 内嵌网页视图的画布底色：网页自身假定白底，因此不随应用主题变暗 */
+  --page-canvas: #ffffff;
+  /* 模态遮罩：四种弹窗此前各自写 0.3 / 0.35 / 0.4 三种浓度，统一为一档 */
+  --overlay-scrim: rgba(0, 0, 0, 0.4);
+  /* 全屏灯箱遮罩（图片预览）：比弹窗遮罩更重一档，让图片成为唯一视觉焦点。
+     与 --overlay-scrim 分开是因为两者遮挡面积差一个数量级，同一浓度会让
+     小弹窗"太透"而灯箱"不够沉"。 */
+  --scrim-heavy: rgba(0, 0, 0, 0.82);
+  /* 小元素的内描边环（头像底 / 缩略图 / 色板圆点）：用 inset box-shadow 而非
+     border，避免改变盒模型尺寸导致相邻元素错位。 */
+  --ring-inset: inset 0 0 0 1px rgba(16, 24, 40, 0.06);
+  /* 窗口关闭按钮的悬浮红：Windows 原生语义色，不随主题与主色变化 */
+  --win-close: #e81123;
+
+  /* ── 品牌色（应用标志的唯一色值来源）──
+     与主题色同源，统一为电光蓝：全局单色体系下 logo 不另立色相。
+     深色主题下提亮一档，保证在近黑标题栏上的对比度。
+     浮层与胶囊的淡底由 color-mix 从这里派生，禁止再写字面色值。 */
+  --brand: #3e8bff;
+
+  /* ── 状态色（语义别名，指向色调板）──
+     上面三个取自 500 级色板，**只适合当填充、描边与叠层底**。
+     当文字色用时（「结构有偏」「判据成立」这类，全仓 26 处）在纸底上只有 2.0~2.8:1：
+     #f59e0b 2.0:1 / #10b981 2.5:1 / #0ea5e9 2.8:1 —— 11~13px 的字基本是糊的，
+     连 AA 大字号的 3.0 都够不到。文字一律走下面的 -text 档（700 级，4.7~5.5:1）。
+
+     后缀为什么是 -text 而不是 -fg：本文件里 --*-fg 已经被两套含义占住了
+     （--danger-fg 是悬浮底色，--tone-fg 是实色块上的白字），再叠第三层会更乱。 */
+  --success: var(--tone-green);
+  --warning: var(--tone-amber);
+  --info: var(--tone-sky);
+  /* 文字档：取值经 WCAG 计算，注释里的比值按 --bg / --surface 两个底分别给出 */
+  --success-text: #047857;   /* 5.13:1 / 5.49:1 */
+  --warning-text: #b45309;   /* 4.70:1 / 5.03:1 */
+  --info-text: #0369a1;      /* 5.54:1 / 5.93:1 */
+
+  /* ── 研究事件类型色（与后端 `research::extract` 的 EVENT_TYPES 一一对应）──
+     同一类型在研究面板的类型徽章、正文栏的事件圆点、时间线标记上必须同色，
+     因此集中定义，三处只引用不写字面值。 */
+  --entity-product: var(--tone-green);
+  --entity-executive: var(--tone-indigo);
+  --entity-ma: var(--tone-amber);
+  --entity-regulatory: var(--tone-red);
+  --entity-strategy: var(--tone-sky);
+  --entity-competition: var(--tone-violet);
+  --entity-industry_signal: var(--tone-slate);
+  /* 情感徽标的「中性」色：此前 `.eg-sentiment-neutral` 等三处引用了未定义的
+     --entity-other，整条 background 声明被静默作废（var 未定义规则），补上正式定义。 */
+  --entity-other: var(--tone-slate);
+  /* finance 预设领域的事件类型色（与后端 `research::extract` 的 PRESET_DOMAINS.finance 对应）。
+     此前研究面板只映射了 business 七类，finance 四类被「去投资化」无专属色，落到默认样式。
+     这里补上，保证同一类型在类型徽章 / 时间线标记 / 关系图节点上同色（同 business 七类约定）。 */
+  --entity-earnings: var(--tone-sky);
+  --entity-rating: var(--tone-violet);
+  --entity-ipo: var(--tone-green);
+  --entity-dividend: var(--tone-amber);
+  /* 新增 finance 事件类型色（与后端 PRESET_DOMAINS.finance 扩展同步；复用既有 --tone-* 调色板，不新增色相） */
+  --entity-profit_warning: var(--tone-amber);
+  --entity-buyback: var(--tone-indigo);
+  --entity-reduce: var(--tone-red);
+  --entity-restructuring: var(--tone-slate);
+  --entity-financing: var(--tone-sky);
+  --entity-unlock: var(--tone-indigo);
+  --entity-violation: var(--tone-red);
+  --entity-margin: var(--tone-amber);
+  --entity-northbound: var(--tone-green);
+  --entity-dragon_tiger: var(--tone-violet);
+
+
+  /* ── 危险色（语义色，不随主题主色变化）──
+     此前项目里从未定义过 --danger / --danger-fg，各组件只能写
+     `var(--danger, #ef4444)` 各自兜底，同一个"删除"语义在不同弹窗里取到不同色值。
+     这里补上正式定义：--danger 用于描边与**实色填充**，--danger-fg 用于悬浮底色。
+
+     --danger 本身不当文字色用：在纸底 3.66:1、白面 3.91:1、压在自己那层
+     12% 浅红上只有 3.23:1（全仓 45 处正是这个组合——删除钮、失效标记、负向立场）。
+     文字一律走 --danger-text（#c0272d，5.50 / 5.14 / 4.86）。 */
+  --danger: var(--tone-red);
+  --danger-text: #c0272d;
+  --danger-fg: rgba(229, 72, 77, 0.1);
+  /* 实色语义块上的**字**（不是白字）：白字压 --warning #f59e0b 只有 2.15:1，
+     压 --danger #e5484d 3.91:1。这两个色太亮，托不住白字，只能反过来压深字。
+     取值固定、不随主题变——两套主题下 --warning / --danger 都是同一批亮色。 */
+  --warning-ink: #3a2503;   /* 压 #f59e0b = 6.76:1 */
+  --danger-ink: #2b0f10;    /* 压 #e5484d = 4.55:1 */
+
+  /* ── 正文高亮色（语义色，不随主题主色变化）──
+     4 档柔光底色，供「选中正文 → 高亮」使用。高亮块内的文字统一用 --hl-fg：
+     浅色底上恒用深色文字，避免暗色主题下白字压在浅色高亮块上看不见。 */
+  --hl-yellow: #fde68a;
+  --hl-green: #bbf7d0;
+  --hl-blue: #bfdbfe;
+  --hl-pink: #fbcfe8;
+  --hl-fg: #1f2328;
+
+  /* ── 中性色阶（石墨，向主色蓝偏 2%）──
+     中性色向唯一主色电光蓝偏极少量（2% 左右），让白、灰、蓝读作同一套
+     材料——这是 Research Terminal 观感的底料。纯中性灰与主色分属两个
+     色系，拼起来会显脏。
+
+     三档文字，只有三档：
+       primary   正文与标题
+       secondary 次级说明、行内标签
+       tertiary  时间戳、计数、占位——**这一档必须 ≥4.5:1**，
+                 它是小字，此前 #8b93a3 只有 3.2:1，等于把日期写在雾里。
+                 第二遍：#767680 在 --bg 上 4.20、在白面上 4.49，又是"看着还行"
+                 的一档，全仓 180 处用它当文字。现在 #6c6c76 = 4.85 / 5.19。
+                 代价是与 secondary 的层级差从 1.64 收到 1.42——可以接受：
+                 11px 的字谈"安静"没有意义，读不清才叫吵。 */
+  /* ── 表面阶梯（2026-12-01 重设）──
+     原取值 bg #f7f7f9 / surface #fff / surface-muted #f4f4f6 三档之间的
+     亮度差只有 1.02~1.06:1，屏幕上读作"一整块白板 + 几条 1px 线"——
+     这正是扁平化时代留下的观感，也是"看起来像十年前的产品"的第二根因。
+
+     新阶梯按"槽 → 面板 → 纸"三层承担不同角色，每层之间差值提到 8%~12%：
+       bg            外壳与栏间缝隙（最深，只在边框处露出）
+       surface       导航栏 / 浮层（纯白，最亮）
+       surface-muted 列表栏（压深一档，衬托右侧正文）
+       read-bg       正文纸（暖白，另行定义）
+     灰阶仍向紫偏 2%，与唯一主色同属一套材料。 */
+  --bg: #eceff3;
+  --surface: #ffffff;
+  --surface-muted: #eff1f6;
+  /* 导航面：比 --surface-muted 再深一档，专供订阅栏。
+     三栏此前是「灰 / 灰 / 纸」两档台阶，中间的订阅栏与列表栏同色，
+     只能靠一根常驻 1px 竖线分开——那条线正是"三块板拼接"观感的来源。
+     补出第三档后，边界由明度差承担，竖线可以退成透明（见 .col-resizer）。
+     顺序：导航面 #e8eaef → 列表面 #eff0f4 → 纸 #faf8f4，由深到浅，
+     "往哪儿看"仍有物理答案：越靠右越亮，落点永远是正文。 */
+  --nav-bg: #e9ecf2;
+  --text-primary: #16181d;
+  --text-secondary: #505560;
+  --text-tertiary: #646a76;
+  /* 填充三档随表面阶梯同步下移一档：--fill 是 hover 底、--fill-secondary 是
+     pressed / 徽标底。表面压深后若填充仍停在旧值（#f2f2f5 比列表栏还亮），
+     hover 会读作"浮起来"而不是"被按下去"，层级直接反了。 */
+  --border: #e1e5ec;
+  --fill: #e9edf3;
+  --fill-secondary: #e0e5ed;
+  /* 壳内分区发丝线：边界由亮度差承担，不用带色相的描边
+     （此前是冷蓝 #dce8ff，在暖白面上会显出一条淡蓝缝）。
+     再深一档到 #d8dae1：三栏需要一条"读得出是三个区"的边界，
+     原来 #e3e3e9 与两侧表面的差只有 3%，屏幕上等于没有。 */
+  --panel-border: #d4d9e2;
+
+  /* 注：标题栏底色令牌 --titlebar-bg 已随 Aurora 骨架移除——TitleBar 现在直接
+     消费 --shell-bg，与外壳同材质。若再引入一份标题栏专用底色，
+     顶部接缝会立刻显出一条色差。 */
+
+  /* ── 浮层表面令牌组（模态 / 命令面板 / 右键菜单 / Toast / tooltip）──────
+     浮层质感来自**表面层级**而非半透明折射：压在遮罩上的半透明底必然透出
+     下方暗色，文字对比度永远悬在临界值——这是旧体系反复调 opacity 也调不稳的
+     根因。故浮层一律实心，层级由「比面板更亮一档」+ 一道精密描边表达；
+     边缘厚度感由 --float-hi / --float-lo 两条加光补足，而非底色对比。
+     正文阅读区不参与（见下方 --read-bg）：长文要的是稳定不跳。 */
+  /* 浮层底：全应用最亮的一层，纯白确保任何底上的文字对比达标 */
+  --float-bg: #ffffff;
+  /* 浮层**外框**：浅色下不能用白色描边（落在近白底上等于没有边界，
+     表现为"输入框的边框是白色的"、面板与背景糊成一片）。
+     用冷蓝灰加到 34% 才够可见——这是浮层唯一的轮廓线索。 */
+  --float-edge: rgba(96, 128, 168, 0.34);
+  /* 浮层**内部分隔线**（头部 / 底栏与内容区之间）：比外框淡一档，
+     它只做区域划分，不该与外框争夺注意力。 */
+  --float-divider: rgba(96, 128, 168, 0.18);
+  /* 头部底：比面板底深一档的冷灰。浅色下不能靠"加白"（面板已经接近白，
+     再加白与面板无异），只能压深 —— 与面板底差 1.08:1，肉眼可辨但不脏。 */
+  --float-head-bg: rgba(96, 128, 168, 0.055);
+  /* 结果区底：比面板底压深一档的冷灰（与面板底差约 1.06:1）。
+     头部与结果区都压深、面板底最亮 —— 这样"输入区"与"结果区"各自成块，
+     而面板本身仍是最亮的白，不会退化成灰盒子。 */
+  --float-body-bg: rgba(96, 128, 168, 0.032);
+  --float-hi: rgba(255, 255, 255, 0.88);      /* 上边缘高光 = 浮层厚度的来源 */
+  --float-lo: rgba(255, 255, 255, 0.42);      /* 下边缘，弱一半，避免"双线" */
+  /* ── hover / 选中胶囊（锚点色 = 品牌电光蓝）────────────────────────
+     两态**不同色**，且点击后高亮才移动（见 SelectCapsule.vue 的双胶囊）。
+     锚点用品牌色（--brand，与 logo 同源）而非 --primary：品牌色是
+     应用身份的锚，主色是界面装饰色，两者语义不同——当前虽同属电光蓝色族，
+     但改动其一不应连带另一处。
+
+     两套主题现在走**同一套策略**（淡底 + 主色字 + 发丝描边）：
+     浅色此前用实色块配反白字，问题是屏幕上已有实心主按钮，
+     两个同强度的高饱和块并存会互相抵消。 */
+  /* 悬停：只给淡底。两套主题同值——hover 是"路过"，不需要区分强弱。 */
+  --cap-hover-bg: color-mix(in srgb, var(--brand) 8%, transparent);
+  /* 浅色选中：淡底 + 主色字 + 发丝描边。
+     ── 从"实色块 + 反白字"改过来 ──
+     实色块确实最醒目，但屏幕上已经有主按钮是实心主色；再加一个实心紫胶囊，
+     两处同强度的高饱和块互相抵消，反而都不突出了。
+     现在选中态靠"底色有一层极淡的紫 + 文字变紫 + 一道发丝描边"表达，
+     识别度不减（三者同时变化），但强度退回主按钮之后。 */
+  --cap-solid-bg: var(--primary-soft);
+  --cap-active-fg: var(--primary-hover);
+  --cap-line: color-mix(in srgb, var(--brand) 26%, transparent);
+  /* 胶囊投影：中性一档。带主色的投影（曾是 28% 紫）在浅底上会晕出一圈紫光。 */
+  --cap-shadow: rgba(17, 17, 22, 0.08);
+  /* 输入框聚焦态底色：比常态更实的一层白（控件自身的聚焦反馈，与胶囊体系无关） */
+  --cap-feed: rgba(255, 255, 255, 0.82);
+  /* 文章列表的选中胶囊：与订阅栏同一套品牌色，只是弱一档（见下方暗色档） */
+  --cap-accent-bg: color-mix(in srgb, var(--brand) 12%, transparent);
+  --cap-accent-line: color-mix(in srgb, var(--brand) 42%, transparent);
+  --cap-accent-shadow: rgba(37, 99, 235, 0.16);
+  /* 命令面板结果行的悬停底：比选中（12% + 描边）更淡一档，
+     因为浮层底接近纯白，悬停若与选中同强度会分不出主次。 */
+  /* 浮层内的行悬停/选中要比列表内**更强**：面板底更白（约 #f6f7f7），
+     同样的透明度叠上去几乎无色 —— 实测 7% 与面板差仅 1.05:1，不可辨。
+     这里提到 10% / 20% 才能在白底上读出主次。 */
+  --pal-row-hover: color-mix(in srgb, var(--brand) 10%, transparent);
+
+  /* ── 面板光斑与跟随边框：已删除 ──────────────────────────────────
+     这里曾有 --mx/--my/--ang + --pane-glow* + --pane-edge，由 useCursorGlow
+     驱动两层叠加：面板上跟着指针跑的双色径向光斑，以及沿边框走的一段 conic
+     渐变亮边。两者都是"颜色随交互流动"的装饰。
+
+     删除原因：它是全库最贵的一笔（每帧写 CSS 变量 + 两层 mask 合成），
+     却只在外壳上发光；而真正需要质感的地方（正文排版）没有分到任何预算。
+     装饰挪到壳上、内容留在默认样式，是这类界面最常见的资源错配。
+
+     .pane-glow-host / .pane-frame / useCursorGlow 均已一并移除——
+     不要再引入任何"随光标变色的表面"。 */
+  /* 正文阅读面：**纸**。
+     全应用唯一有材质的地方，也是这套界面的"那一刻"——
+     底色比外壳暖一档（米白而非纯白），配暖墨色正文，读起来像纸而不像屏幕。
+     深色主题下对应"墨"：近黑但带一点暖，不是冷灰。 */
+  --read-bg: #faf8f4;
+  --read-fg: #24221e;
+
+
+  /* ── 圆角阶梯（整体放宽，圆润是现代 UI 的关键直觉）── */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-panel: 16px;
+  --r-pill: 999px;
+
+  /* ── 交互态底色 ──
+     悬停高亮的统一底色。此前研究工作台的页签（4 处）与 DigestModal（1 处）
+     写的是 `var(--hover-bg)`，但这个变量**从未定义也从未赋值**——
+     CSS 里 `var(--未定义)` 会让整条 background 声明失效，
+     导致这 5 处悬停完全没有视觉反馈（鼠标移上去没反应）。
+     指向 --fill 而非写死色值：--fill 本身已随明暗主题各自取值，
+     这里定义一次即可两个主题都正确。 */
+  --hover-bg: var(--fill);
+
+  /* ── 间距阶梯 ──────────────────────────────────────────────────────────
+     以 4px 为主栅格，另设半步档（05/15/025）承载"再挤一点就贴上"的
+     紧凑场景。半步档不是偷懒——6px 与 10px 原本各有十余处在用且分布均匀，
+     把它们硬掰到 4px 网格会让界面整体松散；这里是明确承认这是一个独立档位。
+
+     选值纪律：
+     - 组件内**布局性**间距（gap / padding / margin）一律引用本阶梯；
+     - 尺寸类（控件宽高、圆角、边框粗细）不属于本阶梯，仍直接写 px；
+     - 图标 glyph 与徽章微字（9 / 10 / 15 / 20px 等）也不属于本阶梯——
+       它们是"图形尺寸"而非"排版间距"，塞进来会让语义变浑。
+
+     以下 px 是**有意保留**的，不要顺手改成 token：
+     - `11px`（ArticleColumn 的 `.article-item` 与其骨架屏 `11px 16px 11px 12px`）：
+       刻意的不对称——左侧 12px 是为抵消未读圆点的 14px 悬挂缩进，
+       使"卡片左缘→标题文字"与右侧留白视觉等距。改动会让标题左偏，
+       且**骨架屏必须与真实条目逐值一致**，否则加载完成时列表跳版。
+     - `1px` / `3px` / `5px`：徽章与紧凑控件的微内边距，低于阶梯最小档 2px 的意义。
+     - `18px` / `22px`：正文排版区（引文边距、表格单元格、摘要卡）的宽松留白，
+       刻意与 `--sp-4` 拉开，属阅读节奏而非界面栅格。
+     - `-1px`：光学回拉，用于抵消边框叠加产生的视觉加粗。 */
+  --sp-025: 2px;   /* 半步：图标与文字贴合 */
+  --sp-05: 6px;    /* 半步：紧凑内间距（标签内、徽章内） */
+  --sp-15: 10px;   /* 半步：中等内间距（浮层、卡片内） */
+  --sp-35: 14px;   /* 半步：弹窗头尾内边距（2/6/10/14 构成 +4 递增的半步序列） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  /* ── 阴影层级 ──
+     从 xs（贴地微凸起）到 pop（弹层），统一取冷灰而非纯黑的 rgba，
+     避免浅色界面下阴影显脏 */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
+  /* 面板投影：透明度从 0.03/0.035 提到 0.05/0.055。
+     旧值在浅色底上实测不可见——面板与外壳之间没有任何"距离"，
+     整屏读作一张平面。提高后仍刻意压低模糊半径（12→16 而非 24），
+     因为栏间窄缝会同时承接相邻两块面板的投影，半径一大就在缝里
+     叠成一条深色凹槽，看起来像面板边缘错位。 */
+  --shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.05), 0 6px 16px rgba(16, 24, 40, 0.055);
+  --shadow-hover: 0 2px 4px rgba(16, 24, 40, 0.06), 0 10px 24px rgba(16, 24, 40, 0.1);
+  --shadow-pop: 0 12px 40px rgba(16, 24, 40, 0.14);
+  /* ── 顶部内高光 ──
+     面板/浮层顶缘 1px 的加光，模拟"光源在上"。这是浮层加光体系里
+     唯一在平面底色上也成立的一条：底色再白，1px 的更白仍然读得出边缘厚度。
+     放在 shadow 变量里是因为它和阴影总是成对出现（有投影就要有受光面）。 */
+  --hi-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  /* ── 按钮表面 ──
+     极轻的垂直渐变（顶亮底暗），让纯色块读作"有厚度的实体"而不是一块贴纸。
+     跨度必须压在 3% 以内：超过就在大片白底旁边显脏，也是"拟物过头"的起点。 */
+  --btn-bg: linear-gradient(180deg, #ffffff, #f8f9fb);
+
+  /* ── 字体（全应用唯一字体栈）──
+     西文 Inter Variable，中文 Noto Sans SC Variable，两者都是**构建期本地打包**
+     的可变字体（woff2-variations，见 main.ts），运行时不发起任何网络请求。
+
+     为什么必须内置而不能走系统栈：原栈是
+     `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`，
+     在 Linux 上逐项落空，最终由 `sans-serif` 匹配到 Noto Sans CJK SC——
+     一款为汉字设计的字体，其西文字形继承自 2007 年的 Droid Sans
+     （x-height 小、字面窄、字距松）。界面字整体落在这套字形上时，
+     无论字号、字重、行高怎么调，都读作"上一代软件"。
+
+     回退链保持"内置 → 中文系统字体 → 通用兜底"的顺序：即使字体包加载异常，
+     也只会退回系统无衬线，不会掉到衬线与等宽。 */
+  --font:
+    'Inter Variable', 'Inter',
+    'Noto Sans SC Variable', 'Noto Sans SC',
+    'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei',
+    sans-serif;
+  /* 界面字体族：应用内置字体（Inter + Noto Sans SC），不再提供用户选择。
+     保留这一层间接变量，是因为正文阅读区要能单独覆盖（见 --reading-font）；
+     appearance.ts 不再写入内联值，故此处就是最终取值。 */
+  --ui-font: var(--font);
+  /* ── 字号阶梯 ──
+     xs 起用于元信息（时间、来源名），md 是全应用正文基准，
+     xl 起进入标题区。2xl 供正文内 h1 与弹窗标题使用。
+     2026-11-26 整体上调并拉开档距：旧阶梯 11/13/14/16/18/22 相邻档只差
+     1~2px，扫读时"什么都一样大"，层级感塌掉；新阶梯 12/14/15/17/19/24
+     恢复每档之间可感知的差，并让界面字不再压过正文（正文 16px 见 ContentColumn）。
+     ⚠️ 2xl 曾被 ContentColumn 的 `.content-body h1` 引用但**从未定义**——
+        CSS 里 `var(--未定义)` 会让整条声明失效，导致正文 h1 静默继承 body 的
+        --fs-md（13px），渲染成与普通段落同大。补上定义即修复。 */
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 15px;
+  --fs-base: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 19px;
+  --fs-2xl: 24px;
+
+  /* ── 字距（光学分级，不是全局一个常量）──
+     字号越大，字体自带的字距在视觉上被放大得越明显，所以大字必须收紧、
+     小字反而要略放一点（11~12px 在紧凑字距下会糊成一片）。
+     组件不要自己写 letter-spacing，按下面三档取用。 */
+  --ls-tight: -0.022em;  /* 19px 以上：正文标题、弹窗标题、KPI 大数字 */
+  --ls-base: -0.011em;   /* 12~17px：正文、列表标题、按钮、输入框 */
+  --ls-wide: 0.02em;     /* 11px 以下全大写标签、微型徽标 */
+
+  /* ── 数字字体栈（"专业数据感"的地基）──
+     全站的计数、时间、评分、涨跌都走这一套等宽栈。
+     tabular-nums 只保证字形等宽，不保证字体本身是数据字；
+     等宽栈 + tabular-nums 叠用，纵向数字才排成"列"，读得出表格感。
+     界面文字仍用 --font，不受影响。 */
+  --font-num: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  /* ── 涨跌语义色（中国习惯：红涨绿跌）──
+     只用于数据（行情、涨跌幅、正负变化），**不与 --danger 混用**：
+     --danger 是"删除 / 失效"的破坏性语义，涨跌是中性的事实陈述。
+     浅色取 600 级保证白底上 4.5:1 以上；深色在下方单独提亮。 */
+  --up: #d92d20;
+  --down: #067647;
+
+  /* 顶栏高度：42 → 44。状态条里要放一排等宽数字，42px 会压得数字与标签贴边 */
+  --tb-h: 44px;
+  /* 三栏栏头高度：订阅栏搜索区 / 列表栏今日概览首行 / 正文工具栏共用。
+     2026-12-01 实测三者为 50 / 41 / 49，并排时顶部那条横线高低差最多 9px，
+     肉眼读作"歪"。统一到 48：比 44 舒服（内含 30px 输入框仍有余量），
+     又不比原来的 50 更占高度。改这一处即可整体对齐。 */
+  --colhead-h: 48px;
+  /* 底部状态栏高度：26px。只承载 12px 文字与 5px 状态点，再矮会压到数字基线 */
+  --sbbar-h: 26px;
+  /* 滚动条占位宽度：必须与下方 ::-webkit-scrollbar 的 width 保持一致。
+     所有可滚动容器都要按这个值补一个等宽左内边距做"视觉配重"，
+     否则内容左侧贴面板边、右侧却被滚动条又吃掉同样宽度，
+     hover / active 的高亮块与居中阅读列看起来都会偏左。 */
+  --sb-w: 6px;
+  /* 动效统一基准：所有 hover/active 过渡共用同一时长与缓动，避免观感杂乱 */
+  --dur: 0.22s;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── 分段动效 token（--m-*）─────────────────────────────────────
+     ⚠️ 历史缺陷修复（2026-11-29）：全仓 168 处 transition 引用这组变量，
+     但它们此前**从未定义**。CSS 里 `var(--未定义)` 会让整条声明失效，
+     于是这 168 处过渡全部静默变成"硬跳变"——这是界面读起来"不够精致"
+     的系统性根因，不是审美问题。
+
+     名字保留（不改那 168 处），按其语义分工补齐：
+       tap   即时反馈：hover / 按下，必须跟手，长了会"粘"
+       state 状态切换：开关、选中、折叠，中等时长
+       in/out 入场稍慢、出场更快（离场拖沓是最常见的廉价感来源）
+     缓动统一用强减速（ease-out），元素"落位即停"，不用回弹。 */
+  --m-tap: 0.12s;
+  --m-state: 0.2s;
+  --m-in: 0.24s;
+  --m-out: 0.16s;
+  --m-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --m-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* 滑动胶囊专用：比 --dur 更慢、曲线末端带一点减速，
+     让胶囊"滑到位"有重量感，而不是匀速平移显得廉价 */
+  /* 滑动胶囊专用：比 --dur 稍长，曲线末端减速更充分。
+     之前 0.26s + cubic-bezier(.32,.72,0,1) 在跨多行时会显得"赶"——
+     位移还没走完就停住，读起来接近瞬移；0.32s 配更缓的收尾让全程都看得出移动。 */
+  --dur-slide: 0.32s;
+  --ease-slide: cubic-bezier(0.34, 0.62, 0.2, 1);
+  /* 阅读区最大宽度：限制正文/标题/摘要卡片的列宽，让宽屏下两侧自然留白（仿 Folo 居中阅读列） */
+  /* 正文最大行宽 600px。正文基准字号 16px（随 --reading-scale 缩放），即每行
+     37.5 个汉字 / 78 个西文字符，落在两种语言的舒适区（汉字 35–45、西文 66–75）
+     中段。原值 640 折 40 汉字，正压在舒适上限——单篇看不出差别，长文读到后半段
+     时换行点的寻找成本会累积。
+     这是上限而非固定值：窗口收窄到正文区不足 600 时列宽跟着窗口走。 */
+  --read-max: 600px;
+  /* 右侧参考栏宽度：宽度预算的归属方。
+     1920 视口下正文两侧原本各剩约 300px 白边，等于把最贵的一条竖带用来填空；
+     这里把它交给目录 / 笔记 / 追问，正文列因此从"居中浮在空白里"变成
+     "左列表 + 中正文 + 右参考"三段连续的阅读带。
+
+     这个值只是兜底默认：运行时由 .app-body 上的内联变量覆盖，来源是
+     store 里可拖拽的 uiStore.railWidth（240–420，默认 300）。栏能不能出现
+     不再看视口阈值，改由 ContentColumn 按正文栏自身宽度判定（见 railShown），
+     因为栏宽可变之后，"窗口 ≥ 1580"这条件已经不成立。 */
+  --read-rail-w: 300px;
+  /* 界面字体缩放：由「设置 → 常规 → 界面字体大小」写入（zoom 作用于整个应用根节点） */
+  --ui-zoom: 1;
+  /* 正文阅读字体族：固定继承界面字体（--ui-font）。
+     字体族选择已从设置页移除，这里保留变量名供正文区单独覆盖时使用。 */
+  --reading-font: inherit;
+
+  /* ── 外壳：整个应用唯一的"底"，三栏嵌在其上 ─────────────────────────
+     旧骨架是三块各自带投影的面板 + 一圈 12px 的"露底"，壳后铺极光。
+     投影在栏缝里叠加成暗槽，而露底那圈纯粹是背景板的位置——现在没有背景板了，
+     它就成了白扔的 24px 阅读面积。
+
+     现在：**外壳填满窗口、不带圆角、只有一道投影级别的亮度差**。
+     分区由 --shell-hair 一根发丝线完成，层级从"三个平级对象"变成"一个对象 + 三个区"。 */
+  --shell-bg: var(--surface);
+  --shell-border: var(--border);
+  /* 栏间分区线：比 --border 深一档（差 1.12:1）。
+     终端骨架靠"硬边界"读结构——原来差 1.05:1 的发丝线在近白面上几乎不可见，
+     三栏读起来是一整块白；加深后才读得出"这是三个区"。 */
+  --hair-strong: #cfd5df;
+  --shell-hair: var(--hair-strong);
+  /* 满窗铺满 ⇒ 外壳无圆角。用 0 而不是删掉令牌：三栏的
+     `border-radius: var(--shell-r) 0 0 var(--shell-r)` 之类表达式仍在引用它。
+     注意：弹窗**不要**再用这个令牌（会变成直角），用 --r-panel。 */
+  --shell-r: 0px;
+}
+
+
+/* ─── 暗黑主题（html[data-theme="dark"]）─────────────────────────────────────
+   仅覆盖颜色类变量：圆角 / 字号 / 布局尺寸与主题无关，无需重复声明。
+   由 src/utils/appearance.ts 依据 settings.theme（light/dark/system）切换。
+   主色在此给出电光蓝的暗色取值（提亮一档保证深底对比度）。 */
+html[data-theme="dark"] {
+  --primary: #5b9bff;
+  --primary-hover: #7fb3ff;
+  --primary-soft: #14243e;
+  --primary-tint: rgba(91, 155, 255, 0.16);
+  /* 暗色不需要加深：#5b9bff 在 --primary-soft 上约 5.7:1，在 --surface 上约 6.7:1。
+     但这一行必须有——浅色把 -text 指向了 --primary-hover（更深），
+     不覆盖的话暗色界面上的选中页签会变成比背景还暗的字。 */
+  --primary-text: var(--primary);
+  /* 实心主按钮在暗色下压深一档：--primary 提亮是为了当"暗底上的蓝字"，
+     配白字只有 3.1:1；#2563eb + 白 = 5.15:1，达 AA。 */
+  --primary-solid: #2563eb;
+  --primary-solid-hover: #1d4ed8;
+
+  /* 暗色极光令牌（--aurora-* / --grad-brand / --grad-hairline）已随浅色主题一并删除。
+     原因见浅色主题里的说明：跨色相渐变 + 三色并存会吃掉主色。 */
+
+  /* ── 深底上的中性色阶（Research Terminal 表面阶梯）──
+     底色、面板、描边都从同一根蓝黑轴取：外壳 #0b0e14 → 导航 #0d1220 →
+     面板 #10151e → 列表 #141a26，逐级提亮——"越靠右越亮，落点是正文"，
+     与 --primary（电光蓝）同源同系，这是金融终端身份的物质基础。 */
+  --bg: #0b0e14;
+  --shell-bg: var(--surface);
+  --shell-border: var(--border);
+  /* 深色下边界要往"亮"走才可见（暗底加深等于消失） */
+  --hair-strong: #2a3444;
+  --shell-hair: var(--hair-strong);
+
+  /* 深底上涨跌色必须提亮：#d92d20 压 #1b1c20 只有 3.1:1，红绿都会糊成暗块 */
+  --up: #f97066;
+  --down: #47cd89;
+
+  --danger: #ff6369;
+  /* 暗底上 #ff6369 本身就是"亮字"（压 12% 红底 5.45:1），直接沿用；
+     不覆盖的话会继承浅色那个 #c0272d，在深色界面上等于黑字。 */
+  --danger-text: var(--danger);
+  --danger-fg: rgba(255, 99, 105, 0.16);
+  /* 暗底上 500 级色本身就够亮（#f59e0b 7.9:1 / #10b981 6.7:1 / #0ea5e9 6.1:1，
+     底为 --surface #1b1c20），文字档直接沿用，不另调色值。
+     这里必须有这三行：浅色把 -text 定成了深琥珀/深绿/深蓝，若暗色不覆盖，
+     那 23 处状态文字会变成暗色界面上的深色字，比原来更糟。 */
+  --success-text: var(--success);
+  --warning-text: var(--warning);
+  --info-text: var(--info);
+  /* 模态遮罩：暗色主题下底色本就深，遮罩需要更重才能拉开层级 */
+  --overlay-scrim: rgba(0, 0, 0, 0.6);
+  --scrim-heavy: rgba(0, 0, 0, 0.88);
+  --ring-inset: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  /* 品牌色的暗色取值：提亮一档，保证在近黑标题栏上成立 */
+  --brand: #5b9bff;
+  /* 正文高亮色：暗底上改用低透明度叠色（纯浅底会刺眼），文字色交回主题文本色 */
+  --hl-yellow: rgba(253, 230, 138, 0.26);
+  --hl-green: rgba(187, 247, 208, 0.24);
+  --hl-blue: rgba(191, 219, 254, 0.24);
+  --hl-pink: rgba(251, 207, 232, 0.24);
+  /* 高亮块内的文字色：比 --text-primary 偏暖一点。用主题灰会在黄底上显脏。 */
+  --hl-fg: #f0e6cd;
+
+  /* ── 暗色中性色阶 ──
+     底色 / 面板 / 描边 / 填充全部取自同一根石墨轴（#131417 → #2b2c32），
+     不再带冷蓝色相。深度由面板台阶与发丝线给出。 */
+  --float-bg: #1a212e;                        /* 命令面板 / 模态：比面板浮起一档 */
+  --float-edge: rgba(255, 255, 255, 0.1);
+  /* 暗色下内部分隔线与外框同源，仅淡一档；这里靠亮度差而非冷色区分 */
+  --float-divider: rgba(255, 255, 255, 0.07);
+  /* 浮层头部（搜索框区）的底：比面板底再压深一档，让"输入区"与
+     "结果列表"有明确分区——否则整块面板是一整片同色，缺少结构感。
+     暗色下是压深（底本来就深，加深才有层次），浅色见下。 */
+  --float-head-bg: rgba(255, 255, 255, 0.055);
+  /* 结果区底：比面板底**压深**（暗色下"加白"才是提亮，此处反过来是为了
+     让结果列表比输入区更沉，形成"上浅下深"的层次）。 */
+  --float-body-bg: rgba(0, 0, 0, 0.22);
+  --float-hi: rgba(255, 255, 255, 0.14);
+  --float-lo: rgba(255, 255, 255, 0.05);
+  --cap-feed: rgba(255, 255, 255, 0.115);
+  /* 深色改走淡底 + 描边：品牌蓝实底压在深色面上时，浅字对比不足，
+     底色越实字越难读，故**不能**沿用浅色的实色块。淡底保住文字对比，
+     选中态改由一道描边承担识别。 */
+  --cap-hover-bg: color-mix(in srgb, var(--brand) 9%, transparent);
+  --cap-solid-bg: color-mix(in srgb, var(--brand) 13%, transparent);
+  --cap-active-fg: var(--text-primary);
+  --cap-line: color-mix(in srgb, var(--brand) 58%, transparent);
+  --cap-shadow: rgba(0, 0, 0, 0.28);
+  /* 文章列表的品牌蓝胶囊：深色下描边再亮一档，否则在暗底上立不住 */
+  --cap-accent-bg: color-mix(in srgb, var(--brand) 14%, transparent);
+  --cap-accent-line: color-mix(in srgb, var(--brand) 55%, transparent);
+  --cap-accent-shadow: rgba(0, 0, 0, 0.24);
+  --pal-row-hover: color-mix(in srgb, var(--brand) 8%, transparent);
+  /* 正文阅读面：暗色下对应"墨"——近黑但偏暖，与冷石墨的 --surface 拉开色温差 */
+  --read-bg: #181614;
+  --read-fg: #d8d3c9;
+
+  --surface: #10151e;
+  --surface-muted: #141a26;
+  /* 暗色下"更深一档"是更暗：导航面 #1c1d22 夹在 --surface 与 --surface-muted 之间，
+     与列表面 #202126 的差约 3 个灰阶——比浅色主题的差小，但暗底上 3 阶已能读出分界，
+     再拉大就会让订阅栏在深色下变成一块"黑洞"。 */
+  --nav-bg: #0d1220;
+  --text-primary: #e7ecf4;
+  --text-secondary: #a3adc0;
+  /* 三级文字在小字号也必须 ≥4.5:1；在 --surface 上约 5.0:1 */
+  --text-tertiary: #7b86a0;
+  --border: #1e2633;
+  --fill: #1a212e;
+  --fill-secondary: #232b3a;
+  --panel-border: #1e2633;
+  /* 暗色下阴影不可见，改用更深的不透明度制造"浮起"错觉；
+     同样收窄作用域（16px/.28），避免栏间缝隙被压得更黑 */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.26);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.28);
+  --shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.34), 0 10px 24px rgba(0, 0, 0, 0.4);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.5);
+  /* 暗色下"受光面"依然存在但极弱：白 6% 的顶缘比浅色主题的 90% 收敛得多，
+     否则深色面板顶上会出现一道刺眼的亮边。 */
+  --hi-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  /* 暗色按钮：顶亮底暗的反向也要成立——深色下"上方受光"同样是更亮的那端，
+     但跨度必须更小（4 → 5 个灰阶），否则在暗面板上会浮出层次断层。 */
+  --btn-bg: linear-gradient(180deg, #1a2230, #141a26);
+}
+
+/* 暗黑主题下的滚动条：thumb 底色 --border 已是暗色取值，无需覆盖；
+   仅把 hover 态换成半透明白，保证暗面板上仍有可感知的加深反馈 */
+html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+body {
+  /* 界面字体族：由 --ui-font 提供（默认 var(--font)，即内置的 Inter + Noto Sans SC）。
+     正文阅读区另由 --reading-font 覆盖，两者互不影响。 */
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  /* 全局字距基准（--ls-base）：Inter 在 12~17px 区间的默认字距偏松，
+     不收一点会让每个词看起来都各自为政。大字号另行收紧（--ls-tight）。 */
+  letter-spacing: var(--ls-base);
+  /* Inter 的三个选择性字形替换，是"专业工具感"最省成本的开关：
+     cv05 = 带尾的小写 l（与数字 1 区分）、cv11 = 单层 a（更像几何无衬线），
+     ss03 = 圆角引号与逗号（去掉方括号感的直角标点）。
+     缺少这些 feature 的字体（系统回退时）会直接忽略，无副作用。 */
+  font-feature-settings: 'cv05' 1, 'cv11' 1, 'ss03' 1;
+  color: var(--text-primary);
+  background: var(--bg);
+  overflow: hidden;
+  height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  /* 关闭 subpixel：Inter 在灰阶抗锯齿下的字重一致性远好于次像素渲染，
+     否则 WebKitGTK 上 500/600 字重会忽粗忽细。 */
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  /* 界面字体缩放：CSS zoom 整体缩放应用 UI（含布局），由「界面字体大小」设置驱动；
+     正文阅读区另有独立的 --reading-scale 字号缩放，两者互不影响 */
+  zoom: var(--ui-zoom, 1);
+  /* 底色即外壳色：满窗铺满，露出的只有边框那 1px */
+  background: var(--bg);
+}
+
+/* ── 背景层：已删除（原 .aurora-backdrop 三团柔光 + 24px 网格）──────────
+   一屏大的径向色斑在阅读器里是最不该有的东西：它的作用只是让空的地方
+   "不那么空"，而阅读器空的地方应该是留白。三团光还各自带 24~32s 的无限漂移，
+   等于让一个静止的界面永远在动 —— 这两点都是"一眼 AI"的典型特征。
+
+   现在背景就是 --bg 纯色，界面靠排版、留白和发丝线分层。 */
+
+/* 三栏主体：订阅栏 | 文章列表栏 | 正文栏，满窗铺满。
+   外壳只有一个：.app-body。三栏是壳内的三个区，靠一条 1px 发丝线分区，
+   谁都不再自带投影（三份投影在栏缝里叠加会压成暗槽）。
+   padding-top 让位 fixed 定位的 TitleBar（高度由 --tb-h 统一控制）。 */
+.app-body {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  /* min-height:0 而非 height:100vh：底部状态栏（--sbbar-h）是同一 flex 列里的
+     兄弟节点，靠 flex:1 自动让位即可；写死 100vh 会把状态栏挤出视口。 */
+  min-height: 0;
+  padding-top: var(--tb-h);
+  overflow: hidden;
+  position: relative;
+  background: var(--shell-bg);
+  /* 不再有 border / 圆角 / 大投影：满窗时它们只会画在屏幕边缘上，
+     用户看不到，却参与每帧合成。 */
+  isolation: isolate;
+}
+
+
+/* ── 首屏入场：外壳微上浮 + 三栏依次淡入 ──────────────────────────────
+   只播一次（无 iteration），总时长 0.62s 以内，绝对延迟不超过 0.16s。
+   为什么值得做：应用启动后整块界面同时"啪"地出现，是最典型的"静态网页感"；
+   让外壳先落定、再让三栏错开 60ms 跟上，读起来才像"一个界面被组装出来"。
+   位移只有 6px：位移超过 12px 会让启动显慢（人眼会把动画时长算进加载时间）。 */
+@keyframes shell-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pane-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.app-body {
+  animation: shell-rise 0.44s var(--ease) both;
+}
+.feed-panel,
+.article-column,
+.content-column {
+  animation: pane-fade-in 0.34s var(--ease) both;
+}
+.feed-panel { animation-delay: 0.1s; }
+.article-column { animation-delay: 0.16s; }
+.content-column { animation-delay: 0.22s; }
+
+/* 关掉动效时不播入场：`both` 的填充态会让元素先透明再显现，
+   在"减少动态效果"下这就是一次不必要的闪烁。 */
+@media (prefers-reduced-motion: reduce) {
+  .app-body,
+  .feed-panel,
+  .article-column,
+  .content-column {
+    animation: none;
+  }
+}
+
+/* 订阅栏在 flex 行中不压缩，宽度由拖拽分隔条控制（默认 260px，对齐 Folo 的 feedColWidth） */
+.feed-panel { flex-shrink: 0; width: var(--feed-w, 260px); }
+
+/* 列宽拖拽分隔条：位于"订阅栏 ↔ 文章列表栏"、"文章列表栏 ↔ 正文栏"之间，可拖拽调整列宽（对齐 Folo 的 PanelSplitter）。
+   ── Aurora 骨架下它变成了"壳内的复合缝" ──
+   旧实现里这条缝是 18px 宽的空白，作用是给相邻面板的投影留衰减距离。
+   现在投影归外壳所有，缝隙里不该再有"空档"——于是宽度收到 2px，视觉上就是
+   一条比发丝线略粗的分区线；指针落到 ±7px 范围内即可拖拽（::before 扩大命中区），
+   保证 2px 的视觉与 14px 的可用性同时成立。 */
+.col-resizer {
+  flex-shrink: 0;
+  width: 2px;
+  cursor: col-resize;
+  /* 常驻透明（= 与右邻栏同色）：边界改由 --nav-bg / --surface-muted / --read-bg
+     三档明度台阶承担。这里刻意不用 transparent——透明会露出 .app-body 的壳色，
+     在两块深色面板之间留下一条 2px 的亮缝，比原来的实线更刺眼。
+     所以底色跟随**左邻栏**，明度台阶正好落在分隔条右缘，是那条真正的边界。
+     只有 hover / 拖拽时才出现主色线（见下）。 */
+  background: var(--surface-muted);
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s ease;
+}
+/* 订阅栏右侧的那一条：底色跟随订阅栏的导航面 */
+.col-resizer--feed {
+  background: var(--nav-bg);
+}
+/* 扩大命中区：视觉 2px，实际可抓 14px。左右各 6px 探入相邻栏的 padding 区，
+   那里没有可点击内容，不会抢列表行的点击。 */
+.col-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  right: -6px;
+}
+.col-resizer:hover,
+.col-resizer.active {
+  background: var(--cap-accent-line);
+}
+/* 抓手：3px 宽的圆角竖条，仅 hover / 拖拽时出现，抓住时长度从 32px 长到 48px。
+   用 --text-tertiary 而不是主色：它表达"这里可以抓"，不是"这里被选中"。 */
+.col-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: var(--text-tertiary);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--dur) var(--ease), height var(--dur) var(--ease);
+}
+.col-resizer:hover::after,
+.col-resizer.active::after {
+  opacity: 1;
+  height: 64px;
+}
+/* 专注模式下隐藏分隔条（订阅栏与文章列表栏已隐藏，无可拖拽列宽） */
+.app.focus-mode .col-resizer { display: none; }
+
+/* 专注阅读模式：隐藏订阅栏与文章列表栏，正文栏独占整屏宽度，减少干扰便于长文阅读。 */
+.app.focus-mode .feed-panel,
+.app.focus-mode .article-column {
+  display: none;
+}
+
+/* 主屏关系图视图：与专注模式同效，隐藏订阅栏侧栏，内容独占整屏宽度。
+   文章列表栏在主屏非文章模式下本就不渲染，此处只需隐藏订阅栏即可让全屏视图铺满。 */
+.app.main-graph .feed-panel {
+  display: none;
+}
+
+/* 工作台视图（今日 / 研究 / 行情）：订阅栏对这些模式没有意义
+   （待办 / 实体 / 行情都不依赖当前选中的订阅源），隐藏后工作台铺满 NavRail 右侧。
+   与 main-graph 分开定义而不是合并选择器：两者语义不同——graph 是"临时全屏看一眼"，
+   workbench 是"一个正经的模式"，将来若给工作台加自己的布局约束不会互相牵连。 */
+.app.main-workbench .feed-panel {
+  display: none;
+}
+
+/* 资料库空间：列表 + 笔记编辑器 / PDF 查看器，与订阅源无关，订阅栏同样让位。
+   与 workbench 分开定义——资料库是"阅读/写作"形态（窄栏 + 主区），
+   工作台是整幅仪表盘，将来两者的布局约束会分叉。 */
+.app.main-notes .feed-panel {
+  display: none;
+}
+
+/* 推荐流不再隐藏订阅栏（2026-12-01）。
+   原先推荐的定位是"以关注实体为中心的全局流，与订阅源选择无关"，于是整块订阅栏
+   被隐藏。但推荐现在是「阅读」空间内的一个子页签，同一个空间里切页签却让最左栏
+   整块消失，正是这次导航收缩要消除的骨架跳动——用户在 订阅/推荐 之间来回切时，
+   内容左边界会在 58 与 316 之间横跳。推荐对订阅栏"没有依赖"不等于"必须隐藏"：
+   保留它，两栏的宽度变量（--feed-w / --article-w）与阅读完全一致，
+   三个子页签的左边界是同一个坐标。 */
+
+/* 研究事件类型徽标（finance 预设领域）全局类
+   时间线 / 仪表盘 / 关系图节点统一通过 `type-${event_type}` 引用这些类。
+   business 七类在其组件 scoped 内定义，finance 四类此前缺失、落到默认样式（去投资化）。
+   这里补齐，token 见 :root 的 --entity-earnings/rating/ipo/dividend；文字色恒定白（与 business 类一致）。 */
+.type-earnings { color: var(--tone-fg); background: var(--entity-earnings); }
+.type-rating { color: var(--tone-fg); background: var(--entity-rating); }
+.type-ipo { color: var(--tone-fg); background: var(--entity-ipo); }
+.type-dividend { color: var(--tone-fg); background: var(--entity-dividend); }
+/* 新增 finance 事件类型徽标（与后端 PRESET_DOMAINS.finance 扩展同步） */
+.type-profit_warning { color: var(--tone-fg); background: var(--entity-profit_warning); }
+.type-buyback { color: var(--tone-fg); background: var(--entity-buyback); }
+.type-reduce { color: var(--tone-fg); background: var(--entity-reduce); }
+.type-restructuring { color: var(--tone-fg); background: var(--entity-restructuring); }
+.type-financing { color: var(--tone-fg); background: var(--entity-financing); }
+.type-unlock { color: var(--tone-fg); background: var(--entity-unlock); }
+.type-violation { color: var(--tone-fg); background: var(--entity-violation); }
+.type-margin { color: var(--tone-fg); background: var(--entity-margin); }
+.type-northbound { color: var(--tone-fg); background: var(--entity-northbound); }
+.type-dragon_tiger { color: var(--tone-fg); background: var(--entity-dragon_tiger); }
+
+/* Scrollbar（全应用统一风格）
+   6px 宽、tertiary 42% 的半透灰、全圆角胶囊，安静地贴在面板右缘。
+   2026-11-29 从 4px 加宽：终端风界面里滚动条承担"读位置"的职责，
+   4px 在长列表上几乎看不见，无法判断当前处于列表的哪一段。
+   此前各组件曾各自重写过一套更粗的样式，导致正文栏、弹窗、代码块与两个列表
+   风格不一致，现已统一收敛到这一处——组件内不再出现 ::-webkit-scrollbar。
+   注意 --sb-w 必须与此处的 width 同步，供容器做左侧配重。 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 滚动条 thumb：从纯 --border 改为"主色微调过的中性色"。
+   纯灰 thumb 在蓝黑外壳上读作一条不属于任何体系的黑边；
+   掺 12% 主色后它仍是中性色（不抢注意力），但归属到界面色系里。
+   hover 才转主色：滚动条是"要用时才注意到"的元素，常态不该有颜色。 */
+::-webkit-scrollbar-thumb {
+  /* 6px 宽下 34% 太淡（读不出位置），提到 42%：滚动条在终端风里是"读位置"的标尺，
+     允许它有存在感；hover 才转主色这一条不变。 */
+  background: color-mix(in srgb, var(--text-tertiary) 42%, transparent);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--primary);
+}
+
+/* ─── 微交互基线 ────────────────────────────────────────────────────────────
+   全局兜底：未显式定义动效的按钮继承统一手感（hover 抬升、按下回弹），
+   表单控件 focus 时统一出现主色光环。组件自定义动效会用更高特异性的规则覆盖这里。 */
+button {
+  font-family: inherit;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+button:not(:disabled):active { transform: scale(0.96); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 键盘焦点环：一处规则覆盖全应用（含弹窗里的每个按钮）。
+   此前只有 input / textarea / select 有 :focus-visible，**按钮从来没有画过焦点环** ——
+   而弹窗是焦点陷阱最严密的地方（Tab 在里面循环），键盘用户看不见自己停在哪。
+   写法与仓内既有的 4 处手写焦点环保持一致（AppSwitch / AppTooltip / FeedListItem / ToastHost）。 */
+button:focus-visible,
+[role='button']:focus-visible {
+  /* 实线环保留（无障碍需要可判定的硬边界，纯光晕在浅底上可能不足 3:1），
+     但把它从"贴边的 2px 硬框"改成"offset 3px + 外层 12% 主色光晕"：
+     现代产品里焦点态读作"这块被点亮"，而不是"这块被框住"。 */
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 12%, transparent);
+  /* 焦点环是状态指示，不是装饰：加过渡会让"按 Tab 之后才慢慢出现"，
+     键盘用户会以为没生效而连按两次。所以这里刻意无过渡。 */
+  transition: none;
+}
+/* 输入框等的焦点态沿用下方 input:focus-visible 的 box-shadow 环，
+   与组件内各自的 border-color 焦点态叠加成"边框变色 + 外圈光环"，不要互相覆盖。 */
+
+/* 文本输入类控件默认不继承字体（浏览器按控件自带字体渲染），统一显式继承，
+   这样才能跟随界面字体（内置 Inter + Noto Sans SC）；组件内更具体的规则仍可覆盖。 */
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+/* ─── 按钮体系（.btn 族）─────────────────────────────────────────────────────
+   收敛前：RulesModal / FeedPanel / GlobalModal / SettingsModal 各自复制了一份
+   `.btn` 基类（内边距 6px 或 7px、高度 30/32px 不一），并各自重复定义
+   `.btn-primary`，研究工作台又另起一套 `.btn-secondary` / `.btn-back`。
+
+   关键陷阱：`.btn-primary` 是"修饰类"，它只覆盖配色，圆角 / 内边距 / 边框 /
+   字号全部来自基类 `.btn`。模板一旦漏写基类（写成 `class="btn-primary"`），
+   按钮就退化成浏览器原生外观（方角、系统内边距）——这正是「过滤规则」添加
+   按钮看起来像系统控件的根因。现在类族收敛到全局单一来源，组件内只保留
+   布局性声明（flex 容器、对齐等），从结构上消除"漏写基类"的可能。
+
+   使用约定：
+   - `.btn` 基类**自身即次级按钮外观**，可单独使用（如各弹窗的「取消」）；
+   - 配色修饰类：`.btn-primary` 实心（纯色，不用渐变）/ `.btn-soft` 浅底主色 /
+     `.btn-danger` / `.btn-danger-text`，必须与 `.btn` 同用；
+   - 形态类：`.btn-icon`（方形）/ `.btn-quiet`（幽灵，可叠 `-danger`）/ `.btn-round`（圆形）；
+   - 尺寸档 `.btn-sm` / `.btn-mini` / `.btn-form` 同样叠加在 `.btn` 之上。
+
+   四条硬约束（违反任何一条都会让按钮族重新退化成分散的自建样式）：
+   ① 组件里**不得**再定义 `.btn` / `.btn-*`——需要新形态就往这里加角色类；
+   ② 不写死宽高，尺寸只走尺寸档（`.btn-icon` 靠 `aspect-ratio` 从高度推宽度）；
+   ③ 禁用态不自己写 `opacity`，继承 `button:disabled` 的基线 0.5；
+   ④ 组件内只保留布局性声明（`opacity` 渐显、`position`、`flex-shrink`、对齐）。 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: 32px;
+  padding: 0 var(--sp-35);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--btn-bg);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  /* 统一过渡：主按钮按下有位移、次级按钮换描边色，都需要它才有"响应感" */
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform 0.1s var(--ease);
+}
+/* 默认（次级）按钮的悬浮反馈：描边与文字转主色，与列表项 hover 语言一致。
+   过场动画继承上方全局 `button` 基线的 transition，无需在此重复声明。 */
+.btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+/* 禁用态与 `button:disabled` 的全局基线同值（0.5）。此前这里是 0.6，而各处自建
+   按钮又各自写了 .4 / .5 / .55，同一个弹窗里三种"变灰程度"，读起来像三种禁用语义。 */
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 次级按钮的两个别名：GlobalModal 用 .btn-secondary、SettingsModal 用 .btn-default，
+   语义与外观完全一致，故合并声明并保留两个名字，避免改动既有模板。
+   悬浮改用浅灰底 + 深字（比描边变色更"安静"，适合弹窗底部的取消类按钮），
+   声明位置在基类之后，靠同特异性下的源码顺序覆盖 .btn:hover。 */
+.btn-default,
+.btn-secondary {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+.btn-default:hover:not(:disabled),
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--fill);
+  color: var(--text-primary);
+}
+
+/* 主按钮：纯色实心。
+   ── 为什么不用跨色相渐变（这版之前是渐变 + 发光投影，被读作"霓虹"）──
+   ① 三段渐变落在 32px 高的色块上，过渡区只有一两个像素，人眼读到的不是
+      "颜色过渡"而是"边缘在发亮"；
+   ② hover 靠叠 12% 白色高光提亮，会让色相滑一次——鼠标扫过一排按钮时
+      整片界面在变色；
+   ③ 旧版用 28% 主色的带色投影，在浅底上会晕出一圈紫光。
+   三点叠起来就是"霓虹"。纯色版只剩一个稳定的色块，"主操作"由
+   **它是页面上唯一的实心块**来表达，不需要发光也不需要变色相。
+
+   投影改用中性微投影 `--shadow-xs`：只压住边缘，不产生颜色外溢。
+   注意 hover 必须把 `border-color` / `color` 写全——`.btn:hover:not(:disabled)`
+   的特异性 (0,3,0) 高于 `.btn-primary` (0,1,0)，漏写会被它抢回主色文字。 */
+.btn-primary {
+  /* 双层背景：上层白色渐变（顶 14% → 58% 处归零），下层实色主色。
+     只叠光、不混色——混白会得到第二个色相（偏灰的紫），在深色主题尤其明显。 */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 58%),
+    var(--primary-solid);
+  border-color: transparent;
+  color: var(--tone-fg);
+  box-shadow: var(--shadow-xs);
+}
+.btn-primary:hover:not(:disabled) {
+  /* 只换档加深，不动色相。用 --primary-solid-hover 而不是 --primary-hover：
+     后者是为"浅底上的紫字"调的档，在暗色下偏亮，白字会掉到 4.5 以下。 */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 58%),
+    var(--primary-solid-hover);
+  border-color: transparent;
+  color: var(--tone-fg);
+}
+.btn-primary:active:not(:disabled) {
+  /* 按下时轻微内缩并收掉投影，表达"按进去了" */
+  transform: translateY(0.5px);
+  box-shadow: none;
+}
+
+/* 危险操作（删除等）：常显危险色描边，提示"这一步不可逆"。
+   注意悬浮态必须把 border-color/color 一并写全——`.btn:hover:not(:disabled)`
+   的特异性（0,3,0）高于 `.btn-danger`（0,1,0），只写 background 会被它抢走配色。 */
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+.btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  background: var(--danger-fg);
+}
+
+/* 弱危险：默认中性、仅在悬浮时透出危险色。用于列表行内的删除按钮——
+   整列常显红字会造成视觉噪音，这里刻意"安静"。 */
+.btn-danger-text:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  background: var(--danger-fg);
+}
+
+/* 尺寸档：弹窗底部操作区用默认 32px，列表行内用 sm(28px) / mini(24px) */
+.btn-sm {
+  height: 28px;
+  padding: 0 var(--sp-3);
+  font-size: 12px;
+}
+.btn-mini {
+  height: 24px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+}
+
+/* 表单行档（34px）：与 `.as-trigger` / 输入框同高。
+   为什么单独一档而不是压到 32：32 与 34 对应两个不同场景——32 是弹窗底部操作区
+   （旁边没有输入框），34 是"和输入框并排"（全应用表单控件统一 34）。
+   把表单行里的按钮压到 32，会在同一个 flex 行里比输入框矮 2px，看着像没对齐。 */
+.btn-form {
+  height: 34px;
+}
+
+/* 浅底主色：表达"这是主操作，但不必和页面上唯一的实心按钮抢焦点"。
+   用于反复出现的操作（重新评分、跟踪标的）。
+
+   ── 一切用现成 token，不写 `color-mix`（上一版这里混过一轮，别再改回去）──
+   上一版描边是 `color-mix(--primary 45%, transparent)`、hover 底是混合 15%，
+   但**主色与透明色混合的结果是灰调**，落在浅底上像"脏掉的主色"而不是"淡一点的主色"：
+   `--primary` 混 55% 透明后饱和度被拉低一大截，同一排按钮里它和
+   `.btn-primary` 的纯蓝描边放在一起，会被看成两种不同的颜色而不是同一色的两个浓度。
+   现在描边/文字直接取 `--primary`，底色取现成的 `--primary-tint` / `--primary-soft`，
+   四个值全部来自主题令牌，浅深两套主题各自定义，不存在"算出来的中间色"。
+
+   hover 全部换档、不算中间色：底色 `--primary-tint` → `--primary-soft`（深一档的现成令牌），
+   描边与文字 → `--primary-hover`。文字改用 hover 档是必须的：`--primary-soft` 比
+   `--primary-tint` 叠在浅底上的结果更深，若文字仍是 `--primary`，对比度会从 4.33:1
+   掉到 4.21:1；换成更深一档的 `--primary-hover` 后反而升到 5.6:1。
+   仍然不转实心——"hover 变实心"是此前各处自建按钮留下的分歧，对重复操作扰动过大。 */
+.btn-soft {
+  border-color: var(--primary);
+  background: var(--primary-tint);
+  color: var(--primary-text);
+}
+.btn-soft:hover:not(:disabled) {
+  border-color: var(--primary-hover);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+
+/* 方形图标按钮：把 `.btn` 的横向内边距换成正方形，描边 / 底色 / hover 全继承 `.btn`。
+   尺寸只由 `.btn-sm`(28) / `.btn-mini`(24) 决定，本类刻意不写高度——
+   写死高度再叠 `.btn-mini` 会得到"高 24 宽 32"的长方形（`aspect-ratio` 需要
+   高度是确定值才能算出宽度，两者冲突）。 */
+.btn-icon {
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+/* 图标钮里的 svg 一律 16×16（按钮 32，`.btn-sm` 下 28 也仍是 16 的图标）。
+   模板里的 `<svg>` 若既不写 width/height 又无 CSS 尺寸，会按 SVG 默认尺寸
+   （300×150）参与布局：按钮被 `aspect-ratio` 约束成正方形，图标却溢出边界、
+   盖住相邻按钮——表现就是"这一排图标钮有的看不见"。实体管理曾整排踩过。
+   这条是兜底：模板属性仍应写全（与本文件之外的既有写法一致），漏了也不至于坏。 */
+.btn-icon svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* 幽灵变体：行内工具栏里"平时别出声"的按钮。无描边、透明底，hover 才浮出浅底。
+   `.btn-quiet-danger` 与它同用，hover 透出危险色（删除类操作）。 */
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.btn-quiet:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--fill);
+  color: var(--primary);
+}
+.btn-quiet-danger:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--danger-fg);
+  color: var(--danger-text);
+}
+
+/* 圆形：启停开关、确认点、药丸式筛选片。 */
+.btn-round {
+  border-radius: var(--r-pill);
+}
+
+/* 文字链式按钮：视觉上是一条链接，行为上是按钮（弹窗内的「← 返回列表」）。
+   刻意不带 `.btn` 基类——它不该有描边、底色和 32px 高度，否则会把标题行推歪。
+   但 `font-family: inherit` 必须显式写：脱离 `.btn` 后会退回系统控件字体。 */
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: var(--fs-modal-label);
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+/* ─── 键帽（全局工具类 · 这套界面的签名细节）───────────────────────────────
+   为什么键帽是这个产品的签名：它的每一次主要操作都有键盘等价物
+   （`⌘K` 命令面板、`D` 关系图、`T` 推荐流、`?` 快捷键总表、`Esc` 专注模式）。
+   把可用键位做成 20px 高的小键帽，比写「按 Ctrl+K 打开命令面板」更容易被记住，
+   也是唯一一个"换个产品就不成立"的细节。
+
+   用 <kbd> 而非 <span>：读屏会念作"键"，语义准确。
+   规格统一为 20px 高 / 5px 圆角 / 11px 等宽字 —— 三处调用（空态入口卡、
+   命令面板入口、快捷键总表）都用同一份，禁止在组件里另写尺寸。 */
+.kbd {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--fill);
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* 需要按键名对齐成一列的场合（快捷键总表）：给一个统一的最小宽度，
+   否则 "K" 与 "Alt + ←" 会让右侧说明文字左右参差。 */
+.kbd-block {
+  min-width: 44px;
+  justify-content: center;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* ─── 下拉选择器 ────────────────────────────────────────────────────────────
+   全应用的下拉统一用 AppSelect 组件（src/components/AppSelect.vue），
+   其触发器 / 浮层 / 箭头 / focus 光环的样式都封装在组件自身的 scoped 样式里，
+   跟随设计令牌，原生 <select> 不再直接裸用，因此这里不保留全局下拉样式。 */
+
+/* ─── 骨架屏（全局工具类）─────────────────────────────────────────────────────
+   三个列表的加载态 + AI 摘要生成中态共用同一套视觉语言。此前 `.sk-line`
+   定义在 ContentColumn 的 scoped 样式里，订阅栏与文章列表够不着，
+   各自只能退化成纯文字「加载中...」——同一应用里两种加载语态。
+   现在提升为全局，三处引用同一份定义。
+
+   载荷约定：骨架块的**行数与宽度由调用方决定**（用 .sk-line / .sk-line-short
+   组合），本类只负责"一根条"的基础外观——底色、圆角、掠光动画。
+   组件内再用 scoped 样式调条高与容器布局，以贴合各自的真实行高。 */
+.sk-line {
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(
+    90deg,
+    var(--fill) 0%,
+    var(--fill-secondary) 50%,
+    var(--fill) 100%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.4s ease-in-out infinite;
+}
+/* 短条：模拟列表里"次要信息行"的长度不均，避免机械等宽显得假 */
+.sk-line-short { width: 62%; }
+
+/* 骨架屏容器（全局工具类）：文章列表 / 订阅栏 / 关系图加载态共用布局基座。
+   只定义 flex 纵排——行间距、内边距与真实条目的几何对齐仍由各组件 scoped 覆盖
+  （scoped 带属性选择器，特异性高于此处）。
+   注：关系图加载态此前没有任何容器样式（.sk-line 是行内元素、高度不生效，
+   骨架屏实际不可见），提升为全局后顺带修复。 */
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+}
+.skeleton-row {
+  display: flex;
+  align-items: center;
+}
+
+@keyframes sk-shimmer {
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+
+/* ── 无障碍：尊重系统的"减少动态效果"设置。
+   掠光是纯装饰动画，关掉后骨架屏仍是静态浅条，不影响"正在加载"的表达。 */
+@media (prefers-reduced-motion: reduce) {
+  .sk-line { animation: none; }
+}
+
+/* ─── 转圈指示器（全局工具类）─────────────────────────────────────────────────
+   AI 相关的"进行中"状态共用同一个转圈：正文栏标题状态行、AI 摘要卡、研究事件 FAB。
+   这三处分属不同组件（ContentColumn / ArticleSummaryCard / ResearchFab），
+   scoped 样式跨不过组件边界，故与 .sk-line 同理提升为全局类——
+   各调用方只用 scoped 样式收尺寸（如 `.summary-card .ai-spinner { … }`）。
+
+   `@keyframes ai-spin` 必须与它同处一份样式表：scoped 下 Vue 会给 keyframes 名
+   带上作用域后缀，若规则在全局、keyframes 留在某个组件里，动画名就会对不上而静默失效。 */
+.ai-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: ai-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes ai-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ─── 设置面板 · 行式布局原语（全局工具类）────────────────────────────────────
+   2026-12-01 设置面板改版：从「label 在上 / 满宽控件 / 长 hint 在下」的三段纵排，
+   改为「左侧标题+一句副描述、右侧定宽控件」的水平行 + 分区卡片。
+
+   为什么要重做而不是改旧的 .form-*：三段纵排的根本问题在于**控件与说明共占一个
+   纵向节奏**——一行 100px，说明越长控件被推得越远，面板里真正能操作的区域被
+   文字挤到只剩三分之一。行式布局把「可操作」与「可解释」放进同一行，
+   行高因此恒定（48px），一屏能放下 9~10 项。
+
+   旧的 .form-group / .form-label / .form-input / .form-hint / .setting / .divider
+   仍然保留：自动化 tab 的「新建任务」内联表单是一次性输入再提交，不是设置项，
+   用行式布局反而会把 cron / 阈值这类需要读全的输入压窄。两套并存是有意的分工，
+   不是遗留。
+
+   命名统一 s- 前缀（settings），避免与业务类名撞车。 */
+.s-pane { padding: var(--sp-1) var(--sp-5) var(--sp-6); }
+
+/* 分区：一个 section = 一个小标题 + 一张卡片。用间距而非分割线来分组——
+   分割线只表达"下面还是同一类东西"，而设置页的每个 section 是不同领域。 */
+.s-section { margin-top: var(--sp-5); }
+.s-section:first-child { margin-top: var(--sp-2); }
+.s-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-1) var(--sp-05);
+  font-size: var(--fs-modal-meta);
+  font-weight: 600;
+  /* 中文不适合靠加宽字距做"标签感"（会拆散词），这一档只加 0.02em：
+     section 名多为 2~4 字且比正文小一号，靠字重 + 颜色足以成组。 */
+  letter-spacing: 0.02em;
+  /* 比行描述深一档：section 标题与描述同为 12px，若同色同级，
+     扫读时两者会糊成一片，分组就白分了 */
+  color: var(--text-secondary);
+}
+
+/* section 标题右侧的状态徽标（如「下一版启用」）：小一号、胶囊底，
+   不抢标题注意力，但让"这块当前不生效"一眼可见 */
+.s-section-badge {
+  margin-left: var(--sp-1);
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill-secondary);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 16px;
+}
+
+/* 卡片：1px 面板边 + 内嵌分隔线。行与行之间用 border-top 而不是 gap——
+   后者会让卡片变成"一串独立小卡"，而这里语义上是同一组的连续行。
+   外框取 --hair-strong 而非 --panel-border：深色主题下 --panel-border 与 --border
+   是同一个值（#2a2b31），卡片轮廓会和内部行线糊成一样粗；--hair-strong 在两套主题里
+   都比 --border 各偏一档（浅色更深、深色更亮），边界因此能被读出来。 */
+.s-card {
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* 设置行：左信息 + 右控件。min-height 而非固定 height，让副描述折成两行时行能长高 */
+.srow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-3) var(--sp-35);
+  min-height: 48px;
+}
+.srow + .srow { border-top: 1px solid var(--border); }
+/* 信息块必须 min-width:0，否则长描述会顶开右侧控件（flex 子项默认 min-width:auto） */
+.srow-info { flex: 1; min-width: 0; }
+.srow-title {
+  font-size: var(--fs-modal-label);
+  line-height: var(--lh-modal-label);
+  color: var(--text-primary);
+}
+.srow-desc {
+  margin-top: 1px;
+  font-size: var(--fs-modal-meta);
+  line-height: var(--lh-modal-meta);
+  color: var(--text-tertiary);
+}
+/* 控件区：不参与压缩；--w 变体给输入框一个固定宽度，避免一屏里出现
+   三四种宽度各异的输入框（这是"表单堆叠感"的重要来源）。 */
+.srow-ctl {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.srow-ctl--w { width: 236px; }
+/* 长路径 / 长地址用更宽的控件区：Vault 路径、代理地址这类值本身就有 30+ 字符，
+   236px 下只能看到前 20 个，等于没法确认自己填对了 */
+.srow-ctl--wide { width: 340px; }
+
+/* 行标题后的状态徽标（"已配置 / 未配置"）：不占独立一行，
+   它修饰的是这一行设置当前是否生效 */
+.row-status {
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: var(--fs-modal-meta);
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+.row-status.is-set {
+  color: var(--success-text);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+/* 选中服务商预设后短暂高亮 Key 输入框，把"接下来填这里"的视线路径点出来 */
+.srow.is-highlighted {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.srow.is-highlighted .s-input {
+  border-color: var(--accent);
+}
+
+/* 整行内容需要换行堆叠时（事件类型多选、统计网格）：信息在上、内容占满下一行 */
+.srow--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+/* 设置页专用输入框：比 .form-input 矮 6px（36 → 30），与右侧控件区的高度节奏对齐。
+   聚焦态从"只换边框色"改为"边框 + 3px 浅主色外环"——1px 边框变色在浅底上
+   对比不足，键盘操作时看不出焦点在哪。 */
+.s-input {
+  width: 100%;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 0 var(--sp-15);
+  font-size: var(--fs-modal-label);
+  font-family: inherit;
+  background: var(--surface);
+  color: var(--text-primary);
+  outline: none;
+  transition:
+    border-color var(--m-tap) var(--m-ease-out),
+    box-shadow var(--m-tap) var(--m-ease-out);
+}
+.s-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.s-input::placeholder { color: var(--text-tertiary); }
+
+/* 行内操作按钮组（"立即清理""备份"这类一次性动作，跟在对应设置行下方） */
+.s-actions {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-35);
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+/* section 标题右侧的文字按钮（"刷新""查看"这类低权重动作）。
+   用文字而不是图标：设置页里图标按钮没有常驻的 tooltip 位置，一个孤立的
+   圆圈箭头到底刷的是用量还是模型，用户得先点一次才知道。 */
+.s-linkbtn {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  font-weight: 500;
+  color: var(--primary-text);
+  cursor: pointer;
+}
+.s-linkbtn:hover { text-decoration: underline; }
+.s-linkbtn:disabled { color: var(--text-tertiary); cursor: default; text-decoration: none; }
+
+/* ─── 本月用量（设置 → AI）─────────────────────────────────────────────────
+   三个数字横向平铺而不是做成一行行 key-value：用量是"一眼看总量"的信息，
+   竖排三行会把 3 个数字拉成三倍高度，扫读时还要左右移动视线。 */
+.usage-sum {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--border);
+}
+.usage-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--sp-15) var(--sp-35);
+}
+.usage-cell + .usage-cell { border-left: 1px solid var(--border); }
+.usage-num {
+  font-family: var(--font-num);
+  font-size: 18px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.usage-lbl {
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+.usage-list { margin: 0; padding: 0; list-style: none; }
+.usage-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  padding: var(--sp-15) var(--sp-35);
+  font-size: var(--fs-modal-meta);
+}
+.usage-row + .usage-row { border-top: 1px solid var(--border); }
+.usage-scene {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-vals {
+  flex-shrink: 0;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.usage-empty {
+  padding: var(--sp-3) var(--sp-35);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+
+/* ─── 分段控件（3~4 个选项的枚举用，不再用下拉）────────────────────────────
+   下拉需要两次点击（展开 + 选中）才能看到并改变当前值，而 3~4 个选项全部平铺
+   的成本只有 120px 宽。取值越少，平铺越划算。 */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--fill);
+  border-radius: var(--r-md);
+}
+.seg-item {
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: none;
+  background: none;
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: var(--fs-modal-meta);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--m-tap) var(--m-ease-out),
+    color var(--m-tap) var(--m-ease-out);
+}
+.seg-item:hover { color: var(--text-primary); }
+/* 选中态：淡主色底 + 主色描边 + 主色字。
+   原先是"白底 + 紫字"，但分段控件几乎总放在白卡上——白底在白卡上看不见，
+   于是只剩字色变化，"选了哪个"完全依赖读完三个词才能判断。
+   分段控件的全部意义就是一眼看到选中项，所以底色与描边都必须变化。 */
+.seg-item.active {
+  background: var(--primary-tint);
+  color: var(--primary-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent);
+}
+/* 深色下不再单独覆盖：--primary-tint 是半透明主色，在深色 --fill 凹槽上
+   同样是"比底更亮且带色相"，浮起感成立，不必再换一档底色。 */
+.seg-item:disabled { cursor: default; opacity: 0.55; }
+
+/* ─── 主题预览卡（浅色 / 深色 / 跟随系统）──────────────────────────────────
+   "跟随系统"必须能一眼看出是"两半"——用文字标签表达不了这层语义，
+   所以三格都用同一套缩略界面，只有底色不同。 */
+.theme-row { display: flex; gap: var(--sp-1); }
+.theme-card {
+  position: relative;
+  width: 52px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--m-tap) var(--m-ease-out),
+    box-shadow var(--m-tap) var(--m-ease-out);
+}
+.theme-card:hover { border-color: var(--text-tertiary); }
+.theme-card.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-tint);
+}
+/* 缩略界面：4px 内衬模拟"窗口边框"，框内左窄条（侧栏）+ 两条长度不等的文字线。
+   用 span 而非伪元素，因为"跟随系统"那格要在内部做左右分色。
+   侧栏占框内宽度的 30%：原先 14px 只占 27%，在小格里读成"一条边"而不是"一块侧栏"，
+   三格于是只剩底色差异。 */
+.theme-card .tc-fill {
+  inset: 4px;
+  border-radius: 3px;
+}
+.theme-card .tc-side {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: 13px;
+  border-radius: 3px 0 0 3px;
+}
+.theme-card .tc-line {
+  position: absolute;
+  left: 21px;
+  height: 2px;
+  border-radius: 1px;
+  width: 18px;
+}
+.theme-card .tc-line.l1 { top: 10px; }
+/* 第二条更短：等长的两条线读作"表格边框"，不等长才读作"正文两行" */
+.theme-card .tc-line.l2 { top: 16px; width: 11px; }
+
+/* 保存状态条（底栏左侧）：写入中 / 已保存 / 失败三态共用一行文字，
+   小圆点只做状态色，不写"成功/失败"字样——位置固定、颜色即可读。 */
+.sync-state {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-05);
+  font-size: var(--fs-modal-meta);
+  color: var(--text-tertiary);
+}
+.sync-state::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sync-state.is-saving { color: var(--text-tertiary); }
+.sync-state.is-saved { color: var(--success-text); }
+.sync-state.is-error { color: var(--danger-text); }
+
+/* ─── 设置面板表单原语（全局工具类）─────────────────────────────────────────────
+   「设置」弹窗的五个 tab 各是独立组件（SettingsGeneralTab / SettingsAiTab /
+   SettingsObsidianTab / SettingsAutomationTab / SettingsDataTab），下面这些排版
+   原语被其中多个共用；scoped 样式跨不过组件边界，故与 .sk-line / .state-block
+   同惯例提升为全局类。已核实：这些类名全项目只在「设置」弹窗系列出现，
+   提为全局不会波及其它组件（组件内只需保留各自独有的样式）。 */
+/* 旧版整页内边距（.tab-pane）已随设置面板改版删除：五个 tab 统一用 .s-pane。
+   旧表单原语（.form-group / .form-input / .form-hint）保留——自动化 tab 的
+   「新建任务」内联表单仍是一次性输入再提交，用行式布局会把 cron / 阈值压窄。 */
+
+/* 设置行（开关型） */
+.setting {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.setting:last-of-type { border-bottom: none; }
+.setting-info h4 { font-size: var(--fs-md); font-weight: 600; margin-bottom: var(--sp-025); }
+.setting-info p { font-size: var(--fs-sm); color: var(--text-tertiary); }
+
+/* 表单 */
+.form-group { margin-bottom: var(--sp-4); }
+.form-label {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  margin-bottom: var(--sp-05);
+  font-weight: 500;
+}
+.form-input {
+  width: 100%;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 0 var(--sp-15);
+  font-size: var(--fs-md);
+  background: var(--surface);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color var(--dur) var(--ease);
+  /* 输入框不继承字体是浏览器默认行为，显式 inherit 才能跟随界面字体 */
+  font-family: inherit;
+}
+/* 多行输入：与 `.form-input` 搭配用（`class="form-input form-textarea"`）。
+   `.form-input` 的 `height: 36px` 与 `padding: 0` 是给单行写的，textarea 直接套会
+   被压成一行且文字贴上下边——必须在这里覆盖掉。
+   `min-height` 保住空态时的视觉高度与单行框一致，展开后靠 `rows` 和拖拽控制。 */
+.form-textarea {
+  height: auto;
+  min-height: 36px;
+  padding: var(--sp-15);
+  line-height: 1.5;
+  resize: vertical;
+}
+.form-input:focus { border-color: var(--primary); }
+.form-input::placeholder { color: var(--text-tertiary); }
+.form-hint { font-size: var(--fs-xs); color: var(--text-tertiary); margin-top: var(--sp-1); }
+
+/* 内容分隔线（同一 tab 内不同分组之间） */
+.divider { height: 1px; background: var(--border); margin: var(--sp-3) 0; }
+
+/* 等宽按钮组（常规 tab 的「立即清理」与数据 tab 的备份 / OPML 共用） */
+.opml-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.opml-actions .btn { flex: 1; justify-content: center; }
+
+/* 保存 / 操作结果提示 */
+.save-hint {
+  font-size: var(--fs-sm);
+  color: var(--primary);
+  margin-top: var(--sp-1);
+  /* 导出/备份成功后会显示文件的绝对路径，必须允许在任意字符处折行，
+     否则长路径会把设置面板撑出横向滚动条 */
+  overflow-wrap: anywhere;
+}
+
+/* ─── 研究工作台共用原语（全局工具类）─────────────────────────────────────────
+   被研究工作台拆出的多个页签组件共用，scoped 样式跨不过组件边界故提升至此。
+   提升前已 grep 确认：.filter-bar / .extract-msg 全项目唯一；.empty-state 与
+   DigestModal 的 scoped 定义同值、ContentColumn 的 scoped 版覆盖了这里全部属性
+   （scoped 特异性更高），提为全局对二者零波及。 */
+
+/* 筛选条（时间线 / 关系图的参数条） */
+.filter-bar { display: flex; align-items: center; gap: var(--sp-2); }
+
+/* 操作结果提示（时间线的提取/删除 / 报告的生成/读取共用同一套提示位） */
+.extract-msg {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  /* 结果描述含绝对路径（长且无空格），必须允许任意位置折行，否则会撑破工具条 */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.extract-msg.error { color: var(--danger-text); }
+
+/* 空态（时间线 / 报告 / 实体管理） */
+.empty-state { text-align: center; padding: var(--sp-10) 0; color: var(--text-tertiary); }
+.empty-state p { margin: 0 0 var(--sp-2); font-size: var(--fs-base); }
+.empty-state .hint { font-size: var(--fs-sm); }
+
+/* 实体归属标注（时间线组头 / 实体管理列表共用）
+   `--primary-tint` 只能当底、`--primary-text` 当字；实色块上才用 `--tone-fg`。
+   面积小、信息量高（"这东西是谁的"），但不与名字抢层级，故取元信息档 11。 */
+.entity-parent {
+  padding: 0 var(--sp-05);
+  border-radius: var(--r-sm);
+  background: var(--primary-tint);
+  color: var(--primary-text);
+  font-size: var(--fs-modal-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14em;
+}
+
+/* ─── 关系图舞台共用原语（全局工具类）────────────────────────────────────────
+   原为 ResearchGraphTab 的 scoped 样式；迁到主屏关系图视图（GraphView）后
+   成为全局原语（弹窗内已不再有图页签，现唯一消费者是 GraphView）。 */
+
+/* 参数条：时间窗 / 最小共现数 / 统计文案 / 重算按钮（主屏视图另加返回按钮） */
+.graph-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* 统计文案：节点数 / 边数 / 参与扫描的文章数 */
+.graph-stat {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+/* 计算失败提示 */
+.graph-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--danger-text);
+}
+
+/* 画布舞台：flex:1 + min-height:0 是画布能在容器内正确收缩的关键；
+   min-height 兜底：容器很矮时不至于把图画成一条缝 */
+.graph-stage {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+}
+
+/* 画布与状态占位都直接铺满舞台：`.state-block` 自身只按内容撑高，
+   不加这条会让空态缩在左上角，与加载完成后铺满的画布形成跳版 */
+.graph-stage > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ─── 未读数角标（全局工具类）─────────────────────────────────────────────────
+   侧边栏三个位置共用（FeedListItem 条目行 / FeedPanel 文件夹分组头 / 标签行），
+   故从 FeedPanel 的 scoped 提升为全局。纯数字 + 中性灰底胶囊。
+   2026-11-26 降频主色：侧栏每一行未读都曾是一粒紫胶囊，主色被稀释成背景噪音；
+   未读的紧迫感由字重与数字本身承担，主色只留给主按钮 / 选中项 / 未读圆点。 */
+.feed-item-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 1px var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--fill-secondary);
+  /* 等宽数字：同一侧栏里 9 / 42 / 128 三种长度的角标右边缘对齐，
+     扫读时不会因为数字宽度不同而"跳动" */
+  font-family: var(--font-num);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── 列表状态占位（空 / 错误）────────────────────────────────────────────────
+   订阅栏与文章列表的空态、无结果态此前只有裸文字（部分类名甚至没有任何样式定义），
+   与已实现的骨架屏风格割裂。这里统一：居中 + 三级文字色 + 标志位，
+   三个列表共用同一套状态表达。 */
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-15);
+  padding: var(--sp-12) var(--sp-6);
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+/* 状态区的品牌标志位：只给主空状态用（小尺寸列表不放，避免过度使用） */
+.state-logo {
+  margin-bottom: var(--sp-05);
+  opacity: 0.85;
+  line-height: 0;
+}
+/* 补充引导：主文案下方的次级说明，用三级文字色后退一档 */
+.state-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  opacity: 0.8;
+}
+/* 错误态：语义色优先于中性灰，让"出错了"和"这里是空的"在余光里就能区分 */
+.state-block.is-error { color: var(--danger-text); }
+
+/* ─── 标签 chip（全局工具类）──────────────────────────────────────────────────
+   标签的颜色由后端存"颜色名"，调用方通过内联自定义属性 `--tag-c`（见 `stores/tags.ts`
+   的 `tagColorVar`）注入实际色值；这里只定义形状与排版，不写任何字面色值。
+   缺省回退到中性 slate，保证"新建时未选色"的标签也有确定外观，
+   而不是让 `var(--tag-c)` 落空导致整条 background 声明作废。 */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 96px;
+  height: 16px;
+  padding: 0 var(--sp-05);
+  border-radius: var(--r-pill);
+  background: var(--tag-c, var(--tone-slate));
+  color: var(--tone-fg);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+/* 「+N」折叠 chip：不承载标签本身，用中性填充与次级文字色退出视觉竞争 */
+.tag-chip-more {
+  background: var(--fill-secondary);
+  color: var(--text-secondary);
+}
+
+::selection {
+  background: var(--primary-tint);
+}
+
+/* Responsive Layout */
+@media (max-width: 1024px) {
+  /* 窄屏下列布局退化为抽屉/堆叠，分隔条拖拽无意义，故隐藏 */
+  .col-resizer {
+    display: none;
+  }
+  .feed-panel {
+    position: fixed;
+    left: -220px;
+    top: var(--tb-h);
+    bottom: 0;
+    z-index: 400;
+    transition: left var(--dur) var(--ease);
+    box-shadow: 2px 0 8px rgba(0,0,0,0.1);
+  }
+  .feed-panel.open {
+    left: 0;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .feed-panel {
+    width: 180px;
+  }
+}
+
+@media (max-width: 768px) {
+  .feed-item, .article-item {
+    padding: var(--sp-3) var(--sp-4);
+    min-height: 48px;
+  }
+}
+
+.panel-overlay {
+  position: fixed;
+  inset: var(--tb-h) 0 0 0;
+  background: rgba(0,0,0,0.3);
+  z-index: 250;
+  display: none;
+}
+
+.panel-overlay.show {
+  display: block;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   科技风仪表盘组件类族（.tech-*）
+   ═══════════════════════════════════════════════════════════════════════
+   供实体仪表盘（EntityDashboardModal）与研究报告 HTML 共用的设计语汇：
+   分组序号 chip / 计数徽标 / 左侧强调竖条卡片 / 竖向时间线 / 双列网格。
+
+   **配色纪律**：本组不定义任何色值，全部引用既有令牌
+   （--primary / --float-* / --cap-* / --tone-* / --entity-*）。
+   因此亮暗主题自动生效——换主题即换配色，无需改这里。
+   新增令牌时必须用 var(--x) 引用已定义变量，否则整条声明会静默作废
+   （CSS 规范：未定义的自定义属性让声明失效，而非回退到无样式）。 */
+:root {
+  /* 主色描边：从 --primary 派生，亮暗各自动适配。
+     用于卡片发丝描边与序号 chip 边框，是"发光轮廓"语汇的唯一来源。 */
+  --tech-line: color-mix(in srgb, var(--primary) 26%, transparent);
+  --tech-line-strong: color-mix(in srgb, var(--primary) 46%, transparent);
+  /* 这里曾有一个 --tech-glow（12% 主色，给卡片 hover、时间线节点、折叠钮做光晕）。
+     已删：光晕是"边缘在发光"，不是"有质感"——它与整仓「纸与墨、只靠发丝线与
+     面板台阶分层」的方向正面冲突，而市场面板是当初按文件改时唯一漏在外面的一块。
+     需要浅底时用 --primary-soft / --primary-tint，别再造一个中间令牌。 */
+  /* 左侧强调竖条：实心主色，不透明度略低于 1 以免过于抢眼 */
+  --tech-rail: color-mix(in srgb, var(--primary) 72%, transparent);
+}
+
+/* ── 分组头：序号 chip + 类型名 + 右侧计数徽标 ────────────────────────
+   布局用 flex + gap；计数徽标 margin-left:auto 推到行尾。
+   ⚠️ flex 行内基准宽之和若超出容器，末位元素会被压成最小内容宽度
+   （文字折成竖排或被裁）。故窄容器下靠 .tech-group-head 的
+   flex-wrap + 徽标换行兜底，见下方 @media。 */
+.tech-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--tech-line);
+}
+
+/* 分组序号：等宽字体 + 主色描边，是参考页「大号数字做视觉锚点」语汇 */
+.tech-index {
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+  border: 1px solid var(--tech-line-strong);
+  border-radius: var(--r-sm);
+  padding: var(--sp-025) var(--sp-2);
+  flex-shrink: 0;
+}
+
+/* 分组标题 */
+.tech-group-title {
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+/* 计数徽标：贴行尾。flex-shrink:0 + nowrap 防止被压扁（末位元素挤压坑） */
+.tech-count {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  background: var(--fill);
+  border: 1px solid var(--tech-line);
+  padding: var(--sp-025) var(--sp-3);
+  border-radius: var(--r-pill);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ── 情报卡片：左竖条 + hover 上浮 ────────────────────────────────────
+   position:relative 使 ::before 的绝对定位以卡片为基准。
+   overflow:hidden 裁掉竖条溢出（竖条不设圆角，靠卡片圆角裁切）。 */
+.tech-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--tech-line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4) var(--sp-5);
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: var(--sp-3);
+  /* 只列真正会变的两个属性。原先还有 transform —— hover 时卡片上浮 2px，
+     与光晕是同一套「卡片漂在纸上」的语汇，一起去掉了。 */
+  transition: border-color var(--dur, 0.22s) ease,
+              box-shadow var(--dur, 0.22s) ease;
+}
+
+/* 左侧 3px 强调竖条：卡片主色的身份标识 */
+.tech-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--tech-rail);
+}
+
+.tech-card:hover {
+  border-color: var(--tech-line-strong);
+  box-shadow: var(--shadow-hover);
+}
+
+/* 卡片序号：与分组序号同族，但用主色实心以形成层级差 */
+.tech-card-num {
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+  padding-top: 2px;
+}
+
+/* 卡片标题：允许换行，min-width:0 防 grid 子项溢出 */
+.tech-card-title {
+  font-size: var(--fs-base);
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--text-primary);
+  margin-bottom: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 元信息行：时间 / 来源 / 类型徽标。flex-wrap 换行，末位不压缩 */
+.tech-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-2);
+}
+
+/* 等宽字体元信息（时间/来源名）：科技风细节 */
+.tech-meta-time,
+.tech-meta-src {
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 回退到报道日的日期：位置与宽度不变，只压一档颜色 */
+.tech-meta-time.is-inferred {
+  opacity: 0.7;
+}
+
+/* 摘要正文 */
+.tech-summary {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  line-height: 1.65;
+  margin-bottom: var(--sp-2);
+}
+
+/* source 跳转触发器：等宽小字 + 主色，hover 时箭头右上位移。
+   text-align 必须显式写 left：这个类是 <button>，浏览器默认 text-align:center，
+   而 flex 容器会把该值继承给匿名文本项 —— 短标题单行看不出来，
+   关联文章那种长标题一换行，每行都会居中，跟卡片左缘的徽标错开。 */
+.tech-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  text-align: left;
+  font-size: var(--fs-xs);
+  color: var(--primary);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: color var(--dur, 0.22s) ease;
+}
+
+.tech-link:hover {
+  color: var(--primary-hover);
+}
+
+.tech-link svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.2s ease;
+}
+
+.tech-link:hover svg {
+  transform: translate(2px, -2px);
+}
+
+/* 不可跳转态：article_link 为 null（来源文章已被清理策略删除） */
+.tech-link[disabled] {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+.tech-link[disabled]:hover svg {
+  transform: none;
+}
+
+/* ── 竖向时间线：发光节点 + 连接线 ────────────────────────────────────
+   每条 .tech-tl-item 左侧留出节点槽（padding-left），
+   ::before 画节点圆点，::after 画向下连接线（末项用 :last-child 去掉）。 */
+.tech-timeline {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.tech-tl-item {
+  position: relative;
+  padding-left: var(--sp-6);
+}
+
+.tech-tl-item::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.tech-tl-item::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 16px;
+  bottom: calc(var(--sp-3) * -1);
+  width: 1px;
+  background: var(--tech-line);
+}
+
+.tech-tl-item:last-child::after {
+  display: none;
+}
+
+/* ── 双列情报网格：关联文章 / 来源验证 ────────────────────────────────
+   auto-fit + minmax(220px,1fr) 自适应；容器变窄时自动降为单列。
+   ⚠️ grid 子项默认 min-width:auto，长标题会撑破轨道 —— 靠 .tech-item 的
+   min-width:0 + overflow-wrap 断开。 */
+.tech-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-3);
+}
+
+.tech-item {
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--tech-line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  transition: border-color var(--dur, 0.22s) ease,
+              transform var(--dur, 0.22s) ease;
+}
+
+.tech-item:hover {
+  border-color: var(--tech-line-strong);
+  transform: translateY(-1px);
+}
+
+/* ── Hero 头：实体名大标题 + 类型徽标 ────────────────────────────────── */
+.tech-hero {
+  border-bottom: 1px solid var(--tech-line);
+  padding-bottom: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+.tech-hero-title {
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.tech-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* ── KPI 四宫格 ────────────────────────────────────────────────────────
+   repeat(auto-fit, minmax(120px,1fr))：容器宽时 4 列，窄时自动降列。
+   minmax 下限 120px 保证标签不断字。 */
+.tech-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--sp-3);
+}
+
+.tech-kpi {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--tech-line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.tech-kpi-label {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  margin-bottom: var(--sp-1);
+}
+
+.tech-kpi-value {
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 右上角收缩悬浮按钮 ────────────────────────────────────────────────
+   仪表盘点 source 收缩后，用它在右上角把弹窗恢复。
+   · position:fixed + Teleport 到 body，避开弹窗面板的 overflow 裁剪
+     （面板内 overflow:hidden 会把 fixed 定位的参照系改成自身——这是坑点）
+   · 靠右上的 inset 而非固定像素，配合不同窗口宽度。
+   · z-index 高于遮罩(250)/弹窗层，确保始终可见可点。 */
+.tech-collapse-fab {
+  position: fixed;
+  top: calc(var(--tb-h) + var(--sp-3));
+  right: var(--sp-4);
+  z-index: 400;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--float-bg);
+  border: 1px solid var(--tech-line-strong);
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  animation: tech-fab-in 0.22s cubic-bezier(0.34, 1.26, 0.64, 1);
+  transition: border-color var(--dur, 0.22s) ease,
+              box-shadow var(--dur, 0.22s) ease;
+}
+
+.tech-collapse-fab:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-pop);
+}
+
+.tech-collapse-fab svg {
+  width: 14px;
+  height: 14px;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+/* 悬浮按钮上的计数徽标：绝对定位挂右上，不占布局宽度 */
+.tech-fab-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-pill);
+  background: var(--primary);
+  color: var(--tone-fg);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 进场：自上向下滑入 + 淡入（弹回曲线给"弹出"手感） */
+@keyframes tech-fab-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.96); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ── 窄容器兜底：分组头换行 + 卡片降为单列 ─────────────────────────────
+   仪表盘是 3xl(960px) 弹窗，正常不会触发；但窗口极窄或未来改小尺寸时，
+   这里保证序号/标题/计数不互相挤压（flex 行溢出坑的兜底）。 */
+@media (max-width: 720px) {
+  .tech-group-head { flex-wrap: wrap; }
+  .tech-count { margin-left: 0; }
+  .tech-card { grid-template-columns: 1fr; }
+  .tech-card-num { font-size: var(--fs-xs); }
+}
+
+/* ── 减弱动效兜底 ────────────────────────────────────────────────────────
+   全应用原有 6 处 @media (prefers-reduced-motion) 组件规则（CommandPalette /
+   FeedPanel / ToastHost / ArticleChatPanel / SelectCapsule / ArticleSummaryCard），
+   一处都没落在弹窗上。这里补一条全局兜底，与那 6 处并存、互不冲突。
+
+   为什么用 0.01ms 而不用 0s：0s 时 transitionend 不触发，任何依赖它收尾的逻辑会卡住。
+   本轮的弹窗动效是零 JS、不依赖任何事件，但下一个人很可能在这里接 transitionend。
+
+   !important 在这里是正确用法：要压过各组件里更具体的 transition 规则与内联样式。
+
+   注意它改不到 transition-delay：弹窗关闭时 visibility 的 duration 是 0s、delay 是
+   --m-out(120ms)，所以仍会在 120ms 后跳 hidden —— 那时面板早已全透明，不可见。
+   真正保证"关闭瞬间不挡点击"的是 .overlay 基础态的 pointer-events: none。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

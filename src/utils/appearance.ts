@@ -1,0 +1,139 @@
+/**
+ * 外观应用工具：把设置表中的外观偏好落到 DOM
+ *
+ * # 职责
+ * 集中维护三件"设置值 → 视觉效果"的映射，避免 App.vue（启动时）与
+ * SettingsModal.vue（保存后）各自实现一份导致不一致：
+ * 1. 主题（theme）：light / dark / system → html 的 data-theme 属性；
+ * 2. 界面字体大小（ui_font_size）：档位 → 根节点 --ui-zoom 缩放变量；
+ * 3. 阅读字号（font_size）：档位 → 根节点 --reading-scale 变量（仅阅读区）。
+ *
+ * # 关于字体族
+ * 字体族（界面 / 内容）不再由用户选择：应用内置 Inter + Noto Sans SC，
+ * 由 styles.css 的 `--font` 统一声明，`--ui-font` 与 `--reading-font` 只是
+ * 指向它的间接层。设置页已移除对应下拉，这里也不再写这两个变量——否则
+ * 历史设置值（ui_font / content_font）会盖掉内置字体。
+ *
+ * # 设计意图
+ * - 单一入口：任何修改外观设置的代码只需调用 [`applyAppearance`]，
+ *   无需关心变量名与映射关系；未来新增外观维度也只改本文件。
+ * - 跟随系统：theme 为 system 时监听系统配色变化并实时切换；
+ *   监听器只在主题确为 system 时挂载，切换到 light/dark 时自动移除。
+ */
+
+/** 从 settings store 读取外观设置所需的最小接口（避免整包依赖 store 类型） */
+interface AppearanceSettings {
+  /** 按键读取设置值；缺失返回 undefined */
+  getSetting(key: string): string | undefined
+}
+
+/* 主题色已收敛为全局唯一紫罗兰：明暗两套取值直接由 styles.css 定义，
+   appearance.ts 不再维护预设表，也不再写 data-accent 属性。 */
+
+/** 界面字体档位 → 应用级 zoom 系数（作用于 .app 根容器的 CSS zoom） */
+const UI_ZOOM: Record<string, string> = {
+  small: '0.9',
+  medium: '1',
+  large: '1.1',
+  xlarge: '1.2',
+}
+
+/** 阅读字号档位 → 正文/标题/摘要卡片的字号缩放系数 */
+const READING_SCALE: Record<string, string> = {
+  small: '0.9',
+  medium: '1',
+  large: '1.15',
+  xlarge: '1.3',
+}
+
+/** 系统配色变化监听器（仅 theme=system 时挂载；用于卸载旧监听） */
+let systemThemeQuery: MediaQueryList | null = null
+
+function resolveTheme(theme: string): 'light' | 'dark' {
+  if (theme === 'dark') return 'dark'
+  if (theme === 'system') {
+    // matchMedia 在非浏览器环境不可用的可能性极低（Tauri WebView 支持），兜底浅色
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  }
+  return 'light'
+}
+
+/**
+ * 把当前外观设置应用到 DOM
+ *
+ * 一次调用同时处理：data-theme、--ui-zoom、--reading-scale。
+ * 启动时（App.vue onMounted）与设置保存后（SettingsModal）都调用它，
+ * 保证两处行为完全一致。
+ */
+export function applyAppearance(settings: AppearanceSettings): void {
+  // ── 主题 ──
+  const theme = settings.getSetting('theme') || 'light'
+  document.documentElement.dataset.theme = resolveTheme(theme)
+  // 记录"设置意图"（light/dark/system）：系统配色回调据此判断是否需要跟随变化
+  document.documentElement.dataset.themeIntent = theme
+  // theme=system 时跟随系统配色实时切换；其他主题则移除旧监听
+  if (theme === 'system') {
+    // 避免重复挂载：先摘掉旧监听再挂新的
+    systemThemeQuery?.removeEventListener('change', onSystemThemeChange)
+    systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
+    systemThemeQuery.addEventListener('change', onSystemThemeChange)
+  } else if (systemThemeQuery) {
+    systemThemeQuery.removeEventListener('change', onSystemThemeChange)
+    systemThemeQuery = null
+  }
+
+  // ── 界面字体大小（应用级 zoom）──
+  const uiFontSize = settings.getSetting('ui_font_size') || 'medium'
+  document.documentElement.style.setProperty('--ui-zoom', UI_ZOOM[uiFontSize] || '1')
+
+  // ── 阅读字号（正文/标题/摘要卡片）──
+  const fontSize = settings.getSetting('font_size') || 'medium'
+  document.documentElement.style.setProperty('--reading-scale', READING_SCALE[fontSize] || '1')
+}
+
+/**
+ * 系统配色变化的回调（theme=system 时挂载）
+ *
+ * 直接读 html 当前的 data-theme 语义不够——需要按设置值重新解析，
+ * 但设置值只能由 store 提供；此处从 html 上取回的 data-theme 是解析后的结果，
+ * 因此改为读取本次会话缓存的设置值（挂在 dataset 上）再判断是否为 system。
+ */
+function onSystemThemeChange(): void {
+  // 仅当"设置意图"是 system 时才跟随变化；意图值由 applyAppearance 写入 dataset
+  if (document.documentElement.dataset.themeIntent === 'system') {
+    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }
+}
+
+/**
+ * 读取当前界面的主题快照（供报告导出使用）
+ *
+ * # 为什么报告需要它
+ * 研究报告是离线单文件 HTML，脱离 App 独立打开，读不到运行时的
+ * `data-theme` 属性。报告侧只能靠 `@media (prefers-color-scheme)`
+ * 猜系统主题，于是「应用里选了亮色、系统是暗色」这类组合会渲出另一套配色，
+ * 与用户导出时看到的界面对不上。把此刻的主题与主色一并交给报告写进 `:root`，
+ * 两处就严格同源；取不到时报告自动回退媒体查询，定时任务等无前端上下文的路径行为不变。
+ *
+ * # 为什么主色要读计算值
+ * 明暗两套主题的主色不同（暗色提亮一档保证对比度），报告要跟随的是当前主题
+ * 的实际取值，故读 `getComputedStyle` 的 --primary，而非写死的字面量。
+ *
+ *          `accent` 为主色的十六进制值；读取失败时返回 null（调用方回退系统主题）
+ */
+export function readThemeSnapshot(): { mode: string; accent: string } | null {
+  try {
+    const root = document.documentElement
+    const mode = root.dataset.theme
+    if (mode !== 'light' && mode !== 'dark') return null
+    // `getPropertyValue` 取的是变量声明值（可能是字面量或 var() 链），
+    // 故再经 trim 规整；空值说明样式未加载完成，视为不可用。
+    const accent = getComputedStyle(root).getPropertyValue('--primary').trim()
+    if (!accent) return null
+    return { mode, accent }
+  } catch {
+    // 非浏览器环境（如测试）或样式访问受限：交由调用方回退
+    return null
+  }
+}
