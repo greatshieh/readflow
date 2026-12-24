@@ -4530,6 +4530,18 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<(), sqlx::Error> 
     )
     .execute(pool)
     .await?;
+    // MCP 分组共享密钥状态：只存标记，真实密钥保存在 Windows 凭据管理器
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS agent_mcp_credentials (
+            group_key TEXT PRIMARY KEY,
+            env_key TEXT NOT NULL DEFAULT 'API_KEY',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS agent_skills (

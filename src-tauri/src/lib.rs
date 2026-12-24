@@ -581,6 +581,9 @@ pub fn run() {
             agent_mcp_server_check,
             agent_mcp_import_json,
             agent_mcp_server_remove,
+            agent_mcp_credential_groups_list,
+            agent_mcp_credential_save,
+            agent_mcp_credential_remove,
             agent_mcp_hosts_list,
             agent_mcp_host_approve,
             agent_mcp_host_remove,
@@ -3427,6 +3430,21 @@ async fn agent_mcp_import_json(
 #[tauri::command]
 async fn agent_mcp_server_remove(id: String) -> Result<(), String> {
     agent::mcp::remove_server(&db_pool().await?, &id).await
+}
+
+#[tauri::command]
+async fn agent_mcp_credential_groups_list() -> Result<Vec<String>, String> {
+    agent::mcp::list_credential_groups(&db_pool().await?).await
+}
+
+#[tauri::command]
+async fn agent_mcp_credential_save(group_key: String, api_key: String) -> Result<(), String> {
+    agent::mcp::save_group_credential(&db_pool().await?, &group_key, &api_key).await
+}
+
+#[tauri::command]
+async fn agent_mcp_credential_remove(group_key: String) -> Result<(), String> {
+    agent::mcp::remove_group_credential(&db_pool().await?, &group_key).await
 }
 
 #[tauri::command]
